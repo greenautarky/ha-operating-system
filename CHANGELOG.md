@@ -21,6 +21,10 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 - **Tests.** Host gate `tests/gates/journald_volatile` (directory name kept) now demands persistent + `SystemMaxUse<=64M` + `SystemKeepFree>=64M` + the loud check wired (new fixtures `volatile`, `system-unbounded`, `board-dropin-system-unbounded`, `keepfree-missing`, `pcheck-*`, behaviour cases for the check with an info-level mutant); build tests JD-B01/B02/B08; on-device `crash_detection` JD-01 (persistent), JD-05 (data partition), JD-06 (cap effective), JD-07 (`-b -1` exists; SKIP on the first boot of a fresh flash), JD-08 (no persist warning this boot).
 - **SD wear:** measured on the bench device before and after, see the PR.
 
+### Ethernet: the flash-time override stays until something declares the uplink (Odoo #2180)
+
+The override is retired after converge only when a remote marker names this device or the onboarding choice is recorded; otherwise it stays, logged at err. `ga-ethernet-retire-recheck.path` retires it when the declaration arrives later.
+
 ## BOSv1.6.0-dev11 (DSGW-210 dev, feat/1.6-haos18)
 
 dev10 plus ga-bootstrap 1.2.17 (Odoo #2132, #2066), the F5 updater.json seed (Odoo #2065), ga_manager 0.277.6 (the DSGW pin moves from 0.277.3, the 1.6.0 final freeze hold removed; the store serves 0.277.6) and the storage watchdog (reboot step off). Marker only: `gaos_release_dsgw210`.
