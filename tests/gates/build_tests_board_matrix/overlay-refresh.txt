@@ -22,3 +22,7 @@ etc/systemd/journald.conf.d/00-ga.conf
 new:usr/libexec/ga-journal-persist-check
 new:usr/lib/systemd/system/ga-journal-persist-check.service
 new:etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service
+# Odoo #2180: the recheck for a late Ethernet declaration (fixtures predate it)
+new:etc/systemd/system/ga-ethernet-retire-recheck.path
+new:etc/systemd/system/ga-ethernet-retire-recheck.service
+new:etc/systemd/system/paths.target.wants/ga-ethernet-retire-recheck.path
