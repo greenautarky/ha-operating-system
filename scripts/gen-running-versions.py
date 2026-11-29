@@ -13,6 +13,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOARDS = {"ihost": ("buildroot-external/package/hassio/addon-images.json", "armv7"), "dsgw210": ("buildroot-dsgw210/addon-images.json", "aarch64")}
 
+# The DSGW-210 image no longer bakes the Sonoff dongle flasher (Thomas 2026-11-26, d2); there is no
+# pinned-but-excluded add-on left, so the expectations list only what runs.
+
 
 def version(key):
     m = re.search(rf'^\s+{key}:\s*"([0-9.]+)"', (ROOT / "version.yaml").read_text(), re.M)
@@ -36,7 +39,8 @@ def render(board):
         sys.exit(f"{rel}: only {len(pins)} pins")
     refs, ahead = [], []
     for k in sorted(pins):
-        refs.append(f"{k}={pins[k]['image'].replace('{arch}', arch)}:{pins[k]['version']}")
+        img = pins[k]["image"].replace("{arch}", arch)
+        refs.append(f"{k}={img}:{pins[k]['version']}")
         if pins[k].get("store_ahead"):
             ahead.append(k)
     c, s = core(), version("homeassistant_supervisor")
