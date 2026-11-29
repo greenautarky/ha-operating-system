@@ -6,6 +6,7 @@
 #   check-clean-bake.sh bootscr   --boot-scr F --source F
 #   check-clean-bake.sh patchdirs --out OUT            (BR2_GLOBAL_PATCH_DIR resolved from OUT)
 #   check-clean-bake.sh patchdirs DIR [DIR...]         (DIR = a global patch dir)
+#   check-clean-bake.sh patchroots --out OUT           (prints the resolved BR2_GLOBAL_PATCH_DIR, one per line; used by lib/pkg-inputs.sh)
 #
 # exit 0 = clean, 1 = a finding (stale / harmful), 2 = the check could not run.
 # A check that cannot run is a failure, never a skip (exit 2 is fatal in ga_build.sh).
@@ -147,9 +148,18 @@ cmd_patchdirs() {
   scan_patchdirs "${dirs[@]}"
 }
 
+cmd_patchroots() {
+  [[ "${1:-}" == "--out" && -n "${2:-}" ]] || die "patchroots: need --out OUT"
+  local v; v="$(cfg_value "$2" BR2_GLOBAL_PATCH_DIR)" || die "cannot resolve BR2_GLOBAL_PATCH_DIR: $v"
+  local d n=0
+  for d in $v; do echo "$d"; n=$((n+1)); done
+  [[ $n -gt 0 ]] || die "patchroots: BR2_GLOBAL_PATCH_DIR is empty (zero dirs is a failure)"
+}
+
 sub="${1:-}"; shift || true
 case "$sub" in
+  patchroots) cmd_patchroots "$@" ;;
   bootscr) cmd_bootscr "$@" ;;
   patchdirs) cmd_patchdirs "$@" ;;
-  *) die "usage: $0 bootscr|patchdirs ..." ;;
+  *) die "usage: $0 bootscr|patchdirs|patchroots ..." ;;
 esac

@@ -2497,12 +2497,14 @@ elif [[ "$MODE" == "partial" ]]; then
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "$DEFCONFIG"
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean hassio-dirclean
 
 elif [[ "$MODE" == "kernel" ]]; then
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "$DEFCONFIG"
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean
 
 elif [[ "$MODE" == "update" ]]; then
@@ -2517,6 +2519,7 @@ elif [[ "$MODE" == "update" ]]; then
   # (libglib2, xz: buildroot-external/patches/; fluent-bit: its plugin switches).
   # Buildroot tracks neither (scripts/lib/pkg-inputs.sh).
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   # Force rebuild of GA config packages so changed configs/services are picked up
   # (Buildroot doesn't track overlay/config file changes as package dependencies)
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" \
@@ -2627,6 +2630,7 @@ make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "${MAKE_OVERRIDES[@]}" -j"$(npro
 # Only a successful build may record which Go toolchain built the Go packages.
 ga_go_record_toolchain "$OUT" "$GO_STAMP"
 ga_pkg_inputs_record "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches"
+ga_pkg_inputs_kernel_record "$OUT" || exit 1
 
 # 3) Inject build ID and regenerate final artifacts
 log_build_step "Write build ID"
