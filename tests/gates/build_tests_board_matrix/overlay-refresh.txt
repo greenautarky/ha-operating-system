@@ -16,3 +16,8 @@ usr/libexec/ga-rauc-slots
 usr/libexec/ga-stage-vendored-components
 etc/systemd/system/ga-ethernet-retire.path
 usr/lib/systemd/system/ga-rauc-install.path
+# Persistent, capped journal (2026-11-30): the fixtures' bake still has the RAM-only journald drop-in (JD-B01/B02/B08 judge the rule, not the old bake).
+etc/systemd/journald.conf.d/00-ga.conf
+new:usr/libexec/ga-journal-persist-check
+new:usr/lib/systemd/system/ga-journal-persist-check.service
+new:etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service
