@@ -4250,7 +4250,7 @@ if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1;
     || _fail "JD-B02: effective SystemMaxUse='${_jd_sm}' (need <=64M) / SystemKeepFree='${_jd_kf}' (need >=64M)"
   { [[ -x "$(_jd_f usr/libexec/ga-journal-persist-check)" ]] \
     && grep -qE '^[^#]*echo "<4>' "$(_jd_f usr/libexec/ga-journal-persist-check)" \
-    && [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]]; } \
+    && { [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]] || [[ -f "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]]; }; } \
     && _pass "JD-B08: ga-journal-persist-check present, warns at <4>, enabled (the RAM fallback is loud)" \
     || _fail "JD-B08: ga-journal-persist-check missing, not at warning level, or not enabled"
   if [[ -x "$(_jd_f usr/libexec/ga-journal-dump)" ]]; then
