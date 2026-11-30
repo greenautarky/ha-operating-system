@@ -1,1 +1,0 @@
-{"checks":[{"name":"ga.valve_mqtt_freshness","state":"crit","value":"1/2 valves silent","details":{"silent":[{"ieee":"0x00000000000000a2","silent_for_s":9000}]}}]}
