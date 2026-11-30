@@ -1045,6 +1045,13 @@ jobs:
       - name: release gate (no release without complete evidence for the exact image sha256)
         run: ./tests/gates/release_evidence/selftest.sh
 
+      # A release label must belong to the line this branch declares (version.yaml
+      # release_line): a 1.6.x label cut from the 1.5 line would skip the 1.6 gate
+      # fields. Reads the LIVE declaration, drives the live gate + create-release.sh,
+      # fails if the declaration is missing.
+      - name: release line guard (a label of another line is refused, --override-gate included)
+        run: ./tests/gates/release_line/selftest.sh
+
       # systemd ignores an After=/Before=/Wants= on a unit that does not exist,
       # and StartLimitIntervalSec= in [Service], without failing anything:
       # nine GA directives named hassio-supervisor.service (the image ships

@@ -88,6 +88,49 @@ ga_gate_needs_vccio5() {
 	return 1
 }
 
+# Release LINE guard (Odoo #2231 follow-up, Thomas 2026-11-30). Each branch is ONE
+# release line and declares it once, in version.yaml `release_line: "MAJOR.MINOR"`
+# (set when the branch was cut; changed only by a deliberate commit). A label whose
+# MAJOR.MINOR is another line is refused: this branch's gate carries only the fields
+# of ITS line, so a foreign label would silently skip the other line's fields (a 1.6.x
+# cut from the 1.5 line misses vccio5_*, auto_gate, bundle_sha256, soak_k7). It is
+# deliberately NOT overridable (--override-gate does not reach it).
+# Held by tests/gates/release_line/selftest.sh (reads the LIVE declaration).
+GA_RELEASE_LINE_FILE_DEFAULT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/version.yaml"
+
+# ga_release_line_declared [FILE] — prints the declared line (e.g. 1.5). rc 1 and
+# nothing printed when the file is missing or does not declare exactly one valid line.
+ga_release_line_declared() {
+	local f="${1:-$GA_RELEASE_LINE_FILE_DEFAULT}" n v
+	[ -f "$f" ] || return 1
+	n="$(grep -cE '^release_line:' "$f" || true)"
+	[ "$n" = "1" ] || return 1
+	v="$(sed -nE 's/^release_line:[[:space:]]*"?([0-9]+\.[0-9]+)"?[[:space:]]*(#.*)?$/\1/p' "$f")"
+	[ -n "$v" ] || return 1
+	printf '%s\n' "$v"
+}
+
+# ga_release_line_check LABEL [FILE] — rc 0 when LABEL (BOSvX.Y.Z or BOSvX.Y.Z-<suffix>:
+# -rcN, -devN) belongs to the declared line. Fail closed: an unreadable declaration or an
+# unparsable label is a refusal. Prints the reason on rc 1.
+ga_release_line_check() {
+	local rel="$1" f="${2:-$GA_RELEASE_LINE_FILE_DEFAULT}" line lab
+	if ! line="$(ga_release_line_declared "$f")"; then
+		echo "  - cannot read the release line: $f must declare exactly one 'release_line: \"MAJOR.MINOR\"'"
+		return 1
+	fi
+	if ! [[ "$rel" =~ ^BOSv([0-9]+)\.([0-9]+)\.[0-9]+(-[A-Za-z0-9]+)?$ ]]; then
+		echo "  - '$rel' is not a release label (BOSvX.Y.Z[-rcN|-devN])"
+		return 1
+	fi
+	lab="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+	if [ "$lab" != "$line" ]; then
+		echo "  - release line mismatch: '$rel' is line $lab, this branch is release line $line ($f). Cut it from the $lab line's branch; this gate lacks that line's evidence fields. Not overridable."
+		return 1
+	fi
+	return 0
+}
+
 # ga_gate_get FILE KEY — prints the value of KEY. rc 0 = exactly one line,
 # 1 = absent, 2 = duplicated (ambiguous: a second line must never win silently).
 ga_gate_get() {
@@ -137,6 +180,7 @@ ga_release_gate_check() {
 	local ev="$1" rel="$2" img="$3" bad=0 v rc actual k n=0
 
 	if [ -z "$rel" ]; then echo "  - no --release given (the full label, e.g. BOSv1.6.1-rc2)"; return 1; fi
+	ga_release_line_check "$rel" || return 1
 	if [ ! -f "$img" ]; then echo "  - image file '$img' not found, cannot hash it"; return 1; fi
 	if [ ! -s "$ev" ]; then
 		echo "  - no evidence file for $rel (expected $ev, missing or empty)"
