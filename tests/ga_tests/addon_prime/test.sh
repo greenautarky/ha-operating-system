@@ -70,6 +70,15 @@ apps_cmd() {  # apps_cmd <update|start> <slug>
   case "$1" in
     --help) apps_help ;;
     start) exit 0 ;;
+    info)  # per-add-on pre-update state: STUB_ADDON=running|stopped_auto|stopped_manual|running_manual|fail
+      case "${STUB_ADDON:-running}" in
+        running) echo '{"result":"ok","data":{"slug":"x","state":"started","boot":"auto"}}' ;;
+        stopped_auto) echo '{"result":"ok","data":{"slug":"x","state":"stopped","boot":"auto"}}' ;;
+        stopped_manual) echo '{"result":"ok","data":{"slug":"x","state":"stopped","boot":"manual"}}' ;;
+        running_manual) echo '{"result":"ok","data":{"slug":"x","state":"started","boot":"manual"}}' ;;
+        fail) echo "Error: info failed" >&2; exit 1 ;;
+      esac
+      exit 0 ;;
     update)
       case "${STUB_SCEN:-ok}" in
         ok) exit 0 ;;
@@ -135,7 +144,7 @@ printf 'GA-FAKE_ga_manager\n' > "$W/prime.conf"
 # prime <gen> <scenario> <name> — run the script; leaves $W/<name>.{log,rc,calls,marker}
 prime() {
   rm -f "$W/$3.marker" "$W/$3.calls" "$W/$3.calls.n" "$W/$3.calls.i" "$W/$3.calls.s" "$W/$3.clock"; : > "$W/$3.calls"
-  FAKE_CLOCK="$W/$3.clock" GA_PRIME_SH="$SH" PATH="$W/bin:$PATH" TMPDIR="$W" STUB_GEN="$1" STUB_SCEN="$2" STUB_CALLS="$W/$3.calls" \
+  FAKE_CLOCK="$W/$3.clock" GA_PRIME_SH="$SH" PATH="$W/bin:$PATH" TMPDIR="$W" STUB_GEN="$1" STUB_SCEN="$2" STUB_ADDON="${STUB_ADDON:-running}" STUB_CALLS="$W/$3.calls" \
     GA_PRIME_CONF="$W/prime.conf" GA_PRIME_MARKER="$W/$3.marker" \
     $SH "$SUT" > "$W/$3.log" 2>&1
   echo $? > "$W/$3.rc"
@@ -238,5 +247,23 @@ run_test "APRIME-56" "reload OK + 'no update available': unchanged happy path (m
 for m in rc1 empty garbage; do STUB_INFO_BAD=$m GA_PRIME_TOTAL_BUDGET_S=100 prime new ok info_$m; done
 run_test "APRIME-57" "'ha info' failing (rc!=0) / empty / non-JSON: loops to the deadline, FAILED, rc 1, NO marker, zero store reloads" \
   "for m in rc1 empty garbage; do [ \"\$(rc info_\$m)\" = 1 ] && [ ! -f \"$W/info_\$m.marker\" ] && grep -q 'FAILED' \"$W/info_\$m.log\" && [ \"\$(nreload info_\$m)\" = 0 ] && [ \"\$(clock info_\$m)\" -le 110 ] || exit 1; done"
+
+# --- APRIME-6x: no blind start of an add-on that is stopped on purpose (boot=manual) ---
+STUB_ADDON=stopped_manual prime new ok im_stopped
+STUB_ADDON=stopped_manual prime old ok im_stopped_old
+STUB_ADDON=running prime new ok im_running
+STUB_ADDON=stopped_auto prime new ok im_auto
+STUB_ADDON=running_manual prime new ok im_runman
+STUB_ADDON=fail prime new ok im_fail
+run_test "APRIME-60" "boot=manual + stopped before the update: primed, marker, rc 0, NO start call, logged (new and old CLI)" \
+  "[ \"\$(rc im_stopped)\" = 0 ] && [ -f '$W/im_stopped.marker' ] && ! grep -q '^ha apps start' '$W/im_stopped.calls' && grep -q 'NOT starting it' '$W/im_stopped.log' && [ \"\$(rc im_stopped_old)\" = 0 ] && ! grep -q '^ha addons start' '$W/im_stopped_old.calls'"
+run_test "APRIME-61" "normal add-on that was running: still started after the update" \
+  "grep -qx 'ha apps start GA-FAKE_ga_manager' '$W/im_running.calls'"
+run_test "APRIME-62" "boot=auto add-on that was stopped (Supervisor no-autostart bug): still started" \
+  "grep -qx 'ha apps start GA-FAKE_ga_manager' '$W/im_auto.calls'"
+run_test "APRIME-63" "boot=manual add-on that WAS running: started after the update (rule: running before OR not manual)" \
+  "grep -qx 'ha apps start GA-FAKE_ga_manager' '$W/im_runman.calls'"
+run_test "APRIME-64" "pre-update info unreadable: falls back to the start, with a loud WARNING" \
+  "grep -qx 'ha apps start GA-FAKE_ga_manager' '$W/im_fail.calls' && grep -q 'WARNING could not read the pre-update state' '$W/im_fail.log'"
 
 suite_end
