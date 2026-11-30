@@ -1,0 +1,1 @@
+{"schema_version":1,"sensors":[{"sensor_id":"0x00000000000000a2","room_id":"test_room","sensor_type":"Zigbee thermostatic radiator valve"},{"sensor_id":"0x00000000000000b2","room_id":"test_room","sensor_type":"Temperature and humidity sensor"}]}
