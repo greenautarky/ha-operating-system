@@ -38,6 +38,12 @@ PINNED=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
 [[ "$(sha256sum "$IMG" | cut -d' ' -f1)" == "$PINNED" ]] || { echo "FAIL: fixture image hash drifted from the pinned constant" >&2; exit 1; }
 REL=BOSv1.6.1-rc2
 
+# The line guard (release_line in version.yaml) is held by tests/gates/release_line.
+# Version-switch cases below use labels of OTHER lines (1.7.0, 2.0.0): point the guard
+# at a throwaway declaration that matches the label, so only the switch logic is tested.
+LIVE_LINE_FILE="$GA_RELEASE_LINE_FILE_DEFAULT"
+line_for() { printf 'release_line: "%s"\n' "$(printf '%s' "$1" | sed -E 's/^BOSv([0-9]+)\.([0-9]+)\..*/\1.\2/')" > "$T/line.yaml"; GA_RELEASE_LINE_FILE_DEFAULT="$T/line.yaml"; }
+
 echo "== gate function: must-fail fixtures (each refused for its OWN reason)"
 n=0
 for f in "$HERE"/must-fail/*.gate.txt; do
@@ -102,10 +108,12 @@ strip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/dsgw.gate.txt"
 out="$(ga_release_gate_check "$T/dsgw.gate.txt" "$REL" "$IMGD")"; rc=$?
 [[ $rc -eq 0 ]] && ok "non-iHost image without vccio5 fields -> released (iHost only)" || bad "dsgw image refused: $out"
 for r in BOSv1.6.1 BOSv1.6.2-rc1 BOSv1.7.0 BOSv2.0.0; do
+  line_for "$r"
   strip | sed "s/^release=.*/release=$r/" > "$T/v.gate.txt"
   out="$(ga_release_gate_check "$T/v.gate.txt" "$r" "$IMG")"; rc=$?
   [[ $rc -ne 0 && "$out" == *"vccio5_fresh_sd is missing"* ]] && ok "$r iHost without vccio5 fields -> refused" || bad "$r: rc=$rc $out"
 done
+GA_RELEASE_LINE_FILE_DEFAULT="$LIVE_LINE_FILE"
 
 echo "== weekly sprint (KB #381): auto_gate / bundle_sha256 / soak_k7, driven by the LIVE field list"
 # Pinned constants (rule 7), never read back from the lib they guard.
@@ -146,6 +154,7 @@ out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
 # Scope: below 1.6.2 not required; non-iHost not required; 1.6.2 rc/final and later required.
 astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7)=/d' "$AUTO"; }
 for r in BOSv1.6.1 BOSv1.6.1-rc5; do
+  line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
   out="$(ga_release_gate_check "$T/s.gate.txt" "$r" "$IMG")"; rc=$?
   [[ $rc -eq 0 ]] && ok "$r without auto fields -> released (before the switch point)" || bad "$r refused: $out"
@@ -154,10 +163,12 @@ astrip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/s.gate.txt"
 out="$(ga_release_gate_check "$T/s.gate.txt" "$AREL" "$IMGD")"; rc=$?
 [[ $rc -eq 0 ]] && ok "non-iHost $AREL without auto fields -> released (iHost only)" || bad "dsgw 1.6.2 refused: $out"
 for r in BOSv1.6.2-rc1 BOSv1.6.2 BOSv1.6.10 BOSv1.7.0 BOSv2.0.0; do
+  line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
   out="$(ga_release_gate_check "$T/s.gate.txt" "$r" "$IMG")"; rc=$?
   [[ $rc -ne 0 && "$out" == *"auto_gate is missing"* && "$out" == *"soak_k7 is missing"* ]] && ok "$r iHost without auto fields -> refused" || bad "$r: rc=$rc $out"
 done
+GA_RELEASE_LINE_FILE_DEFAULT="$LIVE_LINE_FILE"
 
 echo "== ga_gate_auto_check as the release train calls it (staged bundle sha given)"
 grep -q '^ga_gate_auto_check()' "$LIB" || bad "ga_gate_auto_check() not defined in the live lib (the train sources it)"
