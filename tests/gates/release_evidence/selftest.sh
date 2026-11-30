@@ -36,7 +36,7 @@ printf 'ga-release-gate-fixture-image-v1' > "$IMG"
 # Pinned constant (rule 7): the fixtures carry this hash; it must be the hash of the image.
 PINNED=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
 [[ "$(sha256sum "$IMG" | cut -d' ' -f1)" == "$PINNED" ]] || { echo "FAIL: fixture image hash drifted from the pinned constant" >&2; exit 1; }
-REL=BOSv1.6.1-rc2
+REL=BOSv1.5.1-rc2
 
 echo "== gate function: must-fail fixtures (each refused for its OWN reason)"
 n=0
@@ -118,7 +118,7 @@ if [[ $rc -eq 0 && -f "$T/o8/${IMGNAME%.img.xz}_release.tar.gz" ]] && grep -q 'g
 else bad "complete evidence: rc=$rc"; sed 's/^/        /' "$T/cr.out"; fi
 
 # Evidence for rc2 must not release a different label.
-run_cr "$T/o9" --release BOSv1.6.1-rc3 --evidence-dir "$EV"; rc=$?
+run_cr "$T/o9" --release BOSv1.5.1-rc3 --evidence-dir "$EV"; rc=$?
 [[ $rc -ne 0 && ! -e "$T/o9" ]] && ok "rc2 evidence does not release rc3" || bad "rc3 released on rc2 evidence: rc=$rc"
 
 echo

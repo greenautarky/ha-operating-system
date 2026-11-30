@@ -21,6 +21,8 @@
 #   --evidence-dir PATH    Where <LABEL>.gate.txt lives (default
 #                          $GA_RELEASE_EVIDENCE_DIR or ~/release-evidence).
 #                          Private on purpose: it holds names and dates.
+#                          The label's MAJOR.MINOR must equal version.yaml `release_line`
+#                          (refused otherwise; --override-gate does NOT bypass this).
 #   --override-gate REASON Release anyway. REASON (>=15 chars) is written into
 #                          the release evidence file. There is no other bypass.
 #
@@ -94,6 +96,13 @@ fi
 . "${SCRIPT_DIR}/lib/release-gate.sh"
 if ! [[ "$RELEASE_LABEL" =~ ^BOSv[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then
   echo "ERROR: --release LABEL is required and must be the full label (e.g. BOSv1.6.1-rc2), got '${RELEASE_LABEL}'" >&2
+  exit 1
+fi
+# Release line guard BEFORE the gate and outside --override-gate: a label of another
+# line must never reach (or bypass) this branch's evidence rules. See release-gate.sh.
+if ! LINE_OUT="$(ga_release_line_check "$RELEASE_LABEL")"; then
+  echo "ERROR: ${RELEASE_LABEL} does not belong to this branch's release line - refusing (no override):" >&2
+  printf '%s\n' "$LINE_OUT" >&2
   exit 1
 fi
 GATE_EVIDENCE="${EVIDENCE_DIR}/${RELEASE_LABEL}.gate.txt"
