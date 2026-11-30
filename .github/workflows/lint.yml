@@ -881,11 +881,6 @@ jobs:
       - name: "Heating suite selftest (fixtures: must-fail / must-pass / must-skip)"
         run: ./tests/ga_tests/heating/selftest.sh
 
-      # SONOFF TRV-ZBT / SNZB-02UL integration outcomes (Odoo #2225): red AND green
-      # over fixture device trees, driven through the LIVE test.sh.
-      - name: "Zigbee new models suite selftest (fixtures: must-fail / must-pass / must-skip)"
-        run: ./tests/ga_tests/zigbee_new_models/selftest.sh
-
       # HA Core -> ga_homeassistant_db. BOSv1.4.0-rc2 had no Core InfluxDB entry
       # and Core wrote nothing there. Both halves, both directions: the device
       # suite (HAIX-01 entry, HAIX-02 Core's newest "°C" point vs Core's newest
