@@ -565,6 +565,26 @@ for i in 1 2 3; do pv eth0 dead; pv wlan0 clean
 seqs=$(grep -o '"seq":[0-9]*' "$WORK/hist/switches" | cut -d: -f2 | tr '\n' ' ')
 [ "$seqs" = "4 5 6 " ] && PASS "SW-03 history bounded (keep 3 of 6), seq never reused (4 5 6)" || FAIL "SW-03" "seqs=[$seqs]"
 
+echo "--- DSGW: modem dropped by ModemManager (invalid) while the hardware is there -> MM restart ---"
+cat > "$WORK/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >> "$SC_LOG"
+STUB
+chmod +x "$WORK/systemctl"
+reset_state; rm -f "$WORK/state.modemgone" "$WORK/sc.log"; dsgw_env; : > "$WORK/hw"
+export GA_MODEM_HW="$WORK/hw" GA_SYSTEMCTL="$WORK/systemctl" SC_LOG="$WORK/sc.log" GA_LADDER_MODEM_GONE_GRACE_S=120 GA_LADDER_MODEM_GONE_EVERY_S=600 GA_LADDER_MODEM_GONE_MAX=2
+gtick() { : > "$WORK/sc.log"; MM_OUT="${2:-$WORK/mm-none}" NM_DEVICES="$WORK/dev-no-modem" tick full "$WORK/dsgw-profiles" "$1"; }
+rs() { grep -q 'restart ModemManager' "$WORK/sc.log" 2>/dev/null; }
+gtick 3000000; ! rs && [ -s "$WORK/state.modemgone" ] && PASS "modem gone inside the grace period: no restart, first sighting recorded" || FAIL "gone grace" "$(cat "$WORK/sc.log" "$WORK/state.modemgone" 2>&1)"
+gtick 3000130; rs && PASS "modem gone past the grace period: ModemManager restarted" || FAIL "gone restart" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3000300; ! rs && PASS "no second restart inside MODEM_GONE_EVERY_S" || FAIL "gone rate limit" "restarted again"
+gtick 3000800; rs && PASS "second restart after MODEM_GONE_EVERY_S" || FAIL "gone second" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3001500; ! rs && grep -q giveup "$WORK/state.modemgone" && PASS "cap reached: no third restart, give-up recorded" || FAIL "gone cap" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3001600 "$WORK/mm-reg"; [ ! -e "$WORK/state.modemgone" ] && ! rs && PASS "modem back in ModemManager: record cleared, no restart" || FAIL "gone clear" "$(cat "$WORK/state.modemgone" 2>&1)"
+rm -f "$WORK/hw"; gtick 3002000; gtick 3002200; ! rs && [ ! -e "$WORK/state.modemgone" ] && PASS "no modem hardware at all: never restarts ModemManager" || FAIL "no hw inert" "$(cat "$WORK/sc.log" 2>&1)"
+: > "$WORK/hw"; dsgw_off; gtick 3003000; gtick 3003200; ! rs && PASS "iHost (no built-in modem): never restarts ModemManager" || FAIL "iHost gone inert" "$(cat "$WORK/sc.log")"
+unset GA_MODEM_HW GA_SYSTEMCTL SC_LOG GA_LADDER_MODEM_GONE_GRACE_S GA_LADDER_MODEM_GONE_EVERY_S GA_LADDER_MODEM_GONE_MAX
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 exit "$fail"

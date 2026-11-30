@@ -125,6 +125,16 @@ MODEM_RESET_PORT="${GA_MODEM_RESET_PORT:-}"
 SIM_GRACE_S="${GA_LADDER_SIM_GRACE_S:-180}"
 SIM_RESET_EVERY_S="${GA_LADDER_SIM_RESET_EVERY_S:-1800}"
 SIM_RESET_MAX="${GA_LADDER_SIM_RESET_MAX:-3}"
+# Modem gone from ModemManager while the hardware is still there (Odoo #2176, DUT2 2026-11-25..30):
+# after a failed data call ModemManager logged "port ttyUSB4 timed out 10 consecutive times, marking
+# modem as invalid" and dropped the modem until the next boot. `systemctl restart ModemManager`
+# brings it back (measured 2026-11-30, three times). The ladder does that after a grace period,
+# rate-limited and capped per boot, every action logged at warning level (rule 44).
+MODEM_HW="${GA_MODEM_HW:-/dev/lte-at}"
+MODEM_GONE_GRACE_S="${GA_LADDER_MODEM_GONE_GRACE_S:-120}"
+MODEM_GONE_EVERY_S="${GA_LADDER_MODEM_GONE_EVERY_S:-600}"
+MODEM_GONE_MAX="${GA_LADDER_MODEM_GONE_MAX:-3}"
+SYSTEMCTL="${GA_SYSTEMCTL:-systemctl}"
 NMCLI="${GA_NMCLI:-nmcli}"
 IP_BIN="${GA_IP:-ip}"
 STATE="${GA_LADDER_STATE:-/run/ga-uplink-ladder.state}"
@@ -291,6 +301,36 @@ sim_missing_recover() {
         log warning "modem sim-missing for $((NOW - _first))s — power-cycling it (AT+CFUN=1,1 on $MODEM_RESET_PORT, reset $_count/$SIM_RESET_MAX) so it re-reads the SIM"
     else
         log warning "modem sim-missing: writing AT+CFUN=1,1 to $MODEM_RESET_PORT FAILED (reset $_count/$SIM_RESET_MAX)"
+    fi
+    printf '%s %s %s\n' "$_first" "$NOW" "$_count" > "$_rec"
+}
+
+# Modem hardware present (the udev link of its AT port) but ModemManager lists no modem.
+modem_gone_recover() {
+    [ "$BUILTIN_MODEM" = 1 ] || return 0
+    _rec="$STATE.modemgone"
+    if [ ! -e "$MODEM_HW" ] || $MMCLI -m any -K >/dev/null 2>&1; then rm -f "$_rec"; return 0; fi
+    _first=""; _last=""; _count=""
+    [ -r "$_rec" ] && read -r _first _last _count < "$_rec"
+    _gave_up=0; [ "$_last" = giveup ] && _gave_up=1
+    case "$_first" in ''|*[!0-9]*) _first=$NOW; _last=0; _count=0 ;; esac
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    case "$_count" in ''|*[!0-9]*) _count=0 ;; esac
+    if [ $((NOW - _first)) -lt "$MODEM_GONE_GRACE_S" ]; then
+        printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
+    fi
+    if [ "$_count" -ge "$MODEM_GONE_MAX" ]; then
+        [ "$_gave_up" = 0 ] && log warning "modem hardware present but ModemManager still lists no modem after $_count restart(s) — giving up until the next boot (LTE fallback unavailable)"
+        printf '%s giveup %s\n' "$_first" "$_count" > "$_rec"; return 0
+    fi
+    if [ "$_last" -gt 0 ] && [ $((NOW - _last)) -lt "$MODEM_GONE_EVERY_S" ]; then
+        printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
+    fi
+    _count=$((_count + 1))
+    if $SYSTEMCTL restart ModemManager >/dev/null 2>&1; then
+        log warning "modem hardware present ($MODEM_HW) but ModemManager lists no modem for $((NOW - _first))s — restarting ModemManager ($_count/$MODEM_GONE_MAX)"
+    else
+        log warning "modem gone from ModemManager: restarting ModemManager FAILED ($_count/$MODEM_GONE_MAX)"
     fi
     printf '%s %s %s\n' "$_first" "$NOW" "$_count" > "$_rec"
 }
@@ -630,6 +670,7 @@ main_body() {
     if [ "$BUILTIN_MODEM" = 1 ]; then
         apply_apn
         sim_missing_recover
+        modem_gone_recover
         MODEM_JSON=$(modem_status)
     fi
 
