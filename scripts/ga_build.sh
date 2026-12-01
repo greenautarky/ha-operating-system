@@ -137,6 +137,8 @@ ga_parse_build_args "$@" || exit 1
 . "${SCRIPT_DIR}/lib/pkg-inputs.sh"
 # shellcheck source=lib/sha-sidecar.sh
 . "${SCRIPT_DIR}/lib/sha-sidecar.sh"
+# shellcheck source=lib/legal-info.sh
+. "${SCRIPT_DIR}/lib/legal-info.sh"
 echo "Building with MODE=$MODE (one build mode, ADR-0027 D9)"
 
 # ---- Paths inside container (layout from scripts/lib/tree-paths.sh) ----
@@ -2244,15 +2246,11 @@ archive_legal_info() {
   # Removing it first also means a failed generation leaves NO legal-info rather than a stale one.
   rm -rf "$legal_dir" "$archive_dir"
   echo "Generating Buildroot legal-info..."
-  make -C "$BUILDROOT_DIR" O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" legal-info || {
-    echo "WARN: legal-info generation failed, skipping (no legal-info is shipped with this bake)"
-    return 0
-  }
-
-  if [[ ! -d "$legal_dir" ]]; then
-    echo "WARN: legal-info directory not found after generation"
-    return 0
-  fi
+  local _lrc=0
+  make -C "$BUILDROOT_DIR" O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" legal-info || _lrc=$?
+  # rc/final: fatal; dev: loud warning (scripts/lib/legal-info.sh, tests/gates/legal_info)
+  ga_legal_info_verdict "$GA_RELEASE" "$_lrc" "$legal_dir/manifest.csv" || return 1
+  [[ "$_lrc" == 0 && -d "$legal_dir" ]] || return 0
 
   # Create compressed archive of legal-info
   mkdir -p "$archive_dir"
@@ -2685,7 +2683,7 @@ archive_build_configs
 
 # 9) Archive legal-info (licenses) — always (the skip flag is D11 step 1)
 log_build_step "Archive legal-info"
-archive_legal_info
+archive_legal_info || exit 1
 
 # ga_cve_enforcement — the ONE flag that decides whether an OS-level D1 policy
 # block stops the bake (scripts/cve-enforcement.conf). Prints report|block.
