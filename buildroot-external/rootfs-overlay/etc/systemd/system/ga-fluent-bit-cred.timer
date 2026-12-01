@@ -1,0 +1,9 @@
+[Unit]
+Description=Re-check for the per-device Loki credential every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

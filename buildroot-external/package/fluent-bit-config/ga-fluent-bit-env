@@ -22,8 +22,15 @@
 #   2. Rewrite the env file in full on every start. Never append, never guard on
 #      "the key is already present" — a wrong value must be able to heal.
 #
-# Exit status is always 0: a missing or incomplete credential must degrade to
-# the pre-ADR-0003-Step-3 anonymous behaviour, never take the log stream down.
+# Two modes:
+#   ga-fluent-bit-env          write the env file (ExecStartPre). Exit 0.
+#   ga-fluent-bit-env --check  exit 0 only when a COMPLETE per-device Loki
+#                              credential is present (ExecCondition). Without
+#                              one, fluent-bit does not start: logs are never
+#                              sent without a credential. ga-fluent-bit-cred.timer
+#                              starts the units once the credential arrives; the
+#                              journal keeps what happened before.
+MODE="${1:-write}"
 
 set -u
 
@@ -132,21 +139,24 @@ if [ -n "$CRED" ]; then
     L_TENANT=$(sed -n 's/^tenant: *//p' "$CRED" | head -1)
 fi
 
-# Anonymous-safe fallback. Loki in single-tenant mode ignores both the
-# Authorization header and X-Scope-OrgID, so these sentinels are wire-inert.
+# No complete credential: nothing is sent. --check says so (fluent-bit does not
+# start); a write still produces a file, with an endpoint that cannot be reached
+# (loopback, discard port), so even a start that slips past the check sends nothing.
 if [ -z "$L_HOST" ] || [ -z "$L_PORT" ] || [ -z "$L_USER" ] || \
    [ -z "$L_PASS" ] || [ -z "$L_TENANT" ]; then
     if [ -n "$CRED" ]; then
-        log "loki cred $CRED incomplete — anonymous defaults"
+        log "loki cred $CRED incomplete — logs are not sent until it is complete"
     else
-        log "no per-device loki cred — anonymous defaults"
+        log "no per-device loki cred — logs are not sent until it arrives"
     fi
-    L_HOST=loki.greenautarky.com
-    L_PORT=3100
-    L_USER=anonymous
-    L_PASS=anonymous
-    L_TENANT=anonymous
+    [ "$MODE" = --check ] && exit 1
+    L_HOST=127.0.0.1
+    L_PORT=9
+    L_USER=none
+    L_PASS=none
+    L_TENANT=none
 else
+    [ "$MODE" = --check ] && exit 0
     log "per-device loki cred loaded (user=$L_USER tenant=$L_TENANT endpoint=$L_HOST:$L_PORT)"
 fi
 

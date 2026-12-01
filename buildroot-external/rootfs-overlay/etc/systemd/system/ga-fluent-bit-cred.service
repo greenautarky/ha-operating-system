@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the log shippers once the per-device Loki credential is present
+# fluent-bit-tier0 and fluent-bit only start with a complete per-device Loki
+# credential (their ExecCondition). The credential can arrive after boot, and
+# nothing else starts them then. A start of a running unit does nothing; a
+# unit whose condition (consent, credential) does not hold is skipped again.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block fluent-bit-tier0.service fluent-bit.service
