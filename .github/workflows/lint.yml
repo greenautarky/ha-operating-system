@@ -799,6 +799,10 @@ jobs:
         run: ./tests/gates/device_board_pins/selftest.sh
 
       # Buildroot silently skips a package's patches when a <version>/ directory sits beside them.
+      # legal-info failure/thin archive is FATAL for rc+final bakes, a loud warning for dev bakes (live lib + ga_build.sh wiring).
+      - name: legal-info - rc/final bakes fail on a failed or thin legal-info
+        run: bash tests/gates/legal_info/selftest.sh
+
       - name: Patch directories - a version directory beside .patch files must go red
         run: ./tests/gates/patch_version_dirs/selftest.sh
 
