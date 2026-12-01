@@ -90,19 +90,27 @@ ga_pkg_inputs_record() {
 # DSGW bake: bq25890_charger.ko lacked the "poll-interval" string), the same class as the stale
 # boot.scr. The fingerprint covers every non-.hash file under <patchdir>/<pkg>/ for each patch dir,
 # so adding, editing, renaming or removing a kernel patch dircleans linux (and linux-headers).
+# linux-headers applies the KERNEL's patches too (buildroot package/linux-headers/linux-headers.mk:
+# LINUX_HEADERS_PATCHES = BR2_LINUX_KERNEL_PATCH + <each BR2_GLOBAL_PATCH_DIR>/linux), so its
+# fingerprint covers <dir>/linux AND <dir>/linux-headers. Before 2026-12-01 it read linux-headers/
+# only, recorded "none" and never rebuilt: the DSGW bake tree kept headers patched 2026-11-12 with
+# 0005, which #1179 had moved to patches-held, and legal-info then failed on the missing file.
 GA_PKG_INPUT_KERNEL_PACKAGES="linux linux-headers"
+ga_pkg_inputs_kernel_subdirs() { case "${1:?}" in linux-headers) echo "linux linux-headers" ;; *) echo "$1" ;; esac; }
 
 # ga_pkg_inputs_kernel_fingerprint PKG DIR... -> sha256 ("none" when no patch file exists at all)
 ga_pkg_inputs_kernel_fingerprint() {
-  local _pkg="${1:?}" _i=0 _d _f _n=0 _acc
+  local _pkg="${1:?}" _i=0 _d _f _n=0 _acc _s
   shift
   _acc="$(
     for _d in "$@"; do
       _i=$((_i+1))
-      [[ -d "$_d/$_pkg" ]] || continue
-      while IFS= read -r _f; do
-        printf '%s:%s %s\n' "$_i" "$_f" "$(sha256sum < "$_d/$_pkg/$_f" | cut -d' ' -f1)"
-      done < <(cd "$_d/$_pkg" && find . -type f ! -name '*.hash' | LC_ALL=C sort)
+      for _s in $(ga_pkg_inputs_kernel_subdirs "$_pkg"); do
+        [[ -d "$_d/$_s" ]] || continue
+        while IFS= read -r _f; do
+          printf '%s:%s/%s %s\n' "$_i" "$_s" "$_f" "$(sha256sum < "$_d/$_s/$_f" | cut -d' ' -f1)"
+        done < <(cd "$_d/$_s" && find . -type f ! -name '*.hash' | LC_ALL=C sort)
+      done
     done
   )"
   if [[ -z "$_acc" ]]; then echo none; else printf '%s\n' "$_acc" | sha256sum | cut -d' ' -f1; fi
