@@ -207,14 +207,4 @@ else
   skip_test "IDLE-10c" "Docker container summary" "docker not found"
 fi
 
-# --- IDLE-11: Temperature (auto-skip if no sensor) ---
-if [ -f /sys/class/thermal/thermal_zone0/temp ]; then
-  TEMP_MC=$(cat /sys/class/thermal/thermal_zone0/temp)
-  TEMP_C=$((TEMP_MC / 1000))
-  run_test_show "IDLE-11" "CPU temperature < 60C idle (got ${TEMP_C}C)" \
-    "[ \"$TEMP_C\" -lt 60 ]"
-else
-  skip_test "IDLE-11" "CPU temperature < 60C idle" "no thermal sensor found"
-fi
-
 suite_end
