@@ -218,7 +218,8 @@ eth_has_carrier() {
 wifi_in_range() {
     _ssid=$($NMCLI -t -f 802-11-wireless.ssid connection show "$1" 2>/dev/null | cut -d: -f2-)
     [ -n "$_ssid" ] || return 1
-    $NMCLI -t -f SSID device wifi list 2>/dev/null | grep -qx "$_ssid"
+    # Exact whole-line, fixed-string match: an SSID is not a regex.
+    $NMCLI -t -f SSID device wifi list 2>/dev/null | grep -Fqx -- "$_ssid"
 }
 
 # --- the built-in modem (BUILTIN_MODEM=1 boards only) -----------------------
