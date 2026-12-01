@@ -16,3 +16,14 @@ GA_HASSIO_SUPERVISOR_PIN = 2026.10.5.4
 GA_HASSIO_CORE_PIN = 2026.10.4.6
 # The iHost's add-on set minus ga_ihosthardwarecontrol (armv7-only), see the file.
 HASSIO_ADDON_IMAGES_JSON = $(BR2_EXTERNAL_DSGW210_PATH)/addon-images.json
+
+# --- legal-info: Linux 6.18.54 license hashes (CE/delivery, Thomas 2026-12-01) ---
+# Buildroot checks EVERY hash file in $(PKG)_HASH_FILES, and that list always contains the
+# package's own linux/linux.hash. The pinned Buildroot's file carries the GPL-2.0 hash of an
+# older kernel family, so `legal-info` failed for 6.18.54 ("LICENSES/preferred/GPL-2.0 has wrong
+# sha256 hash") even with the board's correct file in BR2_GLOBAL_PATCH_DIR beside it. Here the
+# list is the board's file only, for this board only (this external.mk is read after linux.mk and
+# only in a DSGW-210 build). The check itself stays on: tarball and license texts are verified
+# against the board's file, and a kernel bump without a new hash file fails loudly.
+LINUX_HASH_FILES = $(BR2_EXTERNAL_DSGW210_PATH)/board/dusun/dsgw210/patches/linux/linux.hash
+LINUX_HEADERS_HASH_FILES = $(BR2_EXTERNAL_DSGW210_PATH)/board/dusun/dsgw210/patches/linux-headers/6.18.54/linux-headers.hash
