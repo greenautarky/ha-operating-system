@@ -8,6 +8,7 @@ usr/libexec/ga-firewall-gate
 new:usr/libexec/ga-data-root.sh
 package/telegraf/ga-telegraf-env=usr/libexec/ga-telegraf-env
 package/fluent-bit-config/ga-fluent-bit-env=usr/libexec/ga-fluent-bit-env
+new:usr/libexec/ga-gm-host-fleet
 usr/libexec/ga-gm-host-release
 usr/libexec/ga-ssh-principal-label
 usr/sbin/ga-manage-ethernet

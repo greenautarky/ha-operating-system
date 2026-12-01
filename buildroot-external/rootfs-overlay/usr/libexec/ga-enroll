@@ -69,6 +69,8 @@ SHARE_PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
 SSH_POSTURE="${GA_ENROLL_SSH_POSTURE:-/usr/libexec/ga-ssh-posture}"
 SSH_HOST_PUB="${GA_ENROLL_SSH_HOST_PUB:-/etc/ssh/keys/ssh_host_ed25519_key.pub}"
 GA_BOARD_CONF="${GA_BOARD_CONF:-/usr/share/ga-board.conf}"
+ENDPOINT_FILE="${GA_ENROLL_ENDPOINT_FILE:-/mnt/data/ga-enroll-endpoint.json}"
+GM_HOST_FLEET="${GA_GM_HOST_FLEET:-/usr/libexec/ga-gm-host-fleet}"
 REFUSED_FILE="${GA_ENROLL_REFUSED_FILE:-/mnt/data/supervisor/share/ga-enroll-refused.json}"
 
 log()  { echo "${LOG_TAG}: $*"; }
@@ -280,4 +282,17 @@ jq -cn --arg hw "$hw_serial" --arg url "$FLEET_URL" --arg ipurl "$FLEET_URL_IP" 
        '{hw_serial:$hw, fleet_url:$url, fleet_url_ip:$ipurl, provisional_id:$pid, enrolled_at:$at, ga_release:$rel, ga_env:$env, fleet_env:$fenv, ssh_auth:$ssh, ssh_host_key:$hk}' \
     | "$SHARE_PUBLISH" "$STATE_FILE" 0644
 log "state written to ${STATE_FILE}"
+# 5b. The same endpoint, where ga_manager can trust it. /share is writable by every
+#     add-on that maps it (and by HA Core), so the fleet endpoint — which decides
+#     where ga_manager sends its API token, the fleet token and the owner password —
+#     is ALSO handed over through ga_manager's own data directory (ga-gm-host-fleet).
+#     ga_manager reads that file and does not take the destination of a secret from
+#     /share. The root-only copy below is the source ga-gm-host-fleet publishes from,
+#     again whenever the add-on's data directory appears (a fresh device has none yet).
+#     The /share fields stay for add-ons that predate the private file.
+jq -cn --arg hw "$hw_serial" --arg url "$FLEET_URL" --arg ipurl "$FLEET_URL_IP" \
+       '{hw_serial:$hw, fleet_url:$url, fleet_url_ip:$ipurl}' \
+    | "$SHARE_PUBLISH" "$ENDPOINT_FILE" 0600 \
+    || warn "could not write the private endpoint record ${ENDPOINT_FILE} — ga_manager will not get the private endpoint file"
+"$GM_HOST_FLEET" || warn "ga-gm-host-fleet did not publish (the add-on's data directory may not exist yet; ga-gm-host-release retries when it appears)"
 [ -z "$incomplete" ] || die "enrolment incomplete (${incomplete}) — bridge state written, retrying"
