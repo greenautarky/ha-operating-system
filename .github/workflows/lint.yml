@@ -748,6 +748,12 @@ jobs:
         # pass with the first-brace sed). Red on the pre-change gate and the pre-change suite.
         run: bash tests/gates/fw_forward_dnat/selftest.sh
 
+      - name: logs leave the device only with a per-device Loki credential
+        # tests/gates/fluent_bit_no_anonymous: the live ga-fluent-bit-env against a fake data root
+        # (no / incomplete / complete credential) and the live units (ExecCondition, no anonymous
+        # default, credential timer). Red on the tree before this change: 14 of 17.
+        run: bash tests/gates/fluent_bit_no_anonymous/selftest.sh
+
       - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
         # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
         # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in

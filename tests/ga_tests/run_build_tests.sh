@@ -3007,8 +3007,8 @@ if [[ -n "$SRC" ]]; then
     fi
 
     # INT-03: fluent-bit.conf points at Loki correctly. Since #172 the OUTPUT
-    # Host is env-based (`Host ${LOKI_HOST}`, anonymous-safe default
-    # loki.greenautarky.com), so accept EITHER the ${LOKI_HOST} indirection OR
+    # Host is env-based (`Host ${LOKI_HOST}`; without a per-device credential the unit does not start,
+    # see fluent_bit_no_anonymous), so accept EITHER the ${LOKI_HOST} indirection OR
     # the literal host from ga-services.conf — both are correct.
     if [[ -f "$FB_CONF" ]] && grep -qE "\\$\\{LOKI_HOST\\}|$_LOKI_HOST" "$FB_CONF" 2>/dev/null; then
       _pass "INT-03: fluent-bit.conf loki output configured (env \${LOKI_HOST} or $_LOKI_HOST)"

@@ -29,17 +29,15 @@ Type=simple
 # /bin/sh ever sees them; the previous inline version therefore wrote EMPTY
 # LOKI_* values, and its "key already present" guard made them permanent. The
 # script rewrites the env file in full on every start, so a wrong value heals.
-# It always exits 0 — an absent cred degrades to the anonymous defaults below
-# instead of taking the stream down.
+# Without a complete per-device Loki credential the unit does not start (no
+# failure, no restart loop); ga-fluent-bit-cred.timer starts it once it arrives.
+ExecCondition=/usr/libexec/ga-fluent-bit-env --check
 ExecStartPre=/usr/libexec/ga-fluent-bit-env
 
-# Fallback for the case where /mnt/data/fluent-bit/env cannot be read at all
-# (EnvironmentFile below is optional — note the leading '-'). These LOKI_*
-# reproduce the pre-ADR-0003-Step-3 behaviour: plain :3100, no auth. Loki in
-# single-tenant mode ignores both the Authorization header and X-Scope-OrgID,
-# so the "anonymous" sentinels are wire-inert.
+# Defaults when /mnt/data/fluent-bit/env cannot be read: an endpoint that cannot be
+# reached, so nothing is ever sent without the per-device credential.
 Environment=GA_ENV=unknown DEVICE_UUID=unknown DEVICE_LABEL=unknown
-Environment=LOKI_HOST=loki.greenautarky.com LOKI_PORT=3100 LOKI_USER=anonymous LOKI_PASSWORD=anonymous LOKI_TENANT=anonymous
+Environment=LOKI_HOST=127.0.0.1 LOKI_PORT=9 LOKI_USER=none LOKI_PASSWORD=none LOKI_TENANT=none
 
 # Written by the ExecStartPre above; overrides the defaults for ExecStart.
 EnvironmentFile=-/mnt/data/fluent-bit/env
