@@ -389,6 +389,9 @@ jobs:
         # fails the wiring checks.
         run: sh tests/ga_tests/lib/sample_window_selftest.sh
 
+      - name: idle_perf IDLE-10b judged on the share of time above 5 % over >= 3 health-tick periods (real K31 series)
+        run: sh tests/ga_tests/lib/time_share_selftest.sh
+
       - name: CFG-32..34 judge the HTTP config Core RUNS, not the YAML it ignores
         # Core 2026.8 imports a YAML `http:` block once and then ignores it, so
         # the old YAML greps were green while Core refused every proxied request.
@@ -795,6 +798,14 @@ jobs:
         # pre-change script.
         run: bash tests/gates/check_images_board/selftest.sh
 
+      # NET-11, reboot -08, FW-27, FEAT-02, ETHF-04, hw_iodomain on an iHost- and a DSGW-shaped fixture.
+      - name: Device suites take the network names from the board's pins (both boards)
+        run: ./tests/gates/device_board_pins/selftest.sh
+
+      # Buildroot silently skips a package's patches when a <version>/ directory sits beside them.
+      - name: Patch directories - a version directory beside .patch files must go red
+        run: ./tests/gates/patch_version_dirs/selftest.sh
+
       - name: ga-manager-guard (watchdog toggle + revive a dead ga_manager, Odoo #2166)
         # Drives the LIVE script against a stateful stub of `docker exec hassio_cli ha addons`:
         # must-flag = crash -> started, toggle off -> on, the Supervisor's 5-attempt give-up ->
@@ -812,6 +823,8 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: Per-path uplink probe (Odoo #2201 D2) - live helper, stub transport, real 50-ga.conf
+        run: sh tests/ga_tests/uplink_path_probe/selftest.sh
 
       - name: Wi-Fi regulatory domain (site file > board default > nothing; DSGW default DE)
         # Drives the real ga-wifi-regdom against a stub iw and the REAL DSGW board
@@ -840,17 +853,19 @@ jobs:
       - name: Frequent timers capped at notice (journal volume)
         run: ./tests/gates/frequent_timer_loglevel/selftest.sh
 
-      # The journal is RAM-only (Odoo #1256, option C): the persistent journal
-      # was more than half of all SD writes. The failure trail that replaces
-      # `journalctl -b -1` must stay wired to its three triggers (clean
-      # shutdown, before rauc install, ga-boot-check) and bounded at 2 MiB.
+      # The journal is PERSISTENT and hard-capped (64M on the data partition,
+      # reversed 2026-11-30 from the RAM-only journal of Odoo #1256 option C),
+      # with a loud check for the RAM fallback. The failure trail
+      # (ga-journal-dump) stays as the second line and must stay wired to its
+      # three triggers (clean shutdown, before rauc install, ga-boot-check)
+      # and bounded at 2 MiB.
       # HAOS 18.x: the value is the EFFECTIVE one over upstream's journald.conf
       # and every drop-in of the GA layer and the board tree, per board in
       # GA_BOARDS (a board drop-in sorting after the GA one used to set
       # Storage=auto back). Fixtures: one must-fail tree per check, must-pass
       # trees, plus the live script run over an oversized fake journal and a
       # mutant that must breach the bound. Needs the haos/ submodule (above).
-      - name: Journal is volatile; failure trail wired to 3 triggers and bounded
+      - name: Journal is persistent + capped + loud fallback; failure trail wired to 3 triggers and bounded
         run: ./tests/gates/journald_volatile/selftest.sh
 
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
@@ -1041,6 +1056,13 @@ jobs:
       # create-release.sh a release is produced with no evidence at all.
       - name: release gate (no release without complete evidence for the exact image sha256)
         run: ./tests/gates/release_evidence/selftest.sh
+
+      # A release label must belong to the line this branch declares (version.yaml
+      # release_line): a 1.6.x label cut from the 1.5 line would skip the 1.6 gate
+      # fields. Reads the LIVE declaration, drives the live gate + create-release.sh,
+      # fails if the declaration is missing.
+      - name: release line guard (a label of another line is refused, --override-gate included)
+        run: ./tests/gates/release_line/selftest.sh
 
       # systemd ignores an After=/Before=/Wants= on a unit that does not exist,
       # and StartLimitIntervalSec= in [Service], without failing anything:
@@ -1346,6 +1368,14 @@ jobs:
       - name: Baked snapshots (an empty containerd snapshot store must go red)
         run: ./tests/gates/baked_snapshots/selftest.sh
 
+      # A reused output tree (update/partial/kernel bake) shipped a boot.scr generated before the VCCIO5
+      # change and a legal-info of an earlier bake; a patches/<pkg>/<version>/ directory without a patch makes
+      # Buildroot skip the parent directory's patches. scripts/check-clean-bake.sh compares the text embedded
+      # in boot.scr with uboot-boot.ush and scans the global patch dirs. Fixtures: a boot.scr written by the
+      # real mkimage (pinned pair), the stale pre-optionB script, tree specs for the patch dirs. No haos needed.
+      - name: Clean-bake guards (a stale boot.scr / a shadowing patch dir must go red)
+        run: ./tests/gates/clean_bake/selftest.sh
+
       # The BUILT updater.json (data.ext4) must carry every version + image of version.json; a source grep
       # (SRC-06) passed on rc1 while the real seed was Core-only. Fixtures: the real rc13 Core-only seed,
       # zero-byte, invalid, missing plugin, upstream image name (red); a full seed and the LIVE generator's
@@ -1412,6 +1442,11 @@ jobs:
       # room_modes.sh, driven through the LIVE test.sh with docker/curl shims.
       - name: "Heating suite selftest (fixtures: must-fail / must-pass / must-skip)"
         run: ./tests/ga_tests/heating/selftest.sh
+
+      # SONOFF TRV-ZBT / SNZB-02UL integration outcomes (Odoo #2225): red AND green
+      # over fixture device trees, driven through the LIVE test.sh.
+      - name: "Zigbee new models suite selftest (fixtures: must-fail / must-pass / must-skip)"
+        run: ./tests/ga_tests/zigbee_new_models/selftest.sh
 
       # HA Core -> ga_homeassistant_db. BOSv1.4.0-rc2 had no Core InfluxDB entry
       # and Core wrote nothing there. Both halves, both directions: the device

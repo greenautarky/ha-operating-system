@@ -4222,7 +4222,7 @@ PKG_TG="${GA_SRC:+${GA_SRC}/buildroot-external/package/telegraf}"
 RAUC_INSTALL="${TARGET}/usr/sbin/ga-rauc-install"
 [[ -f "$RAUC_INSTALL" ]] || RAUC_INSTALL="${OVL}/usr/sbin/ga-rauc-install"
 
-# --- Volatile journal + bounded failure trail (Odoo #1256, option C) ---
+# --- Persistent bounded journal + failure trail (reversed from the RAM-only journal of Odoo #1256 option C, 2026-11-30) ---
 # Source-level counterpart of tests/gates/journald_volatile/selftest.sh (which
 # runs over fixtures and the live script); this block checks the BUILT tree.
 # HAOS 18.x: upstream owns etc/systemd/journald.conf (Storage=auto); the GA
@@ -4241,12 +4241,18 @@ fi
 _jd_f() { ov_file "$1" "${_jd_roots[@]}" 2>/dev/null || echo "/nonexistent/$1"; }
 if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1; then
   _jd_st="$(jd_effective Storage "${_jd_roots[@]}")"
-  [[ "$_jd_st" == "volatile" ]] \
-    && _pass "JD-B01: journald's effective Storage= is volatile ($(jd_files "${_jd_roots[@]}" | wc -l) files)" \
-    || _fail "JD-B01: journald's effective Storage= is '${_jd_st}', not volatile (journald is the largest SD writer when persistent)"
-  [[ "$(jd_effective RuntimeMaxUse "${_jd_roots[@]}")" =~ ^[0-9]+M$ ]] \
-    && _pass "JD-B02: the RAM journal is bounded (effective RuntimeMaxUse)" \
-    || _fail "JD-B02: effective RuntimeMaxUse missing - the RAM journal is unbounded"
+  [[ "$_jd_st" == "persistent" ]] \
+    && _pass "JD-B01: journald's effective Storage= is persistent ($(jd_files "${_jd_roots[@]}" | wc -l) files)" \
+    || _fail "JD-B01: journald's effective Storage= is '${_jd_st}', not persistent (a reboot erases the journal)"
+  _jd_sm="$(jd_effective SystemMaxUse "${_jd_roots[@]}")"; _jd_kf="$(jd_effective SystemKeepFree "${_jd_roots[@]}")"
+  { [[ "$_jd_sm" =~ ^([0-9]+)M$ ]] && [[ "${BASH_REMATCH[1]}" -le 64 ]] && [[ "$_jd_kf" =~ ^([0-9]+)M$ ]] && [[ "${BASH_REMATCH[1]}" -ge 64 ]]; } \
+    && _pass "JD-B02: the persistent journal is hard-capped (SystemMaxUse=${_jd_sm}, SystemKeepFree=${_jd_kf})" \
+    || _fail "JD-B02: effective SystemMaxUse='${_jd_sm}' (need <=64M) / SystemKeepFree='${_jd_kf}' (need >=64M)"
+  { [[ -x "$(_jd_f usr/libexec/ga-journal-persist-check)" ]] \
+    && grep -qE '^[^#]*echo "<4>' "$(_jd_f usr/libexec/ga-journal-persist-check)" \
+    && { [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]] || [[ -f "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]]; }; } \
+    && _pass "JD-B08: ga-journal-persist-check present, warns at <4>, enabled (the RAM fallback is loud)" \
+    || _fail "JD-B08: ga-journal-persist-check missing, not at warning level, or not enabled"
   if [[ -x "$(_jd_f usr/libexec/ga-journal-dump)" ]]; then
     _pass "JD-B03: ga-journal-dump present and executable"
     grep -qE '^MAX_BYTES=2097152$' "$(_jd_f usr/libexec/ga-journal-dump)" \
@@ -4263,7 +4269,7 @@ if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1;
   grep -q 'ga-journal-dump' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
     && _pass "JD-B07: ga-boot-check dumps on an unclean previous boot" || _fail "JD-B07: ga-boot-check does not call ga-journal-dump"
 else
-  _fail "JD-B01..07: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
+  _fail "JD-B01..08: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
 fi
 
 if [[ -f "$RAUC_INSTALL" ]]; then

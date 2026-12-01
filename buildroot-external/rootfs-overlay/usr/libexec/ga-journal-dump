@@ -2,12 +2,12 @@
 # ga-journal-dump <reason> - persist a bounded failure trail of the RAM journal.
 #
 # WHY
-#   journald runs Storage=volatile (etc/systemd/journald.conf.d/00-ga.conf): the journal
-#   lives in /run and is gone after a reboot. That removes the largest single
-#   writer on the SD card (more than half of all writes on an idle device,
-#   Odoo #1256). What it must not remove is the evidence of WHY a device went
-#   down or failed an update. This script writes that evidence, small and
-#   bounded, to the data partition:
+#   History: journald ran Storage=volatile from BOSv1.5.2 to BOSv1.6.1 (Odoo #1256)
+#   and this was the only trail across a reboot. Since BOSv1.6.2 the journal is
+#   persistent and capped (etc/systemd/journald.conf.d/00-ga.conf), and this
+#   dump is the SECOND line: small, bounded, kept even when the journal is lost
+#   or rotated (full data partition, RAM fallback, long outage). It writes the
+#   evidence of WHY a device went down or failed an update to the data partition:
 #
 #     triggers (each one calls this script, a gate checks the wiring):
 #       shutdown        ga-journal-dump-shutdown.service, ExecStop on a clean
