@@ -30,6 +30,8 @@ echo "--- reachability (live ga_build.sh)"
 grep -q '^\. "\${SCRIPT_DIR}/lib/legal-info.sh"$' "$GB" && ok "ga_build.sh sources the lib" || bad "lib not sourced"
 n=$(awk '/^archive_legal_info\(\) \{/,/^}/' "$GB" | grep -c 'ga_legal_info_verdict "\$GA_RELEASE" "\$_lrc" "\$legal_dir/manifest.csv" || return 1')
 [ "$n" = 1 ] && ok "archive_legal_info returns 1 on a fatal verdict" || bad "verdict call in archive_legal_info: $n"
-grep -q '^archive_legal_info || exit 1$' "$GB" && ok "the bake exits when archive_legal_info fails" || bad "archive_legal_info is not '|| exit 1'"
+# the call stays a bare line (tests/gates/evidence_order parses it); set -e must be on there, so return 1 stops the bake
+cl=$(grep -n '^archive_legal_info$' "$GB" | cut -d: -f1)
+if [ -n "$cl" ] && head -n "$cl" "$GB" | grep -qE '^set -[a-z]*e' && ! head -n "$cl" "$GB" | awk '/^set -[a-z]*e/{on=1} /^set \+e/{on=0} END{exit on}'; then ok "the bake exits when archive_legal_info fails (set -e active at line $cl)"; else bad "archive_legal_info call (line ${cl:-none}) is not under set -e"; fi
 ! awk '/^archive_legal_info\(\) \{/,/^}/' "$GB" | grep -q 'WARN: legal-info generation failed, skipping' && ok "the old silent WARN-and-skip is gone" || bad "old WARN still there"
 echo "legal_info selftest: $pass ok, $fail failed"; [ "$pass" -ge 15 ] && [ "$fail" = 0 ]

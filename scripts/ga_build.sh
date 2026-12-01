@@ -2683,7 +2683,7 @@ archive_build_configs
 
 # 9) Archive legal-info (licenses) — always (the skip flag is D11 step 1)
 log_build_step "Archive legal-info"
-archive_legal_info || exit 1
+archive_legal_info
 
 # ga_cve_enforcement — the ONE flag that decides whether an OS-level D1 policy
 # block stops the bake (scripts/cve-enforcement.conf). Prints report|block.
