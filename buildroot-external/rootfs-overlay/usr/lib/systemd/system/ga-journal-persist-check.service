@@ -1,0 +1,12 @@
+[Unit]
+Description=GreenAutarky check that the journal is persistent (warns loudly when it fell back to RAM)
+Documentation=man:journald.conf(5)
+After=systemd-journal-flush.service mnt-data.mount var-log-journal.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-journal-persist-check
+TimeoutStartSec=30s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+{"data":{"devices":[{"identifiers":[["mqtt","zigbee2mqtt_0x00000000000000a2"]],"area_id":"test_room"},{"identifiers":[["mqtt","zigbee2mqtt_0x00000000000000b2"]],"area_id":"test_room"}]}}

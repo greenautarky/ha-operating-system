@@ -1,0 +1,56 @@
+#!/bin/sh
+# ga-journal-persist-check - say LOUDLY when the journal is not persistent.
+#
+# journald runs Storage=persistent (etc/systemd/journald.conf.d/00-ga.conf) on
+# the data partition (upstream bind mount /mnt/data/logs -> /var/log/journal).
+# Storage=persistent silently falls back to RAM when that is not usable (data
+# partition full, read-only, bind mount missing). Nothing breaks, but the next
+# reboot erases the evidence, which is exactly what this journal exists to keep.
+# So every boot, after the journal flush, this oneshot checks the outcome and
+# logs ONE line at warning level (<4>, passes the log shipper's PRIORITY 0-4
+# filter, so it reaches the central log) when the journal is not on disk.
+# It always exits 0: a check must never fail the boot.
+#
+# Test hooks (host tests only): GA_JP_DATA, GA_JP_JOURNAL, GA_JP_PROC, GA_JP_PIDS, GA_JP_MIN_FREE_KB.
+
+DATA="${GA_JP_DATA:-/mnt/data}"
+JDIR="${GA_JP_JOURNAL:-/var/log/journal}"
+PROC="${GA_JP_PROC:-/proc}"
+MIN_FREE_KB="${GA_JP_MIN_FREE_KB:-131072}"   # = SystemKeepFree=128M
+
+why=""
+add() { why="${why:+$why; }$1"; }
+
+# 1. /var/log/journal must be on the data partition, not on the read-only rootfs.
+d1="$(stat -c %d "$JDIR" 2>/dev/null)"
+d2="$(stat -c %d "$DATA" 2>/dev/null)"
+if [ -z "$d1" ] || [ -z "$d2" ]; then
+    add "cannot stat $JDIR or $DATA"
+elif [ "$d1" != "$d2" ]; then
+    add "$JDIR is not on the data partition (bind mount missing)"
+fi
+
+# 2. journald must hold a journal file open under it (the OUTCOME, not the config).
+open=0
+for p in ${GA_JP_PIDS:-$(pidof systemd-journald 2>/dev/null)}; do
+    for f in "$PROC/$p"/fd/*; do
+        case "$(readlink "$f" 2>/dev/null)" in
+            "$JDIR"/*.journal|"$JDIR"/*/*.journal) open=1 ;;
+        esac
+    done
+done
+[ "$open" = 1 ] || add "journald writes no journal file under $JDIR (running from RAM)"
+
+# 3. free space on the data partition (journald stops writing below SystemKeepFree).
+free_kb="$(df -Pk "$DATA" 2>/dev/null | awk 'NR==2{print $4}')"
+case "$free_kb" in
+    ''|*[!0-9]*) add "cannot read free space of $DATA" ;;
+    *) [ "$free_kb" -ge "$MIN_FREE_KB" ] || add "data partition has only $((free_kb / 1024)) MiB free (< 128 MiB SystemKeepFree)" ;;
+esac
+
+if [ -n "$why" ]; then
+    echo "<4>WARNING: JOURNAL NOT PERSISTENT - a reboot will erase the logs: $why"
+else
+    echo "<6>journal persistent on the data partition ($JDIR), free ${free_kb} KiB"
+fi
+exit 0

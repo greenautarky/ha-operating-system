@@ -92,6 +92,52 @@ FB_OPTS=''
 if [ "$rc" -ne 0 ]; then _pass "PKGIN-08 unreadable fluent-bit options: refuses (rc=$rc), does not guess"; else _fail "PKGIN-08 unreadable fluent-bit options: rc=0"; fi
 FB_OPTS='-DFLB_MINIMAL=On -DFLB_OUT_LOKI=On -DFLB_IN_TAIL=On'
 
+
+# --- kernel: patches from every BR2_GLOBAL_PATCH_DIR dir (the stale-kernel class) ---
+# The lib resolves the dirs with the LIVE scripts/check-clean-bake.sh from OUT/.config.
+for f in ga_pkg_inputs_kernel_rebuild_if_changed ga_pkg_inputs_kernel_record ga_pkg_inputs_kernel_fingerprint; do
+  declare -F "$f" >/dev/null || { echo "  FAIL  PKGIN-K00: $f not defined by $LIB"; exit 1; }
+done
+load "$LIB" || exit 1
+KOUT="$W/kout" EXT="$W/ext" BOARD="$W/ext/board-patches"
+mkdir -p "$KOUT" "$EXT/patches/linux" "$BOARD/linux" "$BOARD/linux-headers/6.18.54"
+echo "export BR2_EXTERNAL_T_PATH = $EXT" > "$KOUT/.br2-external.mk"
+echo "BR2_GLOBAL_PATCH_DIR=\"\$(BR2_EXTERNAL_T_PATH)/patches \$(BR2_EXTERNAL_T_PATH)/board-patches\"" > "$KOUT/.config"
+echo 'k0005' > "$BOARD/linux/0005-x.patch"
+echo 'hash' > "$BOARD/linux/linux.hash"
+echo 'hash' > "$BOARD/linux-headers/6.18.54/linux-headers.hash"
+krun() { : > "$CALLS"; ga_pkg_inputs_kernel_rebuild_if_changed "$KOUT" "ext" >"$W/kout.log" 2>&1; echo $? > "$W/rc"; sort "$CALLS" | tr '\n' ' ' | sed 's/ $//'; }
+kexpect() { local got; got="$(krun)"; if [ "$got" = "$2" ]; then _pass "$1: rebuilt [$got]"; else _fail "$1: rebuilt [$got], want [$2]"; fi; }
+kexpect "PKGIN-K01 no record: linux (has patches) is rebuilt, patch-less linux-headers is not" "linux"
+ga_pkg_inputs_kernel_record "$KOUT"
+kexpect "PKGIN-K02 green: nothing changed since the last good build" ""
+echo 'k0006' > "$BOARD/linux/0006-bq.patch"
+kexpect "PKGIN-K03 RED (the incident): a board kernel patch landed after the tree was built" "linux"
+ga_pkg_inputs_kernel_record "$KOUT"
+echo 'k0006 edited' > "$BOARD/linux/0006-bq.patch"
+kexpect "PKGIN-K04 a kernel patch was edited (same name)" "linux"
+ga_pkg_inputs_kernel_record "$KOUT"
+echo 'k' > "$EXT/patches/linux/0001-g.patch"
+kexpect "PKGIN-K05 a patch in the OTHER global patch dir changed" "linux"
+ga_pkg_inputs_kernel_record "$KOUT"
+echo 'h' > "$BOARD/linux-headers/6.18.54/0001-h.patch"
+kexpect "PKGIN-K06 a linux-headers patch (version subdir) was added" "linux-headers"
+ga_pkg_inputs_kernel_record "$KOUT"
+echo 'new hash' > "$BOARD/linux/linux.hash"
+kexpect "PKGIN-K07 a .hash change alone is not a patch change" ""
+rm "$BOARD/linux/0005-x.patch"
+kexpect "PKGIN-K08 a kernel patch was removed" "linux"
+ga_pkg_inputs_kernel_record "$KOUT"
+rm "$KOUT/.config"
+: > "$CALLS"; ga_pkg_inputs_kernel_rebuild_if_changed "$KOUT" "ext" >/dev/null 2>&1; rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$CALLS" ]; then _pass "PKGIN-K09 unreadable BR2_GLOBAL_PATCH_DIR: refuses (rc=$rc), builds nothing"; else _fail "PKGIN-K09 unreadable patch dirs: rc=$rc calls=$(cat "$CALLS")"; fi
+
+# reachability: ga_build.sh must call the kernel check in the update, partial and kernel branches, and record after the build
+GB="$REPO_ROOT/scripts/ga_build.sh"
+n="$(grep -c '^  ga_pkg_inputs_kernel_rebuild_if_changed "\$OUT" "\$BR2_EXTERNAL_PATH" || exit 1$' "$GB")"
+if [ "$n" -eq 3 ]; then _pass "PKGIN-K10 ga_build.sh runs the kernel check in update, partial and kernel mode"; else _fail "PKGIN-K10 ga_build.sh has $n kernel-check calls, want 3"; fi
+if grep -q '^ga_pkg_inputs_kernel_record "\$OUT" || exit 1$' "$GB"; then _pass "PKGIN-K11 ga_build.sh records the kernel inputs after the build"; else _fail "PKGIN-K11 no kernel record call in ga_build.sh"; fi
+
 # --- mutant: fingerprint by file NAMES only -----------------------------------
 sed 's/\$(sha256sum < "\$_root\/\$_pkg\/\$_f" | cut -d. . -f1)/x/' "$LIB" > "$W/mutant.sh"
 if cmp -s "$LIB" "$W/mutant.sh"; then
