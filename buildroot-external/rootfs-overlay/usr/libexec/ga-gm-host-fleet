@@ -1,0 +1,53 @@
+#!/bin/sh
+# ga-gm-host-fleet — give ga_manager the fleet-manager endpoint in the add-on's
+# OWN data directory, not in /share.
+#
+# WHY: the endpoint decides where ga_manager sends the credentials it holds (its
+# API token, the device's fleet token, the generated HA owner password). Every
+# add-on that maps /share read-write, and HA Core, can rewrite
+# /share/ga-enroll-state.json, so that file cannot be the thing that decides it.
+# Only root on the host and ga_manager can write ga_manager's data directory
+# (the ADR-0041 pattern, same as ga-gm-host-release).
+#
+#   source (root-only, written by ga-enroll):  /mnt/data/ga-enroll-endpoint.json
+#   target (ga_manager sees it as /data/ga-host-fleet.json):
+#       <supervisor data root>/99f1cad4_ga_manager/ga-host-fleet.json
+#     {"hw_serial": ..., "fleet_url": ..., "fleet_url_ip": ...}   (no secrets)
+#
+# It runs after every enrolment (called by ga-enroll) and whenever ga_manager's
+# data directory appears (called by ga-gm-host-release, which the .path unit
+# fires on first install — on a fresh device the directory does not exist yet
+# when ga-enroll runs). The directory itself is never created here.
+#
+# The target path is pinned (no *_ga_manager glob). The write goes through
+# ga-share-publish (staged host-only, renamed into place), so a symlink at the
+# target is replaced, never followed.
+#
+# GA_GM_DATA_DIR / GA_ENROLL_ENDPOINT_FILE / GA_SHARE_PUBLISH relocate the paths
+# (host tests only; nothing on a device sets them).
+set -u
+
+SRC="${GA_ENROLL_ENDPOINT_FILE:-/mnt/data/ga-enroll-endpoint.json}"
+PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
+
+log() { echo "ga-gm-host-fleet: $*" >&2; }
+
+GM_DATA_DIR="${GA_GM_DATA_DIR:-/mnt/data/supervisor/addons/data/99f1cad4_ga_manager}"
+TARGET="$GM_DATA_DIR/ga-host-fleet.json"
+
+if [ -L "$GM_DATA_DIR" ] || [ ! -d "$GM_DATA_DIR" ]; then
+	log "no ga_manager data directory at $GM_DATA_DIR (add-on not installed yet) — nothing written"
+	exit 0
+fi
+if [ ! -s "$SRC" ]; then
+	log "WARNING: $SRC is missing or empty (ga-enroll has not completed on this host) — $TARGET not written"
+	exit 1
+fi
+# Refuse to publish anything that is not the three expected string fields.
+if ! jq -e 'type=="object" and (.hw_serial|type=="string" and length>0) and (.fleet_url|type=="string" and length>0)' "$SRC" >/dev/null 2>&1; then
+	log "WARNING: $SRC is not a valid endpoint record — $TARGET not written"
+	exit 1
+fi
+jq -c '{hw_serial, fleet_url, fleet_url_ip: (.fleet_url_ip // "")}' "$SRC" | "$PUBLISH" "$TARGET" 0644 \
+	|| { log "WARNING: could not publish $TARGET"; exit 1; }
+log "published fleet endpoint to $TARGET"
