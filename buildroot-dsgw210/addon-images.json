@@ -26,7 +26,11 @@
     },
     "ga_default_addon": {
       "image": "ghcr.io/greenautarky/ga_default_addon-{arch}",
-      "version": "2.3.1"
+      "version": "2.4.0",
+      "store_ahead": {
+        "reason": "2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225), same pin as the iHost line (tests/gates/check_images_board keeps both boards' ga_default_addon in step). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
+        "until": "2026-12-18"
+      }
     },
     "ga_hmvapp_addon": {
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
