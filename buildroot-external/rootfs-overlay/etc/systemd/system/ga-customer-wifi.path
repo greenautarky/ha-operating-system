@@ -1,0 +1,17 @@
+[Unit]
+# The resident saved (or removed) their own Wi-Fi in Settings (Odoo #2227).
+# HA Core has no host access; it drops one request file into its PRIVATE config
+# dir and this unit acts on it. PathChanged: Core writes the file atomically
+# (temp + rename), so the event is the rename into place. The service deletes
+# the request first thing, so PathExists cannot hot-loop on a request it
+# already took; it is there for a request that arrived while the host was
+# still booting.
+Description=Apply the resident's own Wi-Fi when a request arrives
+
+[Path]
+PathChanged=/mnt/data/supervisor/homeassistant/.storage/greenautarky_secrets/customer-wifi-request.json
+PathExists=/mnt/data/supervisor/homeassistant/.storage/greenautarky_secrets/customer-wifi-request.json
+Unit=ga-customer-wifi.service
+
+[Install]
+WantedBy=paths.target

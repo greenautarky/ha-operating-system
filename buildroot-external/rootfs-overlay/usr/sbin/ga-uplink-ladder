@@ -95,6 +95,24 @@
 # there a switch is a reconnect, verified and rolled back (rules above), never
 # a metric change. GA_UPLINK_FAILOVER=0 turns the eth0 part off.
 #
+# CUSTOMER WI-FI RUNG (Odoo #2227; ships only after the #2228 failover proof)
+# ---------------------------------------------------------------------------
+# The resident may add their own Wi-Fi (`ga-customer-wifi`, profile
+# `ga-customer-wifi`, route metric 300, autoconnect-priority 15: ETH 100 <
+# customer 300 < dongle AP 500). One radio: customer Wi-Fi and the dongle's AP
+# are SWITCHED. NM never roams from a lower-priority profile to a higher one by
+# itself, so once the ladder stands on the dongle (or the install Wi-Fi) it must
+# also find the way BACK: every GA_UPLINK_CWIFI_RETRY_S (600 s, doubling per
+# failure up to 1 h) it rescans, and when the resident's SSID is in range it
+# brings the profile up, probes wlan0 (per-path probe) and keeps it only when
+# clean; otherwise the previous rung is restored in the same tick. Both legs are
+# recorded as switches (seq, reason) and published in "switches"; the status
+# gains "customer_wifi" {configured, active, fails, barred_until} - NEVER the
+# SSID or the password, which stay on the device. The dongle profile is never
+# touched: switching is `connection up`, not delete/modify.
+# `ga-uplink-ladder record-switch FROM TO REASON PROBES` lets ga-customer-wifi
+# write its own switches into the same history.
+#
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
 # switches silently is how we end up debugging a site instead of reading it.
@@ -175,6 +193,15 @@ HIST_DIR="${GA_UPLINK_HIST_DIR:-/mnt/data/ga-uplink.d}"
 SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}"
 LAST_SWITCH_JSON=null
 RESCAN_REC="$STATE.rescan"
+# customer Wi-Fi rung (see header)
+CWIFI_ON="${GA_UPLINK_CWIFI:-1}"
+CWIFI="${GA_CWIFI_PROFILE:-ga-customer-wifi}"
+WLAN_IF="${GA_CWIFI_IFACE:-wlan0}"
+CWIFI_RETRY_S="${GA_UPLINK_CWIFI_RETRY_S:-600}"
+CWIFI_BAR_MAX_S="${GA_UPLINK_CWIFI_BAR_MAX_S:-3600}"
+CWIFI_DIR="${GA_CWIFI_STATE_DIR:-/run/ga-customer-wifi.d}"
+WIFI_LOCK="${GA_WIFI_LOCK:-/run/ga-wifi-switch.lock}"
+CWIFI_JSON='{"configured":false}'
 # per-tick facts published in the status file
 SPARE=""; LAST_RUNG=false; SEARCHING=false
 LAST_RESCAN=$(cat "$RESCAN_REC" 2>/dev/null || true)
@@ -585,7 +612,7 @@ write_status() {
     _mj=""; [ -z "$MODEM_JSON" ] || _mj=",\"modem\":$MODEM_JSON"
     [ -s "$SWITCH_LOG" ] && LAST_SWITCH_JSON=$(head -1 "$SWITCH_LOG")
     _sw="[$(paste -sd, "$HIST_DIR/switches" 2>/dev/null)]"
-    _mj=",\"failover\":{\"enabled\":$([ "$FAILOVER" = 1 ] && echo true || echo false),\"eth_demoted\":$([ -f "$FO_REC" ] && echo true || echo false)},\"last_switch\":$LAST_SWITCH_JSON,\"switches\":$_sw$_mj"
+    _mj=",\"failover\":{\"enabled\":$([ "$FAILOVER" = 1 ] && echo true || echo false),\"eth_demoted\":$([ -f "$FO_REC" ] && echo true || echo false)},\"last_switch\":$LAST_SWITCH_JSON,\"switches\":$_sw,\"customer_wifi\":$CWIFI_JSON$_mj"
     printf '{"rung":"%s","verdict":"%s","strikes":%s,"parked":"%s","spare":"%s","last_rung":%s,"searching":%s,"last_rescan":"%s","updated_at":"%s","paths":%s%s}\n' \
         "$1" "$2" "$3" "$(ls "$PARK_DIR" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')" \
         "$SPARE" "$LAST_RUNG" "$SEARCHING" "$LAST_RESCAN" "$(iso_now)" "$PATHS_JSON" "$_mj" \
@@ -649,6 +676,72 @@ observe_start() {
 # recorded separately (the marker cannot tell the two apart).
 observe_end() { _c=$(active_connection); echo "${_c:-none}" > "$HIST_DIR/active" 2>/dev/null; }
 
+# --- customer Wi-Fi: the way back from the dongle (Odoo #2227) ----------------
+cwifi_num() { _v=$(cat "$CWIFI_DIR/$1" 2>/dev/null); case "$_v" in ''|*[!0-9]*) echo 0 ;; *) echo "$_v" ;; esac; }
+radio_conn() { $NMCLI -t -f GENERAL.CONNECTION device show "$WLAN_IF" 2>/dev/null | head -1 | cut -d: -f2-; }
+cwifi_bar_s() {   # seconds to wait after $1 consecutive failures: RETRY, x2, x4 ... capped
+    _n=$1; _b=$CWIFI_RETRY_S
+    while [ "$_n" -gt 1 ] && [ "$_b" -lt "$CWIFI_BAR_MAX_S" ]; do _b=$((_b * 2)); _n=$((_n - 1)); done
+    [ "$_b" -le "$CWIFI_BAR_MAX_S" ] || _b=$CWIFI_BAR_MAX_S
+    echo "$_b"
+}
+cwifi_fail() {   # a try did not end on the customer Wi-Fi: back off longer each time
+    _f=$(( $(cwifi_num fails) + 1 )); echo "$_f" > "$CWIFI_DIR/fails"
+    mkdir -p "$TRIED_DIR"; echo $((NOW + $(cwifi_bar_s "$_f"))) > "$TRIED_DIR/$CWIFI"
+}
+# The published picture: configured / on the radio now / failures / barred until.
+# Never the SSID, never a credential.
+cwifi_refresh() {
+    _o="${1:-$(radio_conn)}"
+    _a=false; [ "$_o" = "$CWIFI" ] && _a=true
+    _b=0; [ -f "$TRIED_DIR/$CWIFI" ] && _b=$(cat "$TRIED_DIR/$CWIFI" 2>/dev/null)
+    case "$_b" in ''|*[!0-9]*) _b=0 ;; esac
+    CWIFI_JSON="{\"configured\":true,\"active\":$_a,\"fails\":$(cwifi_num fails),\"barred_until\":$_b}"
+}
+# rc 0 = the radio was moved this tick (and back or not), the tick is consumed.
+customer_return_tick() {
+    [ "$CWIFI_ON" = 1 ] || return 1
+    mkdir -p "$CWIFI_DIR" 2>/dev/null
+    _prof=$($NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null | awk -F: -v n="$CWIFI" '$1==n {print $3; exit}')
+    if [ -z "$_prof" ]; then CWIFI_JSON='{"configured":false}'; return 1; fi
+    _on=$(radio_conn)
+    cwifi_refresh "$_on"
+    _bar=0; [ -f "$TRIED_DIR/$CWIFI" ] && _bar=$(cat "$TRIED_DIR/$CWIFI" 2>/dev/null)
+    case "$_bar" in ''|*[!0-9]*) _bar=0 ;; esac
+    _act=false; [ "$_on" = "$CWIFI" ] && _act=true
+    [ "$_act" = false ] || { rm -f "$CWIFI_DIR/last_try"; return 1; }
+    [ -n "$_on" ] || return 1                       # radio idle: NM autoconnect is on it
+    [ "$(profile_type "$_on")" = 802-11-wireless ] || return 1
+    [ "$_prof" = yes ] || return 1                  # parked / off: not a rung now
+    [ ! -f "$PARK_DIR/$CWIFI" ] || return 1
+    [ ! -f "$SWITCH_REC" ] || return 1              # a verified switch is still pending
+    [ "$_bar" -le "$NOW" ] || return 1
+    _lt=$(cwifi_num last_try)
+    [ $((NOW - _lt)) -ge "$CWIFI_RETRY_S" ] || return 1
+    echo "$NOW" > "$CWIFI_DIR/last_try"
+    rescan_wait
+    if ! wifi_in_range "$CWIFI"; then return 1; fi
+    log warning "customer Wi-Fi is in range while standing on '$_on' - trying to move back (verified, '$_on' is restored if it is not clean)"
+    if ! $NMCLI -w "$UP_TIMEOUT_S" connection up "$CWIFI" >/dev/null 2>&1; then
+        log warning "customer Wi-Fi did not join within ${UP_TIMEOUT_S}s (wrong password or router down) - restoring '$_on'"
+        $NMCLI -w "$UP_TIMEOUT_S" connection up "$_on" >/dev/null 2>&1 \
+            || $NMCLI device connect "$WLAN_IF" >/dev/null 2>&1
+        cwifi_fail; return 0
+    fi
+    _pv=$("$PATH_PROBE" "$WLAN_IF" 2>/dev/null | head -1 | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p')
+    if [ "${_pv:-dead}" = clean ]; then
+        record_switch "$_on" "$CWIFI" "customer Wi-Fi is back in range and clean; moved back off '$_on'" "$WLAN_IF=clean"
+        rm -f "$CWIFI_DIR/fails" "$TRIED_DIR/$CWIFI"
+        return 0
+    fi
+    record_switch "$_on" "$CWIFI" "customer Wi-Fi joined while standing on '$_on'" "$WLAN_IF=${_pv:-dead}"
+    $NMCLI -w "$UP_TIMEOUT_S" connection up "$_on" >/dev/null 2>&1 \
+        || $NMCLI device connect "$WLAN_IF" >/dev/null 2>&1
+    record_switch "$CWIFI" "$_on" "fell back: customer Wi-Fi is not clean (${_pv:-dead})" "$WLAN_IF=${_pv:-dead}"
+    cwifi_fail
+    return 0
+}
+
 main() {
     observe_start
     main_body "$@"
@@ -672,6 +765,14 @@ main_body() {
         sim_missing_recover
         modem_gone_recover
         MODEM_JSON=$(modem_status)
+    fi
+
+    if customer_return_tick; then
+        cwifi_refresh
+        PATHS_JSON="[$(cat "$PATHS_DIR"/*.json 2>/dev/null | paste -sd, -)]"
+        _a=$(active_connection)
+        write_status "${_a:-none}" "$(cached_verdict)" 0
+        return 0
     fi
 
     if failover_tick; then
@@ -750,5 +851,19 @@ main_body() {
     echo 0 > "$STATE"
     write_status "switching" "$_verdict" 0
 }
+
+# `record-switch` is how ga-customer-wifi writes into the switch history. It is
+# taken BEFORE the lock: the caller already holds it.
+if [ "${1:-}" = record-switch ]; then
+    shift
+    record_switch "${1:-?}" "${2:-?}" "${3:-}" "${4:-}"
+    exit 0
+fi
+# One radio, one switcher at a time: ga-customer-wifi holds this lock while it
+# moves the radio. A tick that finds it taken skips (next tick in 2 min).
+if command -v flock >/dev/null 2>&1 && ( mkdir -p "$(dirname "$WIFI_LOCK")" && : >> "$WIFI_LOCK" ) 2>/dev/null; then
+    exec 9>"$WIFI_LOCK"
+    flock -n 9 || { log notice "a Wi-Fi switch is in progress (ga-customer-wifi) - skipping this tick"; exit 0; }
+fi
 
 main "$@"
