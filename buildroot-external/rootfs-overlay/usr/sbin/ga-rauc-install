@@ -411,6 +411,67 @@ PART_HDR="$PART.hdr"         # response headers of the current attempt
 PART_CODE="$PART.code"       # HTTP status of the current attempt
 SIDECAR="$PART.sidecar"      # the sidecar of the current attempt
 
+# ── delta payload (ADR-0056) ────────────────────────────────────────────────
+# A delta bundle is a signed RAUC bundle whose rootfs/kernel are xdelta3 patches
+# against the RUNNING slots (hook: rauc-hook-delta inside the bundle). It is
+# tried FIRST when the store has one for exactly this device's running release:
+#   <slot>/haos_<board>-<version>.delta-from-<running release>.raucb
+# and the FULL bundle stays the fallback, in the same run, for ANY failure: no
+# delta staged, delta fetch failed, the bundle refused, or the install hook
+# refusing (wrong base, corrupt patch, decoder trouble). The hook writes its
+# reason code to $DELTA_REASON_FILE. A delta the hook refused is not tried again
+# for this (version, release, running release): a marker in $STATE_DIR.
+# GA_OTA_DELTA=0 switches the delta path off. What was installed and why a
+# fallback happened goes to ga-rauc-install.delta.json next to the status file.
+FULL_PRIMARY_URL="$PRIMARY_URL"; FULL_FALLBACK_URL="$FALLBACK_URL"
+FULL_BUNDLE_NAME="$BUNDLE_NAME"; FULL_BUNDLE="$BUNDLE"
+DELTA_REASON_FILE="${GA_DELTA_REASON_FILE:-/run/ga-ota-delta/reason}"
+DELTA_INFO_FILE="$GM_DATA_DIR/ga-rauc-install.delta.json"
+RELEASE_FILE="${GA_RELEASE_FILE:-/etc/ga-release}"
+PAYLOAD=full
+DELTA_REASON=""
+RUNNING_RELEASE=""
+if regular_file "$RELEASE_FILE"; then
+    RUNNING_RELEASE="$(head -n 1 "$RELEASE_FILE" | head -c 64 | tr -d '[:space:]')"
+    printf '%s\n' "$RUNNING_RELEASE" | grep -Eq '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$' || RUNNING_RELEASE=""
+fi
+DELTA_MARK="$STATE_DIR/delta-failed.${VERSION}.${GA_RELEASE:-prod}.${RUNNING_RELEASE:-unknown}"
+json_dstr() { json_str "$1"; }
+write_delta_info() {  # best effort, never fails the update
+    [ -d "$GM_DATA_DIR" ] || return 0
+    _di="$DELTA_INFO_FILE.tmp.$$"
+    if printf '{"schema":1,"version":"%s","ga_release":"%s","running_release":"%s","payload":"%s","fallback_reason":"%s","updated":%s}\n' \
+        "$(json_dstr "$VERSION")" "$(json_dstr "$GA_RELEASE")" "$(json_dstr "$RUNNING_RELEASE")" "$PAYLOAD" "$(json_dstr "$DELTA_REASON")" "$(date +%s)" > "$_di" 2>/dev/null; then
+        mv -f "$_di" "$DELTA_INFO_FILE" 2>/dev/null || rm -f "$_di"
+    else rm -f "$_di"; fi
+    return 0
+}
+# set_payload full|delta — point every download variable at one of the two bundles
+set_payload() {
+    PAYLOAD="$1"
+    if [ "$1" = delta ]; then
+        _sfx=".delta-from-${RUNNING_RELEASE}.raucb"
+        PRIMARY_URL="${FULL_PRIMARY_URL%.raucb}$_sfx"
+        FALLBACK_URL=""; [ -z "$FULL_FALLBACK_URL" ] || FALLBACK_URL="${FULL_FALLBACK_URL%.raucb}$_sfx"
+        BUNDLE_NAME="${FULL_BUNDLE_NAME%.raucb}$_sfx"
+        BUNDLE="$STAGING_DIR/ga-rauc-install-${VERSION}.delta.raucb"
+    else
+        PRIMARY_URL="$FULL_PRIMARY_URL"; FALLBACK_URL="$FULL_FALLBACK_URL"
+        BUNDLE_NAME="$FULL_BUNDLE_NAME"; BUNDLE="$FULL_BUNDLE"
+    fi
+    PART="$BUNDLE.part"; PART_SHA="$PART.sha256"; PART_ETAG="$PART.etag"
+    PART_HDR="$PART.hdr"; PART_CODE="$PART.code"; SIDECAR="$PART.sidecar"
+}
+# to_full <reason> — leave the delta path: loud, recorded, the full bundle next
+to_full() {
+    DELTA_REASON="$1"
+    echo "[ga-rauc-install] WARNING: DELTA FALLBACK ($1) - installing the FULL bundle instead" >&2
+    rm -f "$BUNDLE" "$PART" "$PART_SHA" "$PART_ETAG" "$PART_HDR" "$PART_CODE" "$SIDECAR"
+    set_payload full
+    MAX_ATTEMPTS="$FULL_MAX_ATTEMPTS"; ATTEMPT=0
+    write_delta_info
+}
+
 # A newer request replaces an older one: partials of other versions only
 # take space on the data partition.
 for _old in "$STAGING_DIR"/ga-rauc-install-*.raucb.part; do
@@ -442,6 +503,18 @@ HEARTBEAT_S="$(num_or "${GA_OTA_HEARTBEAT_S:-}" 60 GA_OTA_HEARTBEAT_S)"
 # included) has its value. Written earlier, "queued" carried max_attempts null.
 write_status queued
 [ "$MAX_ATTEMPTS" -ge 1 ] || MAX_ATTEMPTS=1
+FULL_MAX_ATTEMPTS="$MAX_ATTEMPTS"
+if [ "${GA_OTA_DELTA:-1}" = 0 ]; then DELTA_REASON=disabled
+elif [ -z "$RUNNING_RELEASE" ]; then DELTA_REASON=running_release_unknown
+elif [ -e "$DELTA_MARK" ]; then DELTA_REASON="previously_failed:$(head -c 40 "$DELTA_MARK" 2>/dev/null | tr -cd 'a-z_')"
+else
+    DELTA_MAX="$(num_or "${GA_OTA_DELTA_ATTEMPTS:-}" 6 GA_OTA_DELTA_ATTEMPTS)"
+    [ "$DELTA_MAX" -ge 1 ] || DELTA_MAX=1
+    [ "$DELTA_MAX" -le "$MAX_ATTEMPTS" ] || DELTA_MAX="$MAX_ATTEMPTS"
+    set_payload delta; MAX_ATTEMPTS="$DELTA_MAX"
+fi
+[ "$PAYLOAD" = delta ] || echo "[ga-rauc-install] delta path off: $DELTA_REASON"
+write_delta_info
 [ "$STATUS_EVERY_S" -ge 1 ] || STATUS_EVERY_S=1
 
 fsize() { stat -c %s "$1" 2>/dev/null || echo 0; }
@@ -596,6 +669,10 @@ attempt_fetch() {
 uptime_s() { cut -d. -f1 /proc/uptime 2>/dev/null || echo 0; }
 
 # ── fetch: retry until verified, a permanent error, MAX_ATTEMPTS or the deadline
+# One pass per payload (ADR-0056): delta first when there is one, then - or
+# straight away - the full bundle. A delta pass that fails for any reason does
+# `continue 2` into the full pass; the full pass keeps today's behaviour exactly.
+while :; do
 _pause="$BACKOFF_S"
 _run_start="$(uptime_s)"
 while :; do
@@ -611,6 +688,10 @@ while :; do
         _frc=2
     fi
     if [ "$_frc" = 2 ] || [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+        if [ "$PAYLOAD" = delta ]; then
+            case "$FETCH_ERR" in "not staged:"*) to_full no_delta ;; *) to_full fetch_failed ;; esac
+            continue 2
+        fi
         write_status failed "$(fsize "$PART")" "" "$FETCH_ERR"
         clear_state
         echo "[ga-rauc-install] FATAL: download failed after $ATTEMPT attempt(s): $FETCH_ERR" >&2
@@ -642,6 +723,7 @@ echo "[ga-rauc-install] verifying RAUC bundle"
 write_status installing "$(fsize "$BUNDLE")" "$(fsize "$BUNDLE")"
 if ! rauc info "$BUNDLE" >/dev/null 2>&1; then
     echo "[ga-rauc-install] FATAL: rauc info refuses the bundle (truncated? wrong signature?)" >&2
+    if [ "$PAYLOAD" = delta ]; then to_full delta_bundle_refused; continue; fi
     write_status failed "" "" "rauc info refuses the bundle"
     clear_state
     rm -f "$BUNDLE"
@@ -662,8 +744,19 @@ _isize="$(fsize "$BUNDLE")"
 ( while :; do sleep "$HEARTBEAT_S"; write_status installing "$_isize" "$_isize"; done ) &
 _hb=$!
 stop_heartbeat() { kill "$_hb" 2>/dev/null || true; wait "$_hb" 2>/dev/null || true; }
+[ "$PAYLOAD" != delta ] || rm -f "$DELTA_REASON_FILE"
 if ! rauc install "$BUNDLE"; then
     stop_heartbeat
+    if [ "$PAYLOAD" = delta ]; then
+        # the hook's reason code (rauc-hook-delta); none = rauc refused for
+        # another reason (floor, install-check), which the full bundle will meet too
+        _dr="$(head -c 40 "$DELTA_REASON_FILE" 2>/dev/null | tr -cd 'a-z_')"
+        [ -n "$_dr" ] || _dr=rauc_install_failed
+        echo "[ga-rauc-install] delta install failed: $_dr" >&2
+        { mkdir -p "$STATE_DIR" && printf '%s\n' "$_dr" > "$DELTA_MARK"; } 2>/dev/null || true
+        to_full "$_dr"
+        continue
+    fi
     echo "[ga-rauc-install] FATAL: rauc install failed" >&2
     rm -f "$BUNDLE"
     write_status failed "" "" "rauc install failed"
@@ -672,7 +765,8 @@ if ! rauc install "$BUNDLE"; then
 fi
 
 stop_heartbeat
-echo "[ga-rauc-install] install OK — scheduling reboot in 5s"
+write_delta_info
+echo "[ga-rauc-install] install OK ($PAYLOAD payload${DELTA_REASON:+, delta fallback: $DELTA_REASON}) — scheduling reboot in 5s"
 rm -f "$BUNDLE"
 write_status rebooting
 clear_state
@@ -681,3 +775,4 @@ sync
 # the path-unit's triggered .service appears hung until reboot fires.
 ( sleep 5 && systemctl reboot ) &
 exit 0
+done

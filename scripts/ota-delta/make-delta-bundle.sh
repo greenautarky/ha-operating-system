@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# make-delta-bundle.sh — build a SIGNED RAUC delta bundle from two archived,
+# shipped full bundles (ADR-0056).
+#
+#   make-delta-bundle.sh --from <N.raucb> --to <N+1.raucb> --decoder <armv7 xdelta3> \
+#       --key <key.pem> --cert <cert.pem> --keyring <keyring.pem> --out <dir>
+#
+# Output in <dir>:
+#   <to-name>.delta-from-<N release>.raucb (+ .sha256)  the delta bundle
+#   <to-name>.raucb (+ .sha256)                         the FULL bundle, copied
+#                                                       unchanged: the fallback
+#   <to-name>.delta-from-<N release>.json               sizes + hashes (report)
+#
+# The delta bundle: same compatible/version/[meta.ga] as the target, `rootfs`
+# and `kernel` replaced by xdelta3 patches against the images of bundle N
+# (installed through the `install` slot hook, see rauc-hook-delta), `boot` and
+# `spl` carried in full, the target's own hook shipped as `hook-full`, the
+# decoder shipped as `xdelta3`, and a [meta.ga-delta] section in the SIGNED
+# manifest with from/to size + sha256 per image.
+#
+# The generator checks its own work before it signs: both inputs verify against
+# the keyring, each patch is decoded on the host with the same window the
+# device uses, and the result must equal the target image byte for byte.
+#
+# Needs: rauc, unsquashfs, xdelta3, sha256sum, awk. GA_RAUC overrides the rauc
+# binary. Window and level are pinned (ADR-0056: 16 MiB window = ~53 MB RAM on
+# the device; the device decodes with the same -B).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../lib/sha-sidecar.sh disable=SC1091
+. "$HERE/../lib/sha-sidecar.sh"
+RAUC="${GA_RAUC:-rauc}"
+WINDOW=16777216
+DELTA_FORMAT=1
+
+die() { echo "make-delta-bundle: $*" >&2; exit 1; }
+FROM="" TO="" DECODER="" KEY="" CERT="" KEYRING="" OUT="" INTERMEDIATE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from) FROM="$2"; shift 2 ;;       --to) TO="$2"; shift 2 ;;
+    --decoder) DECODER="$2"; shift 2 ;; --key) KEY="$2"; shift 2 ;;
+    --cert) CERT="$2"; shift 2 ;;       --keyring) KEYRING="$2"; shift 2 ;;
+    --intermediate) INTERMEDIATE="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+for v in FROM TO DECODER KEY CERT KEYRING OUT; do [ -n "${!v}" ] || die "--$(echo "$v" | tr '[:upper:]' '[:lower:]') is required"; done
+for f in "$FROM" "$TO" "$DECODER" "$KEY" "$CERT" "$KEYRING"; do [ -f "$f" ] || die "no such file: $f"; done
+for t in unsquashfs xdelta3 sha256sum awk "$RAUC"; do command -v "$t" >/dev/null 2>&1 || die "$t not found"; done
+
+# The decoder must be an ARM executable (a host binary would pass every host
+# test and fail on the device): ELF, e_machine 0x28 at offset 18.
+[ "$(head -c 4 "$DECODER" | od -An -c | tr -d ' ')" = '177ELF' ] || die "decoder is not an ELF file: $DECODER"
+[ "$(od -An -tx1 -j18 -N2 "$DECODER" | tr -d ' ')" = 2800 ] || die "decoder is not an ARM (EM_ARM) binary: $DECODER"
+
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+sha() { sha256sum "$1" | awk '{ print $1 }'; }
+size() { stat -c %s "$1"; }
+mf_get() {  # <manifest> <group> <key>
+  awk -v g="[$2]" -v k="$3" '/^\[/ { on = ($0 == g); next } on { i = index($0, "="); if (i && substr($0, 1, i - 1) == k) { print substr($0, i + 1); exit } }' "$1" | tr -d '\r'
+}
+
+extract() {  # <bundle> <dir> — after the signature check against the keyring
+  "$RAUC" info --keyring "$KEYRING" "$1" >/dev/null 2>&1 || die "rauc info refuses $1 (signature does not verify against $KEYRING)"
+  mkdir -p "$2"; unsquashfs -no-progress -f -d "$2" "$1" >/dev/null || die "cannot unpack $1"
+  [ -f "$2/manifest.raucm" ] || die "$1 has no manifest.raucm"
+}
+extract "$FROM" "$WORK/from"
+extract "$TO" "$WORK/to"
+FM="$WORK/from/manifest.raucm"; TM="$WORK/to/manifest.raucm"
+
+[ "$(mf_get "$FM" update compatible)" = "$(mf_get "$TM" update compatible)" ] || die "the two bundles differ in compatible"
+FROM_REL="$(mf_get "$FM" meta.ga release)"; TO_REL="$(mf_get "$TM" meta.ga release)"
+[ -n "$FROM_REL" ] && [ -n "$TO_REL" ] || die "both bundles must carry [meta.ga] release"
+[ "$FROM_REL" != "$TO_REL" ] || die "from and to are the same release ($FROM_REL)"
+printf '%s' "$FROM_REL" | grep -Eq '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$' || die "malformed release '$FROM_REL'"
+
+# image filenames per class, from each manifest (never assumed)
+img_file() { mf_get "$1" "image.$2" filename; }
+for c in rootfs kernel; do
+  ff="$(img_file "$FM" $c)"; tf="$(img_file "$TM" $c)"
+  [ -n "$ff" ] && [ -n "$tf" ] || die "class $c missing in a manifest"
+  [ -f "$WORK/from/$ff" ] && [ -f "$WORK/to/$tf" ] || die "image file for $c missing in a bundle"
+done
+# the install hook cannot be combined with pre/post-install hooks (rauc manifest rule)
+if mf_get "$TM" image.kernel hooks | grep -q 'post-install\|pre-install'; then
+  die "the target kernel image has a pre/post-install hook (tryboot boards): not supported by the delta install hook"
+fi
+
+D="$WORK/delta"; mkdir -p "$D"
+REPORT="$WORK/report.kv"; : > "$REPORT"
+META="[meta.ga-delta]
+format=$DELTA_FORMAT
+from_release=$FROM_REL"
+for c in rootfs kernel; do
+  src="$WORK/from/$(img_file "$FM" $c)"; dst="$WORK/to/$(img_file "$TM" $c)"
+  patch="$D/$c.xdelta3"
+  xdelta3 -9 -B "$WINDOW" -e -s "$src" "$dst" "$patch" || die "xdelta3 encode failed for $c"
+  # host check with the device's decode parameters: byte-exact or no bundle
+  xdelta3 -d -c -B "$WINDOW" -s "$src" "$patch" > "$WORK/check.$c" || die "xdelta3 decode failed for $c"
+  [ "$(sha "$WORK/check.$c")" = "$(sha "$dst")" ] || die "self-check: decoded $c differs from the target image"
+  rm -f "$WORK/check.$c"
+  META="$META
+${c}_from_size=$(size "$src")
+${c}_from_sha256=$(sha "$src")
+${c}_to_size=$(size "$dst")
+${c}_to_sha256=$(sha "$dst")"
+  echo "$c patch $(size "$patch") bytes (target $(size "$dst"))" | tee -a "$REPORT" >&2
+done
+
+# the target's other payload files: boot, spl, the target's own hook
+cp "$WORK/to/$(mf_get "$TM" hooks filename)" "$D/hook-full"
+cp "$HERE/rauc-hook-delta" "$D/hook"
+cp "$DECODER" "$D/xdelta3"; chmod 0755 "$D/xdelta3" "$D/hook"
+for g in $(awk '/^\[image\./ { g = $0; gsub(/[][]/, "", g); sub(/^image\./, "", g); print g }' "$TM"); do
+  case "$g" in rootfs|kernel) continue ;; esac
+  f="$(img_file "$TM" "$g")"; cp "$WORK/to/$f" "$D/$f"
+done
+
+# manifest: the target's, with rootfs/kernel swapped for the patches. The
+# build-time keys rauc regenerates (sha256, size, verity-*) are dropped.
+awk '
+  /^\[/ { cls = ""; if ($0 == "[image.rootfs]") cls = "rootfs"; else if ($0 == "[image.kernel]") cls = "kernel"; print; next }
+  /^(sha256|size|verity-hash|verity-salt|verity-size)=/ { next }
+  cls != "" && /^filename=/ { print "filename=" cls ".xdelta3"; print "hooks=install;"; next }
+  cls != "" && /^hooks=/ { next }
+  { print }
+' "$TM" > "$D/manifest.raucm"
+printf '\n%s\n' "$META" >> "$D/manifest.raucm"
+
+TO_NAME="$(basename "$TO" .raucb)"
+DNAME="$TO_NAME.delta-from-$FROM_REL.raucb"
+mkdir -p "$OUT"; rm -f "$OUT/$DNAME" "$OUT/$DNAME.sha256"
+BUNDLE_ARGS=(--cert "$CERT" --key "$KEY" --keyring "$KEYRING")
+[ -z "$INTERMEDIATE" ] || BUNDLE_ARGS+=(--intermediate "$INTERMEDIATE")
+"$RAUC" bundle "${BUNDLE_ARGS[@]}" "$D" "$OUT/$DNAME" >&2 || die "rauc bundle failed"
+# the signed result must verify and carry what the device will read
+"$RAUC" info --keyring "$KEYRING" "$OUT/$DNAME" >/dev/null || die "the delta bundle does not verify"
+extract "$OUT/$DNAME" "$WORK/verify"
+[ "$(mf_get "$WORK/verify/manifest.raucm" meta.ga-delta rootfs_to_sha256)" = "$(sha "$WORK/to/$(img_file "$TM" rootfs)")" ] || die "the signed manifest does not carry the target hash"
+ga_write_sha_sidecar "$OUT/$DNAME"
+
+# the full bundle: the fallback, unchanged
+if [ "$(readlink -f "$TO")" != "$(readlink -f "$OUT/$TO_NAME.raucb")" ]; then cp -f "$TO" "$OUT/$TO_NAME.raucb"; fi
+ga_write_sha_sidecar "$OUT/$TO_NAME.raucb"
+
+{ printf '{"from_release":"%s","to_release":"%s","delta_bytes":%s,"full_bytes":%s,"delta_sha256":"%s"}\n' \
+    "$FROM_REL" "$TO_REL" "$(size "$OUT/$DNAME")" "$(size "$OUT/$TO_NAME.raucb")" "$(sha "$OUT/$DNAME")"; } > "$OUT/${DNAME%.raucb}.json"
+echo "make-delta-bundle: $OUT/$DNAME ($(size "$OUT/$DNAME") bytes, full $(size "$OUT/$TO_NAME.raucb"))" >&2
