@@ -12,15 +12,6 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
-## Unreleased (BOSv1.6.2): persistent, capped journal on the data partition
-
-- **The journal survives a reboot again (`Storage=persistent`), on both boards.** The 28.11. field outage (9 h 20 min) could not be reconstructed: the RAM journal (`Storage=volatile`, Odoo #1256 option C, BOSv1.5.2 to BOSv1.6.1) was gone after the reboot and the log shipper had the same gap. `journalctl -b -1` works again. The existing mechanism is used, nothing new is mounted: upstream HAOS bind-mounts `/mnt/data/logs` (data partition) on `/var/log/journal` (`var-log-journal.mount`) and its tmpfiles rule sets `/var/log/journal` to `2755 root:systemd-journal`; `/etc` and `/usr` are a read-only image.
-- **Hard cap, in `journald.conf.d/00-ga.conf`:** `SystemMaxUse=64M` (8 files of at most 8M, `MaxFileSec=1day`, `MaxRetentionSec=7day`), `SystemKeepFree=128M` (journald never takes space from a nearly full partition), `RuntimeMaxUse=32M` for the early-boot / fallback RAM journal. `SyncIntervalSec=5min` is the systemd default, set explicitly: ext4 on this device writes dirty pages back every 30 s anyway (`commit=30`), so a longer interval would save no writes and only widen the loss window on power loss; CRIT/ALERT/EMERG are synced immediately by journald. Upstream's 500M cap is replaced. The DSGW-210's former 1G journal shrinks to the same 64M.
-- **The fallback is loud.** `Storage=persistent` falls back to RAM silently when the data partition is full, read-only or not mounted (boot is not affected). New `ga-journal-persist-check.service` (after `systemd-journal-flush`, every boot) logs one line at warning level (`<4>`, reaches the log shipper) when `/var/log/journal` is not on the data partition, journald holds no journal file open there, or less than 128 MiB is free. It always exits 0.
-- **`ga-journal-dump` (the failure trail of the RAM-only era) stays** as a second line (RAUC install, lost or rotated journal), unchanged.
-- **Tests.** Host gate `tests/gates/journald_volatile` (directory name kept) now demands persistent + `SystemMaxUse<=64M` + `SystemKeepFree>=64M` + the loud check wired (new fixtures `volatile`, `system-unbounded`, `board-dropin-system-unbounded`, `keepfree-missing`, `pcheck-*`, behaviour cases for the check with an info-level mutant); build tests JD-B01/B02/B08; on-device `crash_detection` JD-01 (persistent), JD-05 (data partition), JD-06 (cap effective), JD-07 (`-b -1` exists; SKIP on the first boot of a fresh flash), JD-08 (no persist warning this boot).
-- **SD wear:** measured on the bench device before and after, see the PR.
-
 ## BOSv1.6.0-dev11 (DSGW-210 dev, feat/1.6-haos18)
 
 dev10 plus ga-bootstrap 1.2.17 (Odoo #2132, #2066), the F5 updater.json seed (Odoo #2065), ga_manager 0.277.6 (the DSGW pin moves from 0.277.3, the 1.6.0 final freeze hold removed; the store serves 0.277.6) and the storage watchdog (reboot step off). Marker only: `gaos_release_dsgw210`.
