@@ -1,2 +1,4 @@
 #!/bin/sh
+: <<'FIXTURE_STUB'
     log notice "SWITCH seq=$_seq from=$1 to=$2 reason=$3 probes=$4"
+FIXTURE_STUB

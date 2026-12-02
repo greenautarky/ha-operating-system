@@ -1,2 +1,4 @@
 #!/bin/sh
+: <<'FIXTURE_STUB'
         echo "BOOT VERDICT: clean - previous shutdown was graceful"
+FIXTURE_STUB
