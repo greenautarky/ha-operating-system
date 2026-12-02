@@ -75,12 +75,17 @@ m() {   # m <verb>  -> stdout of ga-manage-ethernet, exit in $RC
 flag() { sed -n 's/^GA_ETHERNET_ENABLED=//p' "$WORK/ga-env.conf" | tail -1; }
 went_down() { grep -q "^ip link set eth0 down" "$WORK/act.log"; }
 reason() { printf '%s' "$OUT" | jq -r .reason 2>/dev/null; }
+# GA_ETHW_DUMP=<dir>: keep the real answers as fixtures for the Core side
+# (greenautarky-onboarding tests/fixtures/ethernet_host_answers.json), so its
+# route tests drive the shape the host really produces, not one imagined.
+dump() { [ -n "${GA_ETHW_DUMP:-}" ] && { mkdir -p "$GA_ETHW_DUMP"; printf '%s\n' "$OUT" > "$GA_ETHW_DUMP/$1.json"; }; return 0; }
 
 # ── must be ALLOWED ─────────────────────────────────────────────────────────
 reset; m withdraw
 [ "$RC" = 0 ] && [ "$(reason)" = ok ] && [ "$(flag)" = false ] && went_down \
   && PASS "LTE expected (default) + clean Wi-Fi: withdrawn, Ethernet down, flag false" \
   || FAIL "default LTE + clean alt" "rc=$RC out=$OUT flag=$(flag)"
+dump withdraw_ok
 
 reset; echo 'LTE_EXPECTED=true' > "$WORK/share/ga-network.conf"; m withdraw
 [ "$RC" = 0 ] && [ "$(flag)" = false ] && PASS "LTE_EXPECTED=true declared + clean alt: withdrawn" || FAIL "declared true" "rc=$RC out=$OUT"
@@ -93,6 +98,7 @@ reset; echo false > "$WORK/probe/x"; printf 'eth0:ethernet:connected\nusb0:ether
 
 reset; sed -i 's/true/false/' "$WORK/ga-env.conf"; m withdraw
 [ "$RC" = 0 ] && [ "$(reason)" = already_off ] && ! went_down && PASS "already off: ok, idempotent, no link action" || FAIL "already off" "rc=$RC out=$OUT"
+dump withdraw_already_off
 
 # ── must be REFUSED, and nothing touched ───────────────────────────────────
 refused() { # refused <label> <expected reason>
@@ -101,6 +107,7 @@ refused() { # refused <label> <expected reason>
 }
 reset; echo 'LTE_EXPECTED=false' > "$WORK/share/ga-network.conf"; m withdraw
 refused "no LTE declared (LTE_EXPECTED=false), alternative clean: REFUSED" no_lte
+dump withdraw_no_lte
 reset; echo 'LTE_MONITORING=false' > "$WORK/share/ga-network.conf"; m withdraw
 refused "legacy LTE_MONITORING=false = no LTE: REFUSED" no_lte
 reset; echo 'LTE_BACKEND=none' > "$WORK/share/ga-network.conf"; m withdraw
@@ -109,6 +116,7 @@ reset; printf 'LTE_MONITORING=false\nLTE_EXPECTED=true\n' > "$WORK/share/ga-netw
 [ "$RC" = 0 ] && PASS "an explicit LTE_EXPECTED wins over the legacy keys" || FAIL "declared wins" "rc=$RC out=$OUT"
 reset; printf 'eth0:ethernet:connected\nlo:loopback:connected (externally)\n' > "$WORK/devices"; m withdraw
 refused "LTE expected but NO other uplink connected: REFUSED" no_alternative_uplink
+dump withdraw_no_alternative
 reset; echo unclean > "$WORK/probe/wlan0"; m withdraw
 refused "alternative connected but its path probe is unclean: REFUSED" no_alternative_uplink
 reset; echo dead > "$WORK/probe/wlan0"; m withdraw
@@ -117,6 +125,7 @@ reset; printf 'eth0:ethernet:connected\nwlan0:wifi:connecting\n' > "$WORK/device
 refused "alternative still connecting (not connected): REFUSED" no_alternative_uplink
 reset; : > "$WORK/force"; m withdraw
 refused "a force override holds the interface up: REFUSED" forced
+dump withdraw_forced
 reset; ln -s /nonexistent "$WORK/share/ga-network.conf"; m withdraw
 refused "ga-network.conf is a symlink: unreadable, REFUSED (fail closed)" lte_unknown
 
@@ -129,11 +138,13 @@ reset; echo dead > "$WORK/probe/wlan0.after"; m withdraw
 if [ "$RC" = 3 ] && [ "$(reason)" = uplink_lost_after_disable ] && [ "$(flag)" = true ] && printf '%s' "$OUT" | jq -e '.rolled_back==true' >/dev/null \
    && grep -q "^ip link set eth0 up" "$WORK/act.log"; then PASS "alternative dead after the disable: rolled back, flag true, link up again"
 else FAIL "rollback" "rc=$RC out=$OUT flag=$(flag)"; fi
+dump withdraw_rolled_back
 
 # uplink-check reports, changes nothing
 reset; m uplink-check
 [ "$RC" = 0 ] && ! went_down && [ "$(flag)" = true ] && printf '%s' "$OUT" | jq -e '.can_withdraw==true and .reason=="ok" and .lte_expected=="true"' >/dev/null \
   && PASS "uplink-check: reports can_withdraw, touches nothing" || FAIL "uplink-check" "rc=$RC out=$OUT"
+dump check_ok
 reset; echo 'LTE_EXPECTED=false' > "$WORK/share/ga-network.conf"; m uplink-check
 printf '%s' "$OUT" | jq -e '.can_withdraw==false and .reason=="no_lte"' >/dev/null && PASS "uplink-check: no LTE -> can_withdraw false" || FAIL "uplink-check no_lte" "$OUT"
 
