@@ -2,7 +2,7 @@
 # uplink_device - the uplink ladder (Odoo #2112, OS #1097) and the OpenStick
 # auto-connect back-off (Odoo #2112, OS #1103) ON the device.
 #
-# The decisions are proven host-side (tests/ga_tests/uplink_ladder, openstick_backoff,
+# The decisions are proven host-side (tests/ga_tests/uplink_ladder, openstick_one_owner,
 # against a stub NetworkManager). What only a device answers: is it installed, is the
 # timer firing, does the REAL status file carry the new fields, and does a HEALTHY device
 # stay quiet - a ladder that rescans (radio time, an association drop) on a healthy
