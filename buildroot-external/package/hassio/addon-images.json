@@ -2,11 +2,7 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.7",
-      "store_ahead": {
-        "reason": "7.2.7 = security rebuild of 7.2.6 (nginx CVE-2026-113425/121810/123007/123633, krb5 deb13u2, Go 1.27.3; MQTT #19), no source change. Pinned for the BOSv1.6.1-rc3 re-bake; store sync follows with the rc3 rollout decision (Manager 2026-11-23).",
-        "until": "2026-12-10"
-      }
+      "version": "7.2.7"
     },
     "ga_ihosthardwarecontrol": {
       "image": "ghcr.io/greenautarky/ga_ihosthardwarecontrol-{arch}",
@@ -18,7 +14,11 @@
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
-      "version": "2.12.1-12"
+      "version": "2.12.1-13",
+      "store_ahead": {
+        "reason": "2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
+        "until": "2026-12-18"
+      }
     },
     "sonoff_dongle_flasher": {
       "image": "ghcr.io/greenautarky/ga_dongle_flasher-{arch}",
@@ -26,15 +26,19 @@
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.277.11",
-      "hold": {
-        "reason": "rc3 freezes gm 0.277.11; 0.277.12 (influx_freshness, ga_manager PR #410) is an unproven candidate and goes to dev17/DUT2 first (Manager 2026-11-23, BOSv1.6.1-rc3).",
+      "version": "0.280.11",
+      "store_ahead": {
+        "reason": "0.280.11 = the 1.6.2 failover/self-heal stack (remote MQTT watchdog and rebuild, uplink.path, security cluster 1, installed mirror from the fleet-manager). The field store keeps 0.277.11 until 2026-12-18 (Manager 2026-11-23); the bench store carries 0.280.11.",
         "until": "2026-12-18"
       }
     },
     "ga_default_addon": {
       "image": "ghcr.io/greenautarky/ga_default_addon-{arch}",
-      "version": "2.3.1"
+      "version": "2.4.0",
+      "store_ahead": {
+        "reason": "2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
+        "until": "2026-12-18"
+      }
     },
     "ga_hmvapp_addon": {
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
