@@ -1,0 +1,2 @@
+#!/bin/sh
+    log warning "SWITCH seq=$_seq from=$1 to=$2 reason=$3 probes=$4"

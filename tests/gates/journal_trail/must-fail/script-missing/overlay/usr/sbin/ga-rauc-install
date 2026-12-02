@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "<4>[ga-rauc-install] REBOOT REASON: RAUC install OK - scheduling reboot in 5s"

@@ -4262,6 +4262,29 @@ if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1;
     && _pass "JD-B06: ga-rauc-install dumps before the install" || _fail "JD-B06: ga-rauc-install does not call ga-journal-dump"
   grep -q 'ga-journal-dump' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
     && _pass "JD-B07: ga-boot-check dumps on an unclean previous boot" || _fail "JD-B07: ga-boot-check does not call ga-journal-dump"
+  # --- host/kernel trail (Odoo #2230 option c1): source-level twin of tests/gates/journal_trail ---
+  _jt="$(_jd_f usr/libexec/ga-journal-trail)"
+  { [[ -x "$_jt" ]] && grep -qE '^MAX_FILE=524288$' "$_jt" && grep -qE '^KEEP=2$' "$_jt" && grep -qE '^MAX_APPEND=65536$' "$_jt"; } \
+    && _pass "JD-B08: ga-journal-trail present, executable, bounded (2 x 512 KiB, 64 KiB per flush)" \
+    || _fail "JD-B08: ga-journal-trail missing, not executable, or its bounds changed"
+  { grep -qE '^ExecStart=/usr/libexec/ga-journal-trail( |$)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^LogLevelMax=notice$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^OnUnitActiveSec=120$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && ! grep -qiE '^Persistent=(true|yes|1|on)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && [[ -L "$(_jd_f etc/systemd/system/timers.target.wants/ga-journal-trail.timer)" ]]; } \
+    && _pass "JD-B09: trail service (LogLevelMax=notice) + 2-min timer (no Persistent=) enabled" \
+    || _fail "JD-B09: trail service/timer missing, uncapped, persistent, or not enabled"
+  { [[ -x "$(_jd_f usr/libexec/ga-journal-trail-migrate)" ]] \
+    && grep -q 'import-journal' "$(_jd_f usr/libexec/ga-journal-trail-migrate)" \
+    && [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service)" ]] \
+    && grep -q 'ExecStop=-/usr/libexec/ga-journal-trail shutdown' "$(_jd_f usr/lib/systemd/system/ga-journal-dump-shutdown.service)" 2>/dev/null; } \
+    && _pass "JD-B10: legacy-journal migration enabled; shutdown flush wired" \
+    || _fail "JD-B10: migration script/unit missing or not enabled, or the shutdown flush is not wired"
+  { grep -qE '^[^#]*echo "<4>BOOT VERDICT: clean' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
+    && grep -qE '^[^#]*echo "<4>\[ga-rauc-install\] REBOOT REASON' "$(_jd_f usr/sbin/ga-rauc-install)" 2>/dev/null \
+    && grep -qE '^[^#]*log warning "SWITCH seq=' "$(_jd_f usr/sbin/ga-uplink-ladder)" 2>/dev/null; } \
+    && _pass "JD-B11: boot verdict, RAUC reboot reason and uplink switch are emitted at warning (the trail keeps priority <= warning)" \
+    || _fail "JD-B11: a host event the trail depends on (boot verdict / reboot reason / uplink switch) is not at warning level"
 else
   _fail "JD-B01..07: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
 fi

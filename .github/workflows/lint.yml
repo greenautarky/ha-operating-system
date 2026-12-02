@@ -866,6 +866,15 @@ jobs:
       - name: Journal is volatile; failure trail wired to 3 triggers and bounded
         run: ./tests/gates/journald_volatile/selftest.sh
 
+      # The host/kernel trail that replaces the persistent journal (Odoo #2230, option
+      # c1): only priority <= warning of HOST and KERNEL entries (never container
+      # lines), bounded at 1 MiB, fsync only on events, the host events Thomas needs
+      # emitted at warning, and a safe upgrade path from the BOSv1.6.2 persistent
+      # journal. Fixtures must-fail/must-pass + the live scripts over a fake journal
+      # + mutants that must each break their own assertion. Needs jq (runner has it).
+      - name: Journal trail keeps host/kernel warnings only, bounded; upgrade path safe
+        run: ./tests/gates/journal_trail/selftest.sh
+
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
       # Odoo #1720). Scans the LIVE device-side tree (rootfs overlays + installed package

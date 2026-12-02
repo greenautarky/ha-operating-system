@@ -672,7 +672,9 @@ if ! rauc install "$BUNDLE"; then
 fi
 
 stop_heartbeat
-echo "[ga-rauc-install] install OK — scheduling reboot in 5s"
+# WARNING level on purpose (Odoo #2230): this is the REBOOT REASON of an update, and the
+# host/kernel trail keeps only priority <= warning.
+echo "<4>[ga-rauc-install] REBOOT REASON: RAUC install OK - scheduling reboot in 5s"
 rm -f "$BUNDLE"
 write_status rebooting
 clear_state
