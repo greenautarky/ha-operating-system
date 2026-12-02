@@ -1,0 +1,41 @@
+--- a/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi
++++ b/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi
+@@ -503,3 +503,38 @@
+ &optee {
+ 	status = "okay";
+ };
++
++/*
++ * GA (Odoo #2101): pstore/ramoops. 1 MiB at 0x30000000 (768 MiB) keeps the
++ * previous boot's console, a user-space message log (/dev/pmsg0) and the
++ * panic/oops dmesg records across a warm reset (panic reboot).
++ * Why this address (measured on a 4 GiB iHost, 2026-12-02: a sysrq-c panic
++ * record at exactly this address survived the reboot through SPL/U-Boot):
++ *  - U-Boot (rv1126_common.h) keeps every buffer it uses below 0x0a400000
++ *    (kernel 0x02008000, overlays 0x02000000, fdt 0x08300000, ramdisk
++ *    0x0a400000 + a few KiB); OP-TEE sits at 0x08400000..0x0a3fffff;
++ *  - U-Boot relocates itself to the top of RAM, the fdt/initrd relocation
++ *    stays inside bootm's 256 MiB window (< 0x10000000);
++ *  - low memory (below ~0x3b000000) so the pages exist without highmem;
++ *  - the same address works on the 2 GiB RV1109 variant (RAM up to 0x80000000).
++ * Layout: 256 KiB console ring, 64 KiB pmsg, 5 x 128 KiB dmesg records
++ * (the remaining 64 KiB stay unused), no ftrace zone. ECC 16 bytes as on the
++ * DSGW-210. Registered by the built-in ramoops driver (PSTORE_RAM=y).
++ */
++/ {
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		ramoops@30000000 {
++			compatible = "ramoops";
++			reg = <0x30000000 0x100000>;
++			console-size = <0x40000>;
++			pmsg-size = <0x10000>;
++			record-size = <0x20000>;
++			ftrace-size = <0x0>;
++			ecc-size = <16>;
++		};
++	};
++};

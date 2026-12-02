@@ -868,6 +868,14 @@ jobs:
       - name: Journal is persistent + capped + loud fallback; failure trail wired to 3 triggers and bounded
         run: ./tests/gates/journald_volatile/selftest.sh
 
+      # pstore/ramoops (Odoo #2101): kernel panic / hang evidence survives a reboot on
+      # BOTH boards. Device-tree region (iHost patch 0006 + DSGW-210 dts), built-in
+      # driver, hung-task / soft-lockup panic, and the collector ga-pstore-collect
+      # (live script, stub dirs, 5 mutants). Needs dtc/fdtget (installed above).
+      # Fixtures: tests/gates/pstore_ramoops/{must-fail,must-pass}.
+      - name: pstore/ramoops region + built-in driver + hang panic + collector (both boards)
+        run: bash tests/gates/pstore_ramoops/selftest.sh
+
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
       # Odoo #1720). Scans the LIVE device-side tree (rootfs overlays + installed package
