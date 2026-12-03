@@ -62,7 +62,10 @@ if [ "$(wc -c < "$TMP")" -gt "$MAX_BYTES" ]; then
   publish "" "" '{"ok":false,"reason":"bad_request"}'; exit 0
 fi
 
-ID=$(jq -er 'if (.id|type)=="string" and (.id|test("^[A-Za-z0-9_-]{8,64}$")) then .id else empty end' "$TMP" 2>/dev/null) || ID=""
+# The device jq has no regex builtins (no oniguruma) - validate the id charset/length in shell.
+ID=$(jq -er 'if (.id|type)=="string" then .id else empty end' "$TMP" 2>/dev/null) || ID=""
+case "$ID" in *[!A-Za-z0-9_-]*) ID="" ;; esac
+if [ "${#ID}" -lt 8 ] || [ "${#ID}" -gt 64 ]; then ID=""; fi
 ACTION=$(jq -er 'if (.action|type)=="string" then .action else empty end' "$TMP" 2>/dev/null) || ACTION=""
 if [ -z "$ID" ]; then
   log warning "request without a valid id - refused"
@@ -81,7 +84,7 @@ case "$ACTION" in
     VERB=withdraw; [ "$ACTION" = check ] && VERB=uplink-check
     OUT=$("$MANAGE" "$VERB" 2>/dev/null)
     if printf '%s' "$OUT" | jq -e 'type=="object"' >/dev/null 2>&1; then
-      publish "$ID" "$ACTION" "$(printf '%s' "$OUT" | jq -c .)"
+      publish "$ID" "$ACTION" "$(printf '%s' "$OUT" | jq -c '.')"
     else
       log err "$VERB produced no JSON"; publish "$ID" "$ACTION" '{"ok":false,"reason":"internal_error"}'
     fi
