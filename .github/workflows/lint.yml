@@ -825,6 +825,12 @@ jobs:
         run: sh tests/ga_tests/uplink_ladder/test.sh
       - name: Per-path uplink probe (Odoo #2201 D2) - live helper, stub transport, real 50-ga.conf
         run: sh tests/ga_tests/uplink_path_probe/selftest.sh
+      - name: Customer Wi-Fi rung (Odoo #2227) - real helper + real ladder against a stateful one-radio NetworkManager
+        # Validation (must-flag and must-not-flag), the profile priority/metric,
+        # wrong password and no-internet both fall back to the previous uplink,
+        # no shell injection, credentials absent from every fm-bound artefact,
+        # the dongle profile never modified, the ladder's way back with back-off.
+        run: sh tests/ga_tests/customer_wifi/test.sh
 
       - name: Wi-Fi regulatory domain (site file > board default > nothing; DSGW default DE)
         # Drives the real ga-wifi-regdom against a stub iw and the REAL DSGW board

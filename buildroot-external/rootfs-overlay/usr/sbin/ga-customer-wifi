@@ -1,0 +1,290 @@
+#!/bin/sh
+# ga-customer-wifi - the resident's OWN Wi-Fi as an uplink rung (Odoo #2227).
+#
+#   ga-customer-wifi apply     process the request the HA Core component dropped
+#   ga-customer-wifi status    print the stored state (never the password)
+#   ga-customer-wifi validate  read a request on stdin, exit 0 only when it is sane
+#
+# WHAT IT IS
+# ----------
+# One NetworkManager profile, `ga-customer-wifi`, with
+#     connection.autoconnect-priority 15   above the dongle AP (10) and the
+#                                          install Wi-Fi (-10): on the ONE radio
+#                                          NM prefers the resident's network
+#     ipv4.route-metric 300                below Ethernet (100), above the dongle
+#                                          AP (500): when two paths are up the
+#                                          default route goes ETH > customer > SIM
+# The iHost has ONE Wi-Fi radio, so customer Wi-Fi and the dongle's AP are
+# SWITCHED, never parallel. A switch is `connection up` on the radio and is
+# always VERIFIED (per-path probe) and rolled back when it is not clean.
+#
+# THE CHANNEL (why a file and not a call)
+# ---------------------------------------
+# The route lives in HA Core, which has no host access. It drops one request
+# file into Core's PRIVATE config dir (.storage/greenautarky_secrets, 0700 root;
+# NOT /share, which every add-on that declares share:rw can read) and this
+# script runs from ga-customer-wifi.path. The request carries the password; it
+# is read once and DELETED before anything else happens. The result file next to
+# it carries a state and never an SSID or a password. The Wi-Fi credentials never
+# leave the device: nothing here talks to the fleet-manager, and the SSID is
+# kept out of ga-uplink.json too (the profile is only ever called by its fixed
+# name there).
+#
+# STATES (customer-wifi-result.json "state")
+#   connected       joined, the path probe is clean, it carries the device now
+#   not_found       SSID not seen in a fresh scan: nothing was changed
+#   join_failed     in range but the join failed (wrong password in practice):
+#                   the profile is NOT kept, the previous uplink is back
+#   no_internet     joined, but the path is not clean: profile kept (the router
+#                   may come back), previous uplink restored at once
+#   invalid         the request did not pass validation: nothing was changed
+#   refused_last_uplink  forget would take the only way out: nothing was changed
+#   forgotten       profile removed
+#   error           anything else (no radio, nmcli refused)
+#
+# NEVER OFFLINE: every path that moved the radio ends with the previous
+# connection brought back (or NetworkManager asked to pick the best one).
+#
+# NO SHELL INJECTION: the request is JSON read with jq, validated against
+# strict patterns, and every value reaches nmcli as ONE argv word - never
+# through eval, never concatenated into a command string. The password goes to
+# `nmcli connection edit` over stdin so it is not in the process table either.
+#
+# POSIX /bin/sh; every path and command is env-overridable so the decisions run
+# host-side against a stub nmcli (tests/ga_tests/customer_wifi).
+set -u
+
+NMCLI="${GA_NMCLI:-nmcli}"
+JQ="${GA_JQ:-jq}"
+DIR="${GA_CWIFI_DIR:-/mnt/data/supervisor/homeassistant/.storage/greenautarky_secrets}"
+REQ="$DIR/customer-wifi-request.json"
+RESULT="$DIR/customer-wifi-result.json"
+PROFILE="${GA_CWIFI_PROFILE:-ga-customer-wifi}"
+NEWP="$PROFILE.new"
+IFACE="${GA_CWIFI_IFACE:-wlan0}"
+ETH_IF="${GA_UPLINK_ETH_IF:-eth0}"
+PRIO="${GA_CWIFI_PRIORITY:-15}"
+METRIC="${GA_CWIFI_ROUTE_METRIC:-300}"
+UP_TIMEOUT_S="${GA_CWIFI_UP_TIMEOUT_S:-30}"
+LADDER="${GA_UPLINK_LADDER:-/usr/sbin/ga-uplink-ladder}"
+PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
+IP_BIN="${GA_IP:-ip}"
+SYS_NET="${GA_LADDER_SYS_NET:-/sys/class/net}"
+TRIED_DIR="${GA_LADDER_TRIED_DIR:-/run/ga-uplink-tried}"
+CWIFI_STATE="${GA_CWIFI_STATE_DIR:-/run/ga-customer-wifi.d}"
+LOCK="${GA_WIFI_LOCK:-/run/ga-wifi-switch.lock}"
+LOG_TAG=ga-customer-wifi
+
+log() { logger -t "$LOG_TAG" -p "daemon.$1" "$2" 2>/dev/null || echo "$LOG_TAG: $2" >&2; }
+now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# --- validation ---------------------------------------------------------------
+# Used twice: here, and (mirrored, with the same cases) in the Core component.
+# Nothing is trusted because the other side checked.
+#   SSID  1..32 bytes, no control characters (NUL..US, DEL)
+#   PSK   8..63 printable ASCII (0x20-0x7e) without leading/trailing space, or
+#         exactly 64 hex digits (a raw key)
+#   id    8..64 of [A-Za-z0-9-], echoed in the result so the caller can match it
+# NO jq regex: the jq on the device image (BOSv1.6.0-rc14, measured on K7
+# 2026-12-02) is built WITHOUT Oniguruma - test()/match() abort with "jq was
+# compiled without ONIGURUMA". Everything below works on code points
+# (explode), which every jq has.
+JQ_DEFS='
+  def alnum_dash: all(.[]; (. >= 48 and . <= 57) or (. >= 65 and . <= 90) or (. >= 97 and . <= 122) or . == 45);
+  def hex: all(.[]; (. >= 48 and . <= 57) or (. >= 65 and . <= 70) or (. >= 97 and . <= 102));
+  def printable: all(.[]; . >= 32 and . <= 126);
+  def good_id: type == "string" and (length >= 8 and length <= 64) and (explode | alnum_dash);
+  def good_ssid: type == "string" and (utf8bytelength >= 1 and utf8bytelength <= 32)
+                 and (explode | all(.[]; . >= 32 and . != 127));
+  def good_psk: type == "string" and (explode as $c
+                 | ((($c | length) >= 8 and ($c | length) <= 63) and ($c | printable) and $c[0] != 32 and $c[-1] != 32)
+                   or (($c | length) == 64 and ($c | hex)));
+'
+valid_request() {   # stdin: the request JSON
+    $JQ -e "$JQ_DEFS"'
+        (.v == 1)
+        and (.op == "set" or .op == "forget")
+        and (.id | good_id)
+        and (if .op == "set" then (.ssid | good_ssid) and (.psk | good_psk) else true end)' >/dev/null 2>&1
+}
+
+# --- state helpers ------------------------------------------------------------
+write_result() {   # ID STATE DETAIL
+    mkdir -p "$DIR" 2>/dev/null
+    _t="$DIR/.customer-wifi-result.$$"
+    $JQ -n --arg id "$1" --arg state "$2" --arg detail "$3" --arg at "$(now_iso)" \
+        '{id:$id,state:$state,detail:$detail,at:$at}' > "$_t" 2>/dev/null \
+        && chmod 600 "$_t" && mv -f "$_t" "$RESULT" \
+        || { rm -f "$_t"; log warning "could not write $RESULT"; }
+    log notice "result id=$1 state=$2 ($3)"
+}
+
+profile_exists() { $NMCLI -t -f NAME connection show 2>/dev/null | grep -qxF "$1"; }
+active_on_radio() { $NMCLI -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null | head -1; }
+eth_default() {
+    [ "$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)" = 1 ] \
+        && $IP_BIN -4 route show default dev "$ETH_IF" 2>/dev/null | grep -q .
+}
+# SSID in a fresh scan? `-t` escapes ':' and '\' in the SSID column.
+ssid_in_range() {
+    _e=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/:/\\:/g')
+    $NMCLI -t -f SSID device wifi list ifname "$IFACE" --rescan yes 2>/dev/null | grep -qxF -- "$_e"
+}
+other_wifi_in_range() {   # a saved profile other than ours that could carry the radio
+    $NMCLI -t -f NAME,TYPE connection show 2>/dev/null | while IFS=: read -r _n _t; do
+        [ "$_t" = 802-11-wireless ] || continue
+        [ "$_n" = "$PROFILE" ] || [ "$_n" = "$NEWP" ] && continue
+        _s=$($NMCLI -g 802-11-wireless.ssid connection show "$_n" 2>/dev/null | head -1)
+        [ -n "$_s" ] && ssid_in_range "$_s" && { echo "$_n"; break; }
+    done | head -1
+}
+# clean | anything else. The per-path probe when this image has it, else NM's
+# own verdict (BOSv1.6.0 images predate the probe).
+probe_clean() {
+    if [ -x "$PATH_PROBE" ]; then
+        _v=$("$PATH_PROBE" "$IFACE" 2>/dev/null | head -1 | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p')
+        PROBE_V="${_v:-dead}"
+    else
+        _v=$($NMCLI networking connectivity check 2>/dev/null | head -1)
+        case "$_v" in full) PROBE_V=clean ;; *) PROBE_V="${_v:-dead}" ;; esac
+    fi
+    [ "$PROBE_V" = clean ]
+}
+record_switch() {   # FROM TO REASON PROBES  - the ladder owns the history file
+    [ -x "$LADDER" ] || { log warning "no $LADDER - switch $1 -> $2 not recorded"; return 0; }
+    "$LADDER" record-switch "$1" "$2" "$3" "$4" || log warning "recording switch $1 -> $2 failed"
+}
+# Put the radio back where it was. Never leave it idle (rule: never offline).
+restore_prev() {   # PREV
+    if [ -n "$1" ] && profile_exists "$1"; then
+        if $NMCLI -w "$UP_TIMEOUT_S" connection up "$1" >/dev/null 2>&1; then
+            log notice "previous uplink '$1' is back"; return 0
+        fi
+        log warning "could not bring '$1' back up - asking NetworkManager to pick the best connection"
+    fi
+    $NMCLI device connect "$IFACE" >/dev/null 2>&1 \
+        || log warning "NetworkManager could not pick a connection on $IFACE either - the ladder keeps searching"
+    return 0
+}
+# A bar left by the ladder's back-off must not outlive new credentials.
+clear_bar() { rm -f "$TRIED_DIR/$PROFILE" "$CWIFI_STATE/fails"; }
+
+# --- apply: set -----------------------------------------------------------------
+do_set() {   # ID SSID PSK
+    _id="$1"; _ssid="$2"; _psk="$3"
+    if ! ssid_in_range "$_ssid"; then
+        write_result "$_id" not_found "the network was not seen in a fresh scan; nothing was changed"
+        return 0
+    fi
+    PREV=$(active_on_radio)
+    profile_exists "$NEWP" && $NMCLI connection delete "$NEWP" >/dev/null 2>&1
+    # Every value is one argv word. autoconnect stays OFF until the join is verified.
+    if ! $NMCLI connection add type wifi con-name "$NEWP" ifname "$IFACE" ssid "$_ssid" \
+            wifi-sec.key-mgmt wpa-psk connection.autoconnect no \
+            connection.autoconnect-priority "$PRIO" \
+            ipv4.route-metric "$METRIC" ipv6.route-metric "$METRIC" \
+            802-11-wireless.powersave 2 >/dev/null 2>&1; then
+        write_result "$_id" error "nmcli refused the profile"; return 0
+    fi
+    # The password over stdin: not in argv, so not in the process table.
+    if ! printf 'set wifi-sec.psk %s\nsave\nquit\n' "$_psk" | $NMCLI connection edit "$NEWP" >/dev/null 2>&1; then
+        $NMCLI connection delete "$NEWP" >/dev/null 2>&1
+        write_result "$_id" error "nmcli could not store the password"; return 0
+    fi
+    if ! $NMCLI -w "$UP_TIMEOUT_S" connection up "$NEWP" >/dev/null 2>&1; then
+        log warning "join of the resident's Wi-Fi failed (wrong password most likely) - profile dropped, restoring '${PREV:-none}'"
+        $NMCLI connection delete "$NEWP" >/dev/null 2>&1
+        restore_prev "$PREV"
+        write_result "$_id" join_failed "the join failed, most likely a wrong password; the previous connection is back"
+        return 0
+    fi
+    if probe_clean; then
+        # Verified. Replace any older profile, then arm autoconnect.
+        profile_exists "$PROFILE" && $NMCLI connection delete "$PROFILE" >/dev/null 2>&1
+        $NMCLI connection modify "$NEWP" connection.id "$PROFILE" connection.autoconnect yes >/dev/null 2>&1 \
+            || log warning "could not finalise the profile name/autoconnect"
+        clear_bar
+        [ "$PREV" = "$PROFILE" ] || record_switch "${PREV:-none}" "$PROFILE" \
+            "resident saved their own Wi-Fi; joined and verified clean" "$IFACE=clean"
+        write_result "$_id" connected "joined and the path probe is clean"
+        return 0
+    fi
+    # Joined, no internet behind it. Never stay on it.
+    _pv="$PROBE_V"
+    log warning "the resident's Wi-Fi joined but the path is '$_pv' - keeping the profile, restoring '${PREV:-none}'"
+    profile_exists "$PROFILE" && $NMCLI connection delete "$PROFILE" >/dev/null 2>&1
+    $NMCLI connection modify "$NEWP" connection.id "$PROFILE" connection.autoconnect yes >/dev/null 2>&1
+    record_switch "${PREV:-none}" "$PROFILE" "resident saved their own Wi-Fi; joined" "$IFACE=$_pv"
+    restore_prev "$PREV"
+    _now=$(active_on_radio)
+    [ "$_now" = "$PROFILE" ] || record_switch "$PROFILE" "${_now:-none}" \
+        "fell back: the resident's Wi-Fi has no clean internet ($_pv)" "$IFACE=$_pv"
+    # let the ladder retry later, not at once: the bar is the ladder's own back-off
+    mkdir -p "$TRIED_DIR" 2>/dev/null
+    echo $(( $(date -u +%s) + ${GA_CWIFI_NOINET_BAR_S:-600} )) > "$TRIED_DIR/$PROFILE"
+    write_result "$_id" no_internet "joined, but the path is not clean ($_pv); the previous connection is back"
+    return 0
+}
+
+# --- apply: forget ----------------------------------------------------------------
+do_forget() {   # ID
+    _id="$1"
+    if ! profile_exists "$PROFILE"; then
+        write_result "$_id" forgotten "there was no saved Wi-Fi"; return 0
+    fi
+    PREV=$(active_on_radio)
+    if [ "$PREV" = "$PROFILE" ] && ! eth_default && [ -z "$(other_wifi_in_range)" ]; then
+        log warning "forget refused: the resident's Wi-Fi is the only way out right now"
+        write_result "$_id" refused_last_uplink "the saved Wi-Fi is the only connection; add another connection first"
+        return 0
+    fi
+    $NMCLI connection delete "$PROFILE" >/dev/null 2>&1
+    clear_bar
+    if [ "$PREV" = "$PROFILE" ]; then
+        $NMCLI device connect "$IFACE" >/dev/null 2>&1 \
+            || log warning "NetworkManager could not pick a connection on $IFACE after the forget - the ladder keeps searching"
+        _now=$(active_on_radio)
+        record_switch "$PROFILE" "${_now:-none}" "resident removed their own Wi-Fi" "$IFACE=-"
+    fi
+    write_result "$_id" forgotten "the saved Wi-Fi was removed"
+}
+
+do_apply() {
+    [ -f "$REQ" ] || { echo "ga-customer-wifi: no request at $REQ" >&2; return 0; }
+    # Read once, delete at once: the password must not linger on disk.
+    _json=$(cat "$REQ" 2>/dev/null); rm -f "$REQ"
+    _rid=$(printf '%s' "$_json" | $JQ -r "$JQ_DEFS"'.id // empty | select(good_id)' 2>/dev/null)
+    [ -n "$_rid" ] || _rid=unknown
+    if ! printf '%s' "$_json" | valid_request; then
+        write_result "$_rid" invalid "the request did not pass validation; nothing was changed"
+        return 0
+    fi
+    _op=$(printf '%s' "$_json" | $JQ -r '.op')
+    case "$_op" in
+        set)
+            _ssid=$(printf '%s' "$_json" | $JQ -j '.ssid')
+            _psk=$(printf '%s' "$_json" | $JQ -j '.psk')
+            _json=""
+            do_set "$_rid" "$_ssid" "$_psk" ;;
+        forget) do_forget "$_rid" ;;
+    esac
+}
+
+cmd_status() {
+    if profile_exists "$PROFILE"; then _c=true; else _c=false; fi
+    $JQ -n --argjson configured "$_c" --arg active "$(active_on_radio)" --arg profile "$PROFILE" \
+        '{configured:$configured,active:($active==$profile),profile:$profile}'
+}
+
+case "${1:-}" in
+    validate) valid_request; exit $? ;;
+    status)   cmd_status; exit 0 ;;
+    apply)
+        # One radio, one switcher at a time: the ladder takes the same lock.
+        if command -v flock >/dev/null 2>&1 && ( mkdir -p "$(dirname "$LOCK")" && : >> "$LOCK" ) 2>/dev/null; then
+            exec 9>"$LOCK"
+            flock -w 120 9 || { log warning "another Wi-Fi switch holds the lock for >120 s - request left for the next trigger"; exit 0; }
+        fi
+        do_apply; exit 0 ;;
+    *) echo "usage: ga-customer-wifi apply|status|validate" >&2; exit 2 ;;
+esac

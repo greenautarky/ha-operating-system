@@ -1,0 +1,14 @@
+[Unit]
+# Takes the request, joins the resident's Wi-Fi VERIFIED and rolls back to the
+# previous uplink when it is not clean. See /usr/sbin/ga-customer-wifi.
+# Not RemainAfterExit: a .path unit cannot re-trigger a unit that is still
+# "active" (the ga-ethernet-retire hot-loop lesson).
+Description=Join the resident's own Wi-Fi, verified, with rollback
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ga-customer-wifi apply
+# a join + probe + rollback is bounded by the nmcli timeouts; never hang the host
+TimeoutStartSec=300
