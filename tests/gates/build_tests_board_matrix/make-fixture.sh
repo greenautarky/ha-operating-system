@@ -61,6 +61,18 @@ while IFS= read -r _f; do
   cp "$_src" "$_tgt/$_f.new" && touch -r "$_tgt/$_f" "$_tgt/$_f.new" && chmod --reference="$_tgt/$_f" "$_tgt/$_f.new" && mv "$_tgt/$_f.new" "$_tgt/$_f" || exit 2; _n=$((_n+1))
 done < "$HERE/overlay-refresh.txt"
 [ "$_n" -gt 0 ] || { echo "make-fixture: overlay-refresh.txt lists no file" >&2; exit 2; }
+# Kernel DT patches that landed after the fixture's bake: the captured patched dtsi predates them, so
+# DT-01 (patched dtsi == reference) would judge the old bake against today's reference. Apply the REAL
+# patch file to the fixture's dtsi (not a copy of the reference: DT-01 must still compare two things).
+# Drop an entry once the fixtures are re-captured from a bake that carries it.
+# 0006-rv1126-ihost-ramoops.patch: pstore/ramoops reserved-memory node, Odoo #2101
+if [ "$BOARD" = ihost ]; then
+  _dtp="$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/0006-rv1126-ihost-ramoops.patch"
+  for _kd in "$OUT"/build/linux-[0-9]*; do
+    [ -f "$_kd/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi" ] || continue
+    patch -s -N -p1 -d "$_kd" < "$_dtp" >&2 || { echo "make-fixture: $_dtp does not apply to the fixture dtsi in $_kd" >&2; exit 2; }
+  done
+fi
 cp "$FX/go.mk" "$W/buildroot/package/go/go.mk"
 HV="$OUT/build/hassio-1.0.0"; IMG="$HV/images"; mkdir -p "$IMG" "$OUT/host/bin"
 cp "$FX/version.json" "$HV/version.json"
