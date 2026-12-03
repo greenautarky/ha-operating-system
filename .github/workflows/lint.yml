@@ -275,7 +275,14 @@ jobs:
         timeout-minutes: 20
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user-static openssl
+          # ubuntu-latest (26.04) has no qemu-user-static candidate any more: qemu-user carries the
+          # armv7 emulator. The test looks for the qemu-arm-static NAME, so provide it if the package
+          # only ships qemu-arm; then fail loudly if neither exists (no silent SKIP of OTD-11).
+          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user openssl
+          if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
+          fi
+          command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
           scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
           GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 bash tests/ga_tests/ota_delta/test.sh
 
