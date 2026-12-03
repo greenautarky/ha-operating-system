@@ -84,6 +84,7 @@ EXPECTED_PROGRAMS: dict[str, int] = {
     "buildroot-external/rootfs-overlay/usr/sbin/ga-manager-guard": 2,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-mesh-watchdog": 3,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-telemetry-profile-apply": 1,
+    "buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder": 1,   # mesh_connected (#2239): no regex builtin
 }
 MIN_FILES = 200
 
