@@ -70,7 +70,7 @@ run_test "JTD-04" "A forced host INFO does not reach the trail" \
 
 if journalctl -b --no-pager -p warning -n 1 CONTAINER_NAME=hassio_supervisor 2>/dev/null | grep -q .; then
   run_test "JTD-05" "No container line in the trail (the Supervisor logged priority <= warning lines this boot)" \
-    "! cat $DIR/trail.log.1 $TRAIL 2>/dev/null | grep -qE 'hassio_supervisor|homeassistant\\[|addon_'"
+    "! cat $DIR/trail.log.1 $TRAIL 2>/dev/null | grep -qE 'hassio_supervisor|homeassistant\\[|(app|addon)_'"
 else
   skip_test "JTD-05" "No container line in the trail" "precondition missing: the Supervisor has logged no priority <= warning line this boot, 'none' would prove nothing"
 fi
