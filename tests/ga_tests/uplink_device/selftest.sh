@@ -71,13 +71,11 @@ good; status full 0 false false "$(iso $((NOW - 120)))" 30; run;             ds_
 good; printf '%s\n' "ga-uplink-ladder: no spare uplink in the scan cache - forcing a Wi-Fi rescan (8s)" > "$W/journal"; run FAKE_JOURNAL="$W/journal"
 ds_expect UPL-05 FAIL "rescan line in the journal on a healthy device"
 good; status none 3 true true "$(iso $((NOW - 60)))" 30; run;                 ds_expect UPL-05 SKIP "offline device: the bench scenario, never a pass"
-good; printf 'GA-1234\t1\t%s\n' $((NOW + 1800)) > "$W/backoff"; run;          ds_expect UPL-11 PASS "a valid back-off entry"
-good; printf 'GA-1234\t0\t%s\n' $((NOW + 1800)) > "$W/backoff"; run;          ds_expect UPL-11 FAIL "level 0"
-good; printf 'GA-1234\t1\t%s\n' $((NOW + 900000)) > "$W/backoff"; run;        ds_expect UPL-11 FAIL "bar years ahead (clock jump)"
-good; printf 'garbage\n' > "$W/backoff"; run;                                  ds_expect UPL-11 FAIL "garbage back-off file"
+good; { cat "$OSC"; echo 'bar_ssid x y'; } > "$W/osc-bo"; run GA_UPLD_OSC="$W/osc-bo"
+ds_expect UPL-11 FAIL "auto-connect with join/back-off logic"
 good; { cat "$OSC"; echo 'curl -s http://example.invalid/ >/dev/null'; } > "$W/osc-curl"; run GA_UPLD_OSC="$W/osc-curl"
 ds_expect UPL-13 FAIL "auto-connect with a private curl"
-good; grep -v 'networking connectivity check' "$OSC" > "$W/osc-nonm"; run GA_UPLD_OSC="$W/osc-nonm"
-ds_expect UPL-12 FAIL "auto-connect without the NM probe"
+good; { cat "$OSC"; echo '$NMCLI connection up openstick-auto'; } > "$W/osc-up"; run GA_UPLD_OSC="$W/osc-up"
+ds_expect UPL-12 FAIL "auto-connect that activates the connection"
 
 ds_done

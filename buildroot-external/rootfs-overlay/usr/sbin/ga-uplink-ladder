@@ -193,6 +193,13 @@ HIST_DIR="${GA_UPLINK_HIST_DIR:-/mnt/data/ga-uplink.d}"
 SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}"
 LAST_SWITCH_JSON=null
 RESCAN_REC="$STATE.rescan"
+# NetBird after a link change (Odoo #2228): see mesh_after_switch()
+MESH_MARK="$STATE.meshnudge"          # "<switch_epoch> <stage> <stage_epoch>"
+NETBIRD="${GA_NETBIRD:-netbird}"
+NB_SOCK="${GA_NB_SOCK:-unix:///var/run/netbird.sock}"
+JQ="${GA_JQ:-jq}"
+MESH_WINDOW_S="${GA_LADDER_MESH_WINDOW_S:-900}"
+MESH_STEP_S="${GA_LADDER_MESH_STEP_S:-100}"
 # customer Wi-Fi rung (see header)
 CWIFI_ON="${GA_UPLINK_CWIFI:-1}"
 CWIFI="${GA_CWIFI_PROFILE:-ga-customer-wifi}"
@@ -539,6 +546,7 @@ record_switch() {   # FROM TO REASON PROBES_TEXT  - EVERY switch goes through he
     _ev=$(printf '{"seq":%s,"from":"%s","to":"%s","reason":"%s","at":"%s","probes":"%s"}' \
         "$_seq" "$(json_str "$1")" "$(json_str "$2")" "$(json_str "$3")" "$(iso_now)" "$(json_str "$4")")
     printf '%s\n' "$_ev" > "$SWITCH_LOG"
+    echo "$NOW 0 0" > "$MESH_MARK" 2>/dev/null   # the mesh must come back on the new path
     : > "$HIST_DIR/ours"   # the route change that follows is this switch, not an observed one
     { cat "$HIST_DIR/switches" 2>/dev/null; printf '%s\n' "$_ev"; } | tail -n "$SWITCH_KEEP" > "$HIST_DIR/switches.tmp" \
         && mv -f "$HIST_DIR/switches.tmp" "$HIST_DIR/switches"
@@ -676,6 +684,55 @@ observe_start() {
 # recorded separately (the marker cannot tell the two apart).
 observe_end() { _c=$(active_connection); echo "${_c:-none}" > "$HIST_DIR/active" 2>/dev/null; }
 
+# --- NetBird after a link change (Odoo #2228) --------------------------------
+# K31, 2026-12-02: after the uplink moved, the NetBird client kept Management and
+# Signal "disconnected" for many minutes although the link was stable again - the
+# client does not always notice that its sockets died with the old path. The mesh
+# watchdog is the generic backstop but it HOLDS while the path is not `full` and
+# needs several dead ticks; here the cause is known, so act on it directly:
+#   every switch (record_switch) leaves a marker;
+#   once NM says `full` on the new path and Management/Signal are not both
+#   connected:  stage 1 `netbird down; up`, then (after MESH_STEP_S) stage 2
+#   `systemctl restart netbird`; connected -> marker cleared, duration logged.
+# Bounded: gives up after MESH_WINDOW_S (logged at warning; the mesh watchdog
+# continues). Only touches the client after a switch THIS script made or saw.
+mesh_connected() {
+    _j=$($NETBIRD --daemon-addr "$NB_SOCK" status --json 2>/dev/null) || return 1
+    [ -n "$_j" ] || return 1
+    printf '%s' "$_j" | $JQ -e '.management.connected == true and .signal.connected == true' >/dev/null 2>&1
+}
+mesh_after_switch() {
+    [ -f "$MESH_MARK" ] || return 0
+    command -v "$NETBIRD" >/dev/null 2>&1 || { rm -f "$MESH_MARK"; return 0; }
+    _ms=0; _mst=0; _mat=0
+    read -r _ms _mst _mat < "$MESH_MARK" 2>/dev/null || true
+    case "$_ms" in ''|*[!0-9]*) rm -f "$MESH_MARK"; return 0 ;; esac
+    case "$_mst" in ''|*[!0-9]*) _mst=0 ;; esac
+    case "$_mat" in ''|*[!0-9]*) _mat=0 ;; esac
+    _age=$((NOW - _ms))
+    if [ "$_age" -gt "$MESH_WINDOW_S" ]; then
+        log warning "mesh still not connected ${_age}s after the uplink switch (stage $_mst) - giving up, ga-mesh-watchdog continues"
+        rm -f "$MESH_MARK"; return 0
+    fi
+    [ "$(cached_verdict)" = full ] || return 0     # no working path yet: nothing to nudge
+    if mesh_connected; then
+        log notice "mesh (NetBird management+signal) connected ${_age}s after the uplink switch (stage $_mst)"
+        rm -f "$MESH_MARK"; return 0
+    fi
+    [ "$_age" -ge 20 ] || return 0                 # the client gets a moment on its own
+    case "$_mst" in
+        0)  log warning "NetBird not connected ${_age}s after the uplink switch, path is full - netbird down/up"
+            $NETBIRD --daemon-addr "$NB_SOCK" down >/dev/null 2>&1
+            $NETBIRD --daemon-addr "$NB_SOCK" up >/dev/null 2>&1
+            echo "$_ms 1 $NOW" > "$MESH_MARK" ;;
+        1)  [ $((NOW - _mat)) -ge "$MESH_STEP_S" ] || return 0
+            log warning "NetBird still not connected ${_age}s after the uplink switch - restarting netbird.service"
+            $SYSTEMCTL restart netbird >/dev/null 2>&1
+            echo "$_ms 2 $NOW" > "$MESH_MARK" ;;
+        *)  : ;;
+    esac
+}
+
 # --- customer Wi-Fi: the way back from the dongle (Odoo #2227) ----------------
 cwifi_num() { _v=$(cat "$CWIFI_DIR/$1" 2>/dev/null); case "$_v" in ''|*[!0-9]*) echo 0 ;; *) echo "$_v" ;; esac; }
 radio_conn() { $NMCLI -t -f GENERAL.CONNECTION device show "$WLAN_IF" 2>/dev/null | head -1 | cut -d: -f2-; }
@@ -746,6 +803,7 @@ main() {
     observe_start
     main_body "$@"
     _rc=$?
+    mesh_after_switch
     observe_end
     return "$_rc"
 }

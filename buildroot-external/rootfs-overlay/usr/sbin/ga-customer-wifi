@@ -259,11 +259,11 @@ do_apply() {
         write_result "$_rid" invalid "the request did not pass validation; nothing was changed"
         return 0
     fi
-    _op=$(printf '%s' "$_json" | $JQ -r .op)
+    _op=$(printf '%s' "$_json" | $JQ -r '.op')
     case "$_op" in
         set)
-            _ssid=$(printf '%s' "$_json" | $JQ -j .ssid)
-            _psk=$(printf '%s' "$_json" | $JQ -j .psk)
+            _ssid=$(printf '%s' "$_json" | $JQ -j '.ssid')
+            _psk=$(printf '%s' "$_json" | $JQ -j '.psk')
             _json=""
             do_set "$_rid" "$_ssid" "$_psk" ;;
         forget) do_forget "$_rid" ;;

@@ -78,12 +78,14 @@ EXPECTED_PROGRAMS: dict[str, int] = {
     "buildroot-external/rootfs-overlay/usr/libexec/ga-enroll": 9,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-gm-host-fleet": 2,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-ha-init": 1,
+    "buildroot-external/rootfs-overlay/usr/sbin/ga-customer-wifi": 7,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-addon-prime": 1,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-host-stats": 1,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-rauc-slots": 11,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-manager-guard": 2,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-mesh-watchdog": 3,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-telemetry-profile-apply": 1,
+    "buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder": 1,   # mesh_connected (#2239): no regex builtin
 }
 MIN_FILES = 200
 

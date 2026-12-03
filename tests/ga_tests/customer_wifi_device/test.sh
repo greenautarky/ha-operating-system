@@ -116,7 +116,7 @@ elif ga_destructive "CWD-06" "wrong password falls back to the previous uplink";
     [ "$(active_conn)" = "$A1" ] && ip -4 route show default dev wlan0 | grep -q . && { _ok=0; break; }
     sleep 3; _w=$((_w + 3))
   done
-  show_verdict "CWD-06" "wrong password: 'join_failed', previous uplink back on the radio with a default route" \
+  show_verdict "CWD-06" "wrong password (join_failed): previous uplink back on the radio with a default route" \
     "$([ "$S" = join_failed ] && echo "$_ok" || echo 1)" "state=$S active_before='$A1' active_now='$(active_conn)'"
   run_test "CWD-06b" "...the profile of the wrong password is NOT kept" \
     "! nmcli -t -f NAME connection show | grep -qxF '$PROFILE' && ! nmcli -t -f NAME connection show | grep -qxF '$PROFILE.new'"
