@@ -262,6 +262,30 @@ jobs:
         timeout-minutes: 20
         run: sh tests/ga_tests/ota_resume/selftest.sh
 
+      - name: ota_delta - OS delta bundle generator + install hook (ADR-0056)
+        # Real rauc (signed verity bundles), unsquashfs, xdelta3; the hook runs
+        # with the RAUC slot-hook environment on file "devices". Covers: a
+        # byte-exact apply, a wrong source, a corrupted/truncated patch, the
+        # memory cap, running-slot detection, dispatch to the target's own hook,
+        # the generator's refusals, the static armv7 decoder under qemu-user
+        # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
+        # it is missing), and five mutants of the live hook that must each turn
+        # the named case red. The installer side (delta first, full fallback)
+        # is OTAR-D01..D09 in ota_resume above.
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update -qq
+          # ubuntu-latest (26.04) has no qemu-user-static candidate any more: qemu-user carries the
+          # armv7 emulator. The test looks for the qemu-arm-static NAME, so provide it if the package
+          # only ships qemu-arm; then fail loudly if neither exists (no silent SKIP of OTD-11).
+          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user openssl
+          if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
+          fi
+          command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
+          scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
+          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 bash tests/ga_tests/ota_delta/test.sh
+
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
         # then cd'd to the repo root. So it worked from the repo root — how every

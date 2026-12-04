@@ -19,3 +19,19 @@ tests read the same files.
 
 `rebooting` and `failed` are terminal for one request. A missing file means a host
 without this feature (before 1.6.2) — the reader must then keep today's behaviour.
+
+## ga-rauc-install.delta.json — schema 1 (ADR-0056)
+
+Written next to the status file by the same installer; NOT part of the status
+file, whose keys are pinned by readers (adding a key there would make every
+deployed ga_manager reject it as invalid). A missing file = a host without delta
+support. Fixture: `delta-info-fallback.json`; `ota_resume` OTAR-D10 asserts the keys and types.
+
+| key | type | meaning |
+|---|---|---|
+| schema | int | 1 |
+| version, ga_release | string | the accepted request |
+| running_release | string | the release the device runs ("" when unreadable) |
+| payload | string | `delta` or `full`: what is being / was installed |
+| fallback_reason | string | "" when the delta is in use; else why the full bundle is used: `disabled`, `running_release_unknown`, `previously_failed:<reason>`, `no_delta`, `fetch_failed`, `delta_bundle_refused`, `rauc_install_failed`, or the hook's code: `manifest_invalid`, `no_decoder`, `no_memcap`, `base_unknown`, `base_mismatch`, `decode_failed`, `target_mismatch`, `write_failed` |
+| updated | int | epoch seconds |
