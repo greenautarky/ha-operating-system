@@ -76,6 +76,7 @@ ALLOW_NONSHELL: dict[str, str] = {}
 EXPECTED_PROGRAMS: dict[str, int] = {
     "buildroot-external/patches-haos/0130-ga-supervisor-launcher.patch": 4,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-enroll": 9,
+    "buildroot-external/rootfs-overlay/usr/libexec/ga-ethernet-request": 4,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-gm-host-fleet": 2,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-ha-init": 1,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-addon-prime": 1,
