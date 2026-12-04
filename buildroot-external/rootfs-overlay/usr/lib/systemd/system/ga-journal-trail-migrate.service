@@ -1,0 +1,15 @@
+[Unit]
+Description=GreenAutarky journal trail: salvage and delete the BOSv1.6.2 persistent journal (once per upgrade, never fails the boot)
+Documentation=man:journald.conf(5)
+After=systemd-journald.service mnt-data.mount var-log-journal.mount
+RequiresMountsFor=/mnt/data
+Before=ga-journal-trail.timer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-journal-trail-migrate
+TimeoutStartSec=180s
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

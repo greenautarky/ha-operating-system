@@ -1,0 +1,4 @@
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=3600
+AccuracySec=10s

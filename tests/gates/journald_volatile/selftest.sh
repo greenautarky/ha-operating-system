@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# journald_volatile/selftest.sh - the journal is PERSISTENT on the data partition,
-# hard-capped, a loud check watches the fallback, AND the failure trail that
-# covers a lost journal is wired to all three triggers and bounded.
-# (The directory keeps its name from the era when the journal was RAM-only,
-# Odoo #1256 option C; reversed 2026-11-30 after a field outage that could not be
-# reconstructed. Renaming would break the CI reference for no gain.)
+# journald_volatile/selftest.sh - the journal is RAM-only AND the failure trail
+# that replaces `journalctl -b -1` is wired to all three triggers and bounded.
 #
 # WHY
-#   Persistent journald is a size/wear trade: it must stay bounded, it must be
-#   on the DATA partition (/etc and /usr are a read-only image), and when it
-#   silently falls back to RAM (disk full) the reboot erases the evidence again,
-#   so the fallback must be loud. Each half rots on its own: a board drop-in can
-#   flip Storage= back or lift the cap, a unit can lose its enable link.
+#   Journald was more than half of all SD-card writes on an idle device (Odoo #1256,
+#   option C). Storage=volatile removes them; the price is that a reboot erases
+#   the evidence of why it happened. ga-journal-dump keeps a small bounded trail
+#   on the data partition. Each half rots silently on its own: the config can be
+#   flipped back to persistent (writes return, nobody sees a failure), and a
+#   trigger can be dropped or moved (the trail silently stops being written).
 #
 # WHAT IT CHECKS (check_tree, run over fixtures AND the live tree of EVERY board)
 #   The tree is the MERGED view of a board's rootfs overlays, in the order its
@@ -20,12 +17,8 @@
 #   main file, then every journald.conf.d drop-in sorted by file name, last
 #   assignment wins (scripts/lib/journald-effective.sh). A board drop-in that
 #   sorts after the GA one and sets Storage= back is a STORAGE failure.
-#   STORAGE      the effective Storage= is persistent
-#   SYSTEMMAX    the effective SystemMaxUse is set and <= 64M (data partition)
-#   KEEPFREE     the effective SystemKeepFree is set and >= 64M
-#   PCHECK       usr/libexec/ga-journal-persist-check is executable, logs its
-#                failure at warning level (<4>), and its unit is enabled in
-#                multi-user.target.wants
+#   STORAGE      the effective Storage= is volatile
+#   RUNTIMEMAX   the effective RuntimeMaxUse is set and <= 128M (RAM journal)
 #   SCRIPT       usr/libexec/ga-journal-dump exists and is executable
 #   BOUND        MAX_BYTES <= 2 MiB and the output is cut by head -c "$MAX_BYTES"
 #   KEEP         KEEP in 1..10 and rotation compares against it
@@ -34,8 +27,8 @@
 #   UNIT_ENABLED the unit is linked into sysinit.target.wants
 #   HOOK_RAUC    ga-rauc-install calls the script BEFORE `rauc install`
 #   HOOK_BOOT    ga-boot-check calls the script
-#   FB_PATH      no fluent-bit config pins a systemd input to /run/log/journal
-#                (that is the RAM journal: after the flush it is empty)
+#   FB_PATH      no fluent-bit config pins a systemd input to /var/log/journal
+#                (a runtime-only journal lives in /run/log/journal)
 #
 # BEHAVIOUR (live script, fake journalctl, dash)
 #   - output stays <= the bound although the fake journal is ~10x larger,
@@ -84,7 +77,7 @@ size_mb() {
 # check_tree <roots, ':'-separated, overlay order> <fluent-conf>... -> one TAG per failed check
 check_tree() {
   local -a R; IFS=: read -r -a R <<<"$1"; shift
-  local sc unit st rm n max keep l_h l_r rin bc pc
+  local sc unit st rm n max keep l_h l_r rin bc
   f_() { ov_file "$1" "${R[@]}" || echo "/nonexistent/$1"; }
   sc="$(f_ usr/libexec/ga-journal-dump)"
   unit="$(f_ usr/lib/systemd/system/ga-journal-dump-shutdown.service)"
@@ -92,17 +85,10 @@ check_tree() {
   bc="$(f_ usr/libexec/ga-boot-check)"
 
   st="$(jd_effective Storage "${R[@]}" | tr 'A-Z' 'a-z')"
-  [ "$st" = persistent ] || echo STORAGE
-  rm="$(jd_effective SystemMaxUse "${R[@]}")"
+  [ "$st" = volatile ] || echo STORAGE
+  rm="$(jd_effective RuntimeMaxUse "${R[@]}")"
   n="$(size_mb "$rm")"
-  { [ -n "$n" ] && [ "$n" -le 64 ]; } || echo SYSTEMMAX
-  rm="$(jd_effective SystemKeepFree "${R[@]}")"
-  n="$(size_mb "$rm")"
-  { [ -n "$n" ] && [ "$n" -ge 64 ]; } || echo KEEPFREE
-  pc="$(f_ usr/libexec/ga-journal-persist-check)"
-  { [ -x "$pc" ] && grep -qE '^[^#]*echo "<4>' "$pc" \
-    && grep -qE '^ExecStart=.*ga-journal-persist-check' "$(f_ usr/lib/systemd/system/ga-journal-persist-check.service)" 2>/dev/null \
-    && [ -L "$(f_ etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]; } || echo PCHECK
+  { [ -n "$n" ] && [ "$n" -le 128 ]; } || echo RUNTIMEMAX
 
   if [ ! -x "$sc" ]; then echo SCRIPT; echo BOUND; echo KEEP
   else
@@ -121,7 +107,7 @@ check_tree() {
   { [ -n "$l_h" ] && [ -n "$l_r" ] && [ "$l_h" -lt "$l_r" ]; } || echo HOOK_RAUC
   grep -qE '^[^#]*ga-journal-dump' "$bc" 2>/dev/null || echo HOOK_BOOT
 
-  if [ "$#" -gt 0 ] && grep -hE '^[[:space:]]*Path[[:space:]]+.*/run/log/journal' "$@" 2>/dev/null | grep -q .; then echo FB_PATH; fi
+  if [ "$#" -gt 0 ] && grep -hE '^[[:space:]]*Path[[:space:]]+.*/var/log/journal' "$@" 2>/dev/null | grep -q .; then echo FB_PATH; fi
 }
 
 fx_roots() { if [ -d "$1/overlay-board" ]; then echo "$1/overlay:$1/overlay-board"; else echo "$1/overlay"; fi; }
@@ -171,7 +157,7 @@ for b in $GA_BOARDS; do
   live="$(check_tree "$(IFS=:; echo "${roots[*]}")" "${fb[@]}" | tr '\n' ' ')"
   nd="$(jd_files "${roots[@]}" | wc -l)"
   if [ -z "$live" ]; then ok "live tree $b clean (${#roots[@]} overlays, $nd journald files, $nsys systemd inputs)"
-  else bad "live tree $b fails: $live (effective Storage=$(jd_effective Storage "${roots[@]}") SystemMaxUse=$(jd_effective SystemMaxUse "${roots[@]}"))"; fi
+  else bad "live tree $b fails: $live (effective Storage=$(jd_effective Storage "${roots[@]}"))"; fi
   nb=$((nb + 1))
 done
 [ "$nb" -ge 2 ] || die2 "only $nb boards checked (GA_BOARDS=$GA_BOARDS)"
@@ -259,28 +245,6 @@ msize="$(zcat "$D2"/dump-*.log.gz 2>/dev/null | wc -c)"
 if [ "$msize" -gt 2097152 ]; then ok "RED mutant (caps removed) breaches the bound: $msize bytes"
 else bad "RED mutant did not breach the bound ($msize bytes) - the size check cannot fail"; fi
 
-# --- behaviour: ga-journal-persist-check (the loud fallback) -------------------
-echo "persist-check:"
-PC="$OVL/usr/libexec/ga-journal-persist-check"
-[ -x "$PC" ] || die2 "no $PC"
-PW="$W/pc"; mkdir -p "$PW/data/j" "$PW/proc/42/fd" "$PW/proc/43/fd"
-ln -s "$PW/data/j/abc/system.journal" "$PW/proc/42/fd/3"
-pc_run() { # pc_run <script> <pid> <min_free_kb>
-  GA_JP_DATA="$PW/data" GA_JP_JOURNAL="$PW/data/j" GA_JP_PROC="$PW/proc" GA_JP_PIDS="$2" GA_JP_MIN_FREE_KB="$3" sh "$1" 2>&1
-}
-out="$(pc_run "$PC" 42 1)"
-case "$out" in "<6>"*) ok "journal open on the data partition: info line, no warning" ;; *) bad "healthy case did not report ok: $out" ;; esac
-out="$(pc_run "$PC" 43 1)"
-case "$out" in "<4>WARNING: JOURNAL NOT PERSISTENT"*) ok "journald running from RAM: warning-level line" ;; *) bad "RAM fallback not loud: $out" ;; esac
-out="$(pc_run "$PC" 42 999999999999)"
-case "$out" in "<4>WARNING: JOURNAL NOT PERSISTENT"*) ok "data partition below KeepFree: warning-level line" ;; *) bad "low free space not loud: $out" ;; esac
-pc_run "$PC" 43 1 >/dev/null; [ $? -eq 0 ] && ok "check never fails the boot (exit 0 on fallback)" || bad "check exited non-zero on fallback"
-# RED: a mutant that logs the fallback at info level must be caught
-sed 's/echo "<4>WARNING/echo "<6>WARNING/' "$PC" > "$W/pc.mutant"
-cmp -s "$PC" "$W/pc.mutant" && die2 "persist-check mutant identical - the sed no longer matches"
-out="$(pc_run "$W/pc.mutant" 43 1)"
-case "$out" in "<4>"*) bad "RED mutant (info-level fallback) still looks loud" ;; *) ok "RED mutant (fallback at info level) is not loud: caught" ;; esac
-
 echo "pass=$pass fail=$fail"
-[ "$fail" -eq 0 ] && { echo "PASS: journal is persistent + capped + loud fallback, failure trail wired to shutdown / rauc install / boot check and bounded"; exit 0; }
+[ "$fail" -eq 0 ] && { echo "PASS: journal is RAM-only, failure trail wired to shutdown / rauc install / boot check and bounded"; exit 0; }
 exit 1

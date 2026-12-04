@@ -1,0 +1,10 @@
+#!/bin/sh
+: <<'FIXTURE_STUB'
+# fixture stub: only the lines the static checks read
+MAX_FILE=2097152
+MAX_APPEND=65536
+KEEP=2
+KW='warn|err|crit|alert|emerg|fail|oom|out of memory|killed process|watchdog|mmc|ext4|i/o error|thermal|overheat|panic|oops|hung task|lockup|reset|brownout|under-?voltage|usb.*(disconnect|error)|link is down|rtw|firmware'
+  jq -r 'select(.CONTAINER_NAME == null and .CONTAINER_ID == null) | @tsv'
+  awk '{ if (prio ~ /^[0-7]$/ && prio + 0 <= 4) keep = 1 }'
+FIXTURE_STUB

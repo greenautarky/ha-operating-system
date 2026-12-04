@@ -1,0 +1,5 @@
+#!/bin/sh
+: <<'FIXTURE_STUB'
+# fixture stub
+    | grep -iE 'warn|err|crit|alert|emerg|fail|oom|out of memory|killed process|watchdog|mmc|ext4|i/o error|thermal|overheat|panic|oops|hung task|lockup|reset|brownout|under-?voltage|usb.*(disconnect|error)|link is down|rtw|firmware' \
+FIXTURE_STUB
