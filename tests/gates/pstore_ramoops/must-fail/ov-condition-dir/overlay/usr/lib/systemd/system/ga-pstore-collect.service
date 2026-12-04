@@ -1,0 +1,22 @@
+[Unit]
+Description=GreenAutarky pstore collect - keep the previous boot's kernel panic / console record on the data partition
+Documentation=man:systemd-pstore(8)
+DefaultDependencies=no
+# After ga-boot-check: its failure trail (ga-journal-dump bootcheck-unclean) reads
+# the live /sys/fs/pstore files and the unclean-boot verdict this script uses to
+# decide whether to archive the console record.
+After=local-fs.target mnt-data.mount ga-boot-check.service
+Wants=ga-boot-check.service
+RequiresMountsFor=/mnt/data
+Before=basic.target shutdown.target
+Conflicts=shutdown.target
+ConditionDirectoryNotEmpty=/sys/fs/pstore
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-pstore-collect
+TimeoutStartSec=60s
+
+[Install]
+WantedBy=sysinit.target
