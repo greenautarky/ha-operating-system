@@ -11,7 +11,7 @@
 #
 # But it also removes the two profiles the device needs to be rescued with:
 #   * GreenAutarky-Install — the install WiFi, priority -10, the last resort
-#   * openstick-auto       — the LTE stick's AP, priority 10
+#   * openstick-auto       — the LTE stick's AP, priority -20 (Odoo #2228)
 #
 # `ga-overlay-init` does restore the install profile when it is missing, but it
 # runs Before=NetworkManager.service, i.e. BEFORE haos-config wipes — so in

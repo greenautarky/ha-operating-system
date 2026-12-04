@@ -2,7 +2,7 @@
 # uplink_device - the uplink ladder (Odoo #2112, OS #1097) and the OpenStick
 # auto-connect back-off (Odoo #2112, OS #1103) ON the device.
 #
-# The decisions are proven host-side (tests/ga_tests/uplink_ladder, openstick_backoff,
+# The decisions are proven host-side (tests/ga_tests/uplink_ladder, openstick_one_owner,
 # against a stub NetworkManager). What only a device answers: is it installed, is the
 # timer firing, does the REAL status file carry the new fields, and does a HEALTHY device
 # stay quiet - a ladder that rescans (radio time, an association drop) on a healthy
@@ -16,9 +16,8 @@
 #               searching / last_rescan with the right types
 #   UPL-05      healthy device (verdict full): not searching, not on a "last rung", no
 #               rescan in the last 10 min (status + journal). Not healthy -> SKIP, never PASS.
-#   UPL-10..13  (iHost only) ga-openstick-autoconnect: installed + timer; the back-off
-#               file (absent = nothing barred) parses; the script judges with the NM
-#               verdict, not a private curl
+#   UPL-10..13  (iHost only) ga-openstick-autoconnect: installed + timer; it only keeps
+#               the profile (no back-off, no connection up/delete, no private curl)
 # DSGW-210: UPL-10..13 are SKIPPED with the reason - the auto-connect script ships in the
 # iHost overlay only (buildroot-ihost); the DSGW-210 has no OpenStick radio path.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -85,20 +84,13 @@ else
   run_test "UPL-10" "ga-openstick-autoconnect is installed and its timer is active" \
     "test -x '$OSC' && [ \"\$(systemctl is-active ga-openstick-autoconnect.timer 2>/dev/null)\" = active ]"
 
-  # The back-off file: "<ssid> TAB <level> TAB <until-epoch>" per line. Absent/empty = nothing barred.
-  if [ ! -s "$BACKOFF" ]; then
-    show_verdict "UPL-11" "back-off state file: absent/empty = no SSID barred" 0 "no entries in $BACKOFF"
-  else
-    BAD=$(awk -F'\t' -v now="$NOW" 'NF!=3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $2 < 1 || $3 > now + 21600 + 60 {print NR": "$0}' "$BACKOFF" | head -3)
-    LINES=$(wc -l < "$BACKOFF")
-    if [ -z "$BAD" ]; then _rc=0; else _rc=1; fi
-    show_verdict "UPL-11" "back-off state file parses (3 tab fields, level >= 1, bar <= 6 h ahead)" "$_rc" "$LINES line(s)${BAD:+, bad: $BAD}"
-  fi
-
-  # static, on the INSTALLED script: it judges by NM's verdict and not by a private curl.
+  # Odoo #2228: the timer only keeps the PROFILE; the ladder is the only switcher.
+  # (The per-SSID back-off of #1103 went with the join it guarded.)
   CODE=$(grep -v '^[[:space:]]*#' "$OSC" 2>/dev/null)
-  if printf '%s\n' "$CODE" | grep -q 'networking connectivity check'; then _rc=0; else _rc=1; fi
-  show_verdict "UPL-12" "installed script verifies with NM's own probe (networking connectivity check)" "$_rc" ""
+  if printf '%s\n' "$CODE" | grep -qi 'backoff\|bar_ssid'; then _rc=1; else _rc=0; fi
+  show_verdict "UPL-11" "installed script has no join/back-off logic (it only keeps the profile)" "$_rc" ""
+  if printf '%s\n' "$CODE" | grep -q 'connection up\|connection delete'; then _rc=1; else _rc=0; fi
+  show_verdict "UPL-12" "installed script never activates or deletes a connection (ga-uplink-ladder is the only switcher)" "$_rc" ""
   if printf '%s\n' "$CODE" | grep -qw curl; then _rc=1; else _rc=0; fi
   show_verdict "UPL-13" "...and runs no private curl (the verdict the ladder acts on is the only one)" "$_rc" ""
 fi
