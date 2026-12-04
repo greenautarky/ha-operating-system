@@ -847,12 +847,12 @@ jobs:
         # Drives the real post-build hook against a fake TARGET_DIR (Odoo #2186).
         run: sh tests/ga_tests/rtw88_blob/test.sh
 
-      - name: openstick autoconnect back-off (no re-join loop on a dongle without internet)
-        # Drives the real ga-openstick-autoconnect against a stub nmcli and a
-        # simulated clock. K31 replay (dongle Wi-Fi up, no WAN): 1 join in 30
-        # min, not 3; the dongle-only, full-dongle and reset-on-full cases must
-        # NOT be barred. Red-proven against the pre-fix script (16 failures).
-        run: sh tests/ga_tests/openstick_backoff/test.sh
+      - name: openstick one owner (the timer never switches the uplink; NetBird after a switch)
+        # Real ga-openstick-autoconnect + real ga-uplink-ladder against a stateful
+        # one-radio fake NM (Odoo #2228). K31 replay: a no-data dongle AP in range
+        # must never take a healthy uplink. Red-proven against the pre-fix timer and
+        # four further mutations (all in the suite).
+        run: sh tests/ga_tests/openstick_one_owner/test.sh
 
       # A timer that fires every few minutes must not write its routine lines
       # into the persistent journal (Odoo #1225): LogLevelMax=notice on its
