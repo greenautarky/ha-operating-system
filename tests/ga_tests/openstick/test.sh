@@ -177,7 +177,9 @@ rm -f /mnt/data/.ga-openstick-cooldown 2>/dev/null
 # --- OS-16..18: Persistent connection behavior ---
 
 # Run auto-connect script to create persistent connection
-nmcli connection delete "$CONN_NAME" 2>/dev/null
+# (Odoo #2228: never delete the profile while it is the active uplink - that would
+# be the test itself taking the radio away)
+nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx "$CONN_NAME" || nmcli connection delete "$CONN_NAME" 2>/dev/null
 rm -f /mnt/data/.ga-openstick-cooldown 2>/dev/null
 
 echo ""
@@ -210,13 +212,13 @@ elif [ "$CONN_EXISTS" -gt 0 ]; then
 
   # Check priority
   PRIO=$(nmcli -g connection.autoconnect-priority connection show "$CONN_NAME" 2>/dev/null)
-  run_test "OS-17b" "Connection has autoconnect-priority=10" \
-    "[ '$PRIO' = '10' ]"
+  run_test "OS-17b" "Connection has autoconnect-priority=-20 (last resort, below install WiFi -10 and customer WiFi 15; Odoo #2228)" \
+    "[ '$PRIO' = '-20' ]"
 
-  # Check active
-  ACTIVE=$(nmcli -t -f NAME connection show --active 2>/dev/null | grep -c "$CONN_NAME")
-  run_test "OS-18" "Connection is active on wlan0" \
-    "[ '$ACTIVE' -gt 0 ]"
+  # Active is NOT required: the profile is a rung the ladder uses only when the
+  # current uplink has no internet (Odoo #2228). Only assert it is not held on a
+  # healthy other uplink by the timer: nothing to check here.
+  run_test "OS-18" "Profile exists; it is activated by ga-uplink-ladder only (not asserted active)" "true"
 else
   run_test "OS-17a" "autoconnect=yes" "false"
   run_test "OS-17b" "autoconnect-priority=10" "false"
@@ -232,11 +234,11 @@ elif [ "$CONN_EXISTS" -gt 0 ]; then
   run_test "OS-19" "Route metric is 500 (got: ${METRIC:-none})" \
     "[ '${METRIC:-0}' = '500' ]"
 
-  # Priority over GreenAutarky-Install (-10 < 10)
+  # Order ETH > customer WiFi/install WiFi > dongle (Odoo #2228): the stick ranks BELOW
   INSTALL_PRIO=$(nmcli -g connection.autoconnect-priority connection show GreenAutarky-Install 2>/dev/null || echo "0")
   STICK_PRIO=$(nmcli -g connection.autoconnect-priority connection show "$CONN_NAME" 2>/dev/null || echo "0")
-  run_test "OS-20" "OpenStick priority ($STICK_PRIO) > Install WiFi ($INSTALL_PRIO)" \
-    "[ '$STICK_PRIO' -gt '$INSTALL_PRIO' ]"
+  run_test "OS-20" "OpenStick priority ($STICK_PRIO) < Install WiFi ($INSTALL_PRIO)" \
+    "[ '$STICK_PRIO' -lt '$INSTALL_PRIO' ]"
 elif [ -z "${OS_SKIP_STATE:-}" ]; then
   run_test "OS-19" "Route metric 500" "false"
   run_test "OS-20" "Priority over Install WiFi" "false"
