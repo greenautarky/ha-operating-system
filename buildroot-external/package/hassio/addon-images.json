@@ -6,7 +6,11 @@
     },
     "ga_ihosthardwarecontrol": {
       "image": "ghcr.io/greenautarky/ga_ihosthardwarecontrol-{arch}",
-      "version": "1.2.2"
+      "version": "1.2.3",
+      "store_ahead": {
+        "reason": "1.2.3 = rebuild only, picks up cross-spawn 7.1.2 (fixable CRITICAL CVE-2026-137199, Odoo #2257); no behaviour change. The field store keeps 1.2.2 until the store sync.",
+        "until": "2026-12-18"
+      }
     },
     "ga_influxdbv1": {
       "image": "ghcr.io/greenautarky/ga_influxdbv1-{arch}",
