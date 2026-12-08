@@ -1323,6 +1323,13 @@ jobs:
       # proves errors reach the centre in every profile and lte_saver drops only
       # the routine (two mutants red); the apply logic follows the seam contract;
       # the rendered telegraf config loads in the pinned telegraf.
+      # ADR-0056 prototype: ga-delta-apply accepts a slot only by its hashes (base
+      # before writing, target read back); mutants of the live script each go red.
+      - name: OS delta apply (base + target hash, fallback exit codes)
+        run: |
+          sudo apt-get install -y --no-install-recommends xdelta3 >/dev/null
+          sh tests/gates/ota_delta/selftest.sh
+
       - name: Telemetry profiles (errors in every profile, apply logic, telegraf render)
         run: ./tests/gates/telemetry_profiles/selftest.sh
 

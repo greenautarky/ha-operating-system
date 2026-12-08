@@ -1,0 +1,58 @@
+#!/bin/sh
+# ga-delta-apply - rebuild one RAUC slot image from the RUNNING slot plus an
+# xdelta3 patch, and accept it only by hash (ADR-0056, PROTOTYPE, not wired
+# into any bundle or bake).
+#
+#   ga-delta-apply --base DEV --base-size N --base-sha SHA \
+#                  --patch FILE --target DEV --target-size M --target-sha SHA \
+#                  [--decoder CMD] [--window BYTES]
+#
+# Order: (1) the base is read for exactly --base-size bytes and must hash to
+# --base-sha, before anything is written; (2) the decoder writes the target;
+# (3) the target is flushed and READ BACK for --target-size bytes and must hash
+# to --target-sha. The decoder's exit code alone never accepts a result: a
+# decoder can return 0 with wrong content (KB #377 11.1).
+# The size is the image size from the manifest, never the partition size: the
+# bytes after an image are leftovers of an older release.
+#
+# Exit 0 accepted; 10 base mismatch (nothing written); 11 decoder failed;
+# 12 target mismatch; 2 usage. On 11/12 the target holds rubbish: the caller
+# must not mark it bootable and installs the full bundle instead.
+set -u
+WINDOW=16777216
+DECODER=xdelta3
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --base) BASE=$2 ;;          --base-size) BASE_SIZE=$2 ;;   --base-sha) BASE_SHA=$2 ;;
+        --patch) PATCH=$2 ;;        --target) TARGET=$2 ;;         --target-size) TARGET_SIZE=$2 ;;
+        --target-sha) TARGET_SHA=$2 ;; --decoder) DECODER=$2 ;;    --window) WINDOW=$2 ;;
+        *) echo "ga-delta-apply: unknown argument $1" >&2; exit 2 ;;
+    esac
+    shift 2
+done
+for v in BASE BASE_SIZE BASE_SHA PATCH TARGET TARGET_SIZE TARGET_SHA; do
+    eval "[ -n \"\${$v:-}\" ]" || { echo "ga-delta-apply: --$(echo $v | tr 'A-Z_' 'a-z-') missing" >&2; exit 2; }
+done
+case "$BASE_SIZE$TARGET_SIZE$WINDOW" in *[!0-9]*) echo "ga-delta-apply: sizes must be numbers" >&2; exit 2 ;; esac
+
+say() { echo "ga-delta-apply: $*" >&2; }
+sha_of() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
+
+have=$(sha_of "$BASE" "$BASE_SIZE")
+if [ "$have" != "$BASE_SHA" ]; then
+    say "base mismatch: $BASE is $have over $BASE_SIZE bytes, the patch needs $BASE_SHA - nothing written"
+    exit 10
+fi
+if ! $DECODER -f -B "$WINDOW" -d -s "$BASE" "$PATCH" "$TARGET"; then
+    say "decoder failed - target is not usable"
+    exit 11
+fi
+sync
+[ -w /proc/sys/vm/drop_caches ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+got=$(sha_of "$TARGET" "$TARGET_SIZE")
+if [ "$got" != "$TARGET_SHA" ]; then
+    say "target mismatch: read back $got over $TARGET_SIZE bytes, want $TARGET_SHA - target is not usable"
+    exit 12
+fi
+say "accepted: $TARGET = $TARGET_SHA ($TARGET_SIZE bytes)"
+exit 0
