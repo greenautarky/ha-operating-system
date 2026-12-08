@@ -840,6 +840,13 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: Ethernet withdrawal guard + request bridge (Odoo #2226)
+        # The resident may switch Ethernet off again; the REAL ga-manage-ethernet and
+        # ga-ethernet-request run against stubs of nmcli / ip / the path probe only.
+        # Both polarities (no LTE -> refused, LTE + clean alternative -> allowed), the
+        # rollback when the alternative dies with Ethernet, and the request file as
+        # hostile input. Mutation-proven: each guard has a case that fires without it.
+        run: sh tests/ga_tests/ethernet_withdraw/test.sh
       - name: Per-path uplink probe (Odoo #2201 D2) - live helper, stub transport, real 50-ga.conf
         run: sh tests/ga_tests/uplink_path_probe/selftest.sh
 

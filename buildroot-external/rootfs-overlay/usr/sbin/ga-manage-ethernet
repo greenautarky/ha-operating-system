@@ -5,6 +5,10 @@
 #   ga-manage-ethernet enable     # persist "on"  + bring eth0 up now
 #   ga-manage-ethernet disable    # persist "off" + take eth0 down now
 #   ga-manage-ethernet status     # print current state
+#   ga-manage-ethernet uplink-check
+#                                 # JSON: may the resident WITHDRAW Ethernet now?
+#   ga-manage-ethernet withdraw   # guarded `disable` (Odoo #2226): refused with no
+#                                 # LTE / no measured working alternative uplink
 #   ga-manage-ethernet apply      # reconcile from persisted state (systemd, boot)
 #   ga-manage-ethernet retire     # delete the flash-time override, link untouched
 #   ga-manage-ethernet retire-if-converged
@@ -432,15 +436,145 @@ do_apply() {
   fi
 }
 
+
+# ---------------------------------------------------------------------------
+# WITHDRAWING THE CONSENT (Odoo #2226, Thomas 2026-11-30)
+#
+# The resident may switch Ethernet off again under Settings. `disable` above is
+# the operator's tool and stays unguarded; `withdraw` is what the resident's
+# request ends up at, and it REFUSES unless ALL of this holds, measured NOW:
+#
+#   * no override is holding the interface up (force-boot / force-config): a
+#     switch that does not hold across the next boot is not a switch;
+#   * the installation has LTE: LTE_EXPECTED in ga-network.conf (what the
+#     fleet-manager's network-config sets; absent = the fleet default, true).
+#     A site that declared "no LTE" must keep its cable;
+#   * a working alternative uplink is up RIGHT NOW: another connected device
+#     (Wi-Fi, modem, USB-net) whose own path probe is `clean`. Not the cached
+#     NM verdict, not ga-uplink.json: the probe is bound to the interface.
+#
+# After the interface is down the alternative is probed AGAIN; if it no longer
+# carries traffic the change is rolled back (never offline, Odoo #2112).
+#
+# ga-network.conf lives in /share, which every add-on can write: it is PARSED
+# here, never sourced. Whatever it says can only ever make a withdrawal LESS
+# refused when the alternative uplink is also proven, so a hostile value cannot
+# take a device offline.
+# ---------------------------------------------------------------------------
+NETWORK_CONF="${GA_NETWORK_CONF:-$SHARE_DIR/ga-network.conf}"
+UPLINK_PROBE="${GA_UPLINK_PROBE:-/usr/libexec/ga-uplink-path-probe}"
+
+jstr() { printf '%s' "$1" | tr -d '"\\' | tr -d '\000-\037'; }
+
+conf_last() { # $1 = KEY -> last assignment's value (quotes/comment stripped)
+  sed -n "s/^[[:space:]]*\\(export[[:space:]]\\{1,\\}\\)\\{0,1\\}$1=[[:space:]]*[\"']\\{0,1\\}\\([^\"'#[:space:]]*\\).*/\\2/p" "$NETWORK_CONF" 2>/dev/null | tail -1
+}
+
+lte_expected() { # sets LTE_VAL = true|false|unknown and LTE_SRC = default|declared|legacy|unreadable
+  LTE_SRC=default; LTE_VAL=true
+  if [ -L "$NETWORK_CONF" ]; then LTE_SRC=unreadable; LTE_VAL=unknown; return 0; fi
+  [ -f "$NETWORK_CONF" ] || return 0
+  if [ ! -r "$NETWORK_CONF" ]; then LTE_SRC=unreadable; LTE_VAL=unknown; return 0; fi
+  _v=$(conf_last LTE_EXPECTED | tr 'A-Z' 'a-z')
+  if [ -n "$_v" ]; then
+    LTE_SRC=declared
+    case "$_v" in true|yes|1|on) LTE_VAL=true ;; *) LTE_VAL=false ;; esac
+    return 0
+  fi
+  # Legacy inputs, same mapping ga_manager applies when LTE_EXPECTED is absent.
+  _m=$(conf_last LTE_MONITORING | tr 'A-Z' 'a-z')
+  _b=$(conf_last LTE_BACKEND | tr 'A-Z' 'a-z')
+  case "$_m" in ""|true|yes|1|on) ;; *) LTE_SRC=legacy; LTE_VAL=false; return 0 ;; esac
+  if [ "$_b" = none ]; then LTE_SRC=legacy; LTE_VAL=false; fi
+  return 0
+}
+
+alt_candidates() { # connected devices other than the Ethernet interface that can carry an uplink
+  nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null \
+    | awk -F: -v eth="$ETH_IFACE" '$3 == "connected" && $1 != eth && ($2 == "wifi" || $2 == "gsm" || $2 == "ethernet") { print $1 }'
+}
+
+# Probe the candidates; sets ALT_CLEAN (space separated) and ALT_JSON (array body).
+alt_probe() {
+  ALT_CLEAN=""; ALT_JSON=""
+  _c=$(alt_candidates | tr '\n' ' ')
+  [ -n "${_c# }" ] || return 0
+  [ -x "$UPLINK_PROBE" ] || { ALT_JSON="{\"iface\":\"*\",\"verdict\":\"dead\",\"reason\":\"path probe missing: $(jstr "$UPLINK_PROBE")\"}"; return 0; }
+  # shellcheck disable=SC2086
+  _out=$(GA_UPLINK_PROBE_ATTEMPTS="${GA_WITHDRAW_PROBE_ATTEMPTS:-2}" GA_UPLINK_PROBE_TIMEOUT_S="${GA_WITHDRAW_PROBE_TIMEOUT_S:-6}" "$UPLINK_PROBE" $_c 2>/dev/null) || true
+  ALT_CLEAN=$(printf '%s\n' "$_out" | sed -n 's/.*"iface":"\([^"]*\)","verdict":"clean".*/\1/p' | tr '\n' ' ')
+  ALT_JSON=$(printf '%s\n' "$_out" | grep '^{' | tr '\n' ',' | sed 's/,$//')
+}
+
+# Decide. Sets WD_REASON (ok|already_off|forced|no_lte|lte_unknown|no_alternative_uplink)
+# and WD_CAN (true|false); the facts it judged on stay in the WD_* variables.
+withdraw_decide() {
+  WD_OVERRIDE=$(override_source 2>/dev/null)
+  lte_expected
+  WD_LTE=$LTE_VAL
+  WD_LTE_SRC=$LTE_SRC
+  WD_ENABLED=false
+  is_enabled_flag && WD_ENABLED=true
+  alt_probe
+  WD_ALT=${ALT_CLEAN% }; WD_ALT_JSON=$ALT_JSON
+  if [ -n "$WD_OVERRIDE" ]; then WD_REASON=forced; WD_CAN=false
+  elif [ "$WD_ENABLED" = false ] && [ -z "$(override_source 2>/dev/null)" ]; then WD_REASON=already_off; WD_CAN=true
+  elif [ "$WD_LTE" = false ]; then WD_REASON=no_lte; WD_CAN=false
+  elif [ "$WD_LTE" != true ]; then WD_REASON=lte_unknown; WD_CAN=false
+  elif [ -z "$WD_ALT" ]; then WD_REASON=no_alternative_uplink; WD_CAN=false
+  else WD_REASON=ok; WD_CAN=true
+  fi
+}
+
+withdraw_json() { # $1 = ok(true|false) $2 = extra ,"k":v fragment (may be empty)
+  printf '{"ok":%s,"can_withdraw":%s,"reason":"%s","enabled":%s,"override":"%s","lte_expected":"%s","lte_source":"%s","alt_uplinks":"%s","probes":[%s]%s}\n' \
+    "$1" "$WD_CAN" "$WD_REASON" "$WD_ENABLED" "$(jstr "$WD_OVERRIDE")" "$WD_LTE" "$WD_LTE_SRC" "$(jstr "$WD_ALT")" "$WD_ALT_JSON" "${2:-}"
+}
+
+do_uplink_check() {
+  withdraw_decide
+  withdraw_json true ""
+}
+
+do_withdraw() {
+  withdraw_decide
+  case "$WD_REASON" in
+    ok|already_off) ;;
+    *)
+      logger -t ga-manage-ethernet -p daemon.warning "withdraw REFUSED ($WD_REASON): lte_expected=$WD_LTE alt=[$WD_ALT] override=[$WD_OVERRIDE]" 2>/dev/null || true
+      withdraw_json false ""
+      return 3
+      ;;
+  esac
+  if [ "$WD_REASON" = already_off ]; then
+    withdraw_json true ""
+    return 0
+  fi
+  do_disable >&2
+  # The alternative must still carry traffic with the interface down.
+  alt_probe
+  if [ -z "${ALT_CLEAN% }" ]; then
+    logger -t ga-manage-ethernet -p daemon.err "withdraw ROLLED BACK: no clean uplink left after disabling $ETH_IFACE" 2>/dev/null || true
+    do_enable >&2
+    WD_REASON=uplink_lost_after_disable; WD_CAN=false; WD_ENABLED=true
+    withdraw_json false ',"rolled_back":true'
+    return 3
+  fi
+  WD_ENABLED=false
+  withdraw_json true ""
+}
+
 case "${1:-}" in
   disable) do_disable ;;
   enable)  do_enable ;;
   status)  do_status ;;
   apply)   do_apply ;;
+  uplink-check) do_uplink_check ;;
+  withdraw) do_withdraw ;;
   retire)  do_retire ;;
   retire-if-converged) do_retire_if_converged ;;
   *)
-    echo "Usage: ga-manage-ethernet {disable|enable|status|apply|retire|retire-if-converged}"
+    echo "Usage: ga-manage-ethernet {disable|enable|status|apply|uplink-check|withdraw|retire|retire-if-converged}"
     exit 1
     ;;
 esac
