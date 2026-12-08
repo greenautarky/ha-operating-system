@@ -1,0 +1,13 @@
+[Unit]
+# The resident's Ethernet choice (Settings, Odoo #2226): Core files a request,
+# the service next to this unit applies it on the host. See ga-ethernet-request.
+Description=Apply an Ethernet request filed by Home Assistant Core
+
+[Path]
+# PathExists, not PathChanged: the service takes the file away first thing, so
+# a request filed while it is running fires it again instead of being missed.
+PathExists=/mnt/data/supervisor/homeassistant/ga/ga-ethernet-request.json
+Unit=ga-ethernet-request.service
+
+[Install]
+WantedBy=paths.target

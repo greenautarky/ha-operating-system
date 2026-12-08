@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply the resident's Ethernet choice (enable / withdraw), guarded
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-ethernet-request
+# a withdrawal probes the alternative uplink twice (bounded)
+TimeoutStartSec=120
