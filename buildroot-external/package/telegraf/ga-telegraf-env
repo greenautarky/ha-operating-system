@@ -31,6 +31,9 @@
 # block the unit from starting.
 
 set -u
+# The env file carries the InfluxDB password: nothing this script creates is
+# group/world readable.
+umask 077
 
 TG_DIR="${GA_TELEGRAF_DIR:-/mnt/data/telegraf}"
 ENV_FILE="$TG_DIR/env"
@@ -47,6 +50,20 @@ TENV_BIN="${GA_TELEMETRY_ENV_BIN:-/usr/libexec/ga-telemetry-env}"
 # re-asked inside the finder because the directory may appear while we wait.
 . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"
 CRED_NAME=ga-fleet-influx.yaml
+warn() {
+    echo "telegraf: WARNING: $*" >&2
+    logger -t ga-telegraf-env -p daemon.warning "$*" 2>/dev/null || true
+}
+# The ga_manager add-on private data dir. PINNED slug: a glob over *_ga_manager
+# would also match any other add-on whose slug ends the same way, and this script
+# runs as root and trusts what it reads.
+GM_SLUG=99f1cad4_ga_manager
+gm_dir() {
+    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED
+    printf '%s/%s' "$_gr" "$GM_SLUG"
+}
+# clean <value> — true when the value holds no control character (CR, LF, TAB, ...).
+clean() { [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ]; }
 LEGACY_CRED=/mnt/data/supervisor/share/ga-fleet-influx.yaml
 
 mkdir -p "$TG_DIR" "$TG_DIR/buffer"
@@ -77,13 +94,15 @@ LABEL=$(cat /mnt/data/ga-device-label 2>/dev/null)
 # writable by every add-on declaring `share:rw`, and whoever writes there
 # dictates the label this device reports its metrics under.
 if [ -z "$LABEL" ]; then
-    _root=$(ga_data_root) || _root=$GA_DATA_ROOT_UNRESOLVED   # loud on stderr when unresolved
-    for _idf in "$_root"/*_ga_manager/ga-identity.json; do
-        [ -r "$_idf" ] || continue
+    _idf="$(gm_dir)/ga-identity.json"
+    if [ -f "$_idf" ] && [ ! -L "$_idf" ]; then
         LABEL=$(sed -n 's/.*"device_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
                 "$_idf" 2>/dev/null | head -1)
-        [ -n "$LABEL" ] && break
-    done
+        if [ -n "$LABEL" ] && ! clean "$LABEL"; then
+            warn "device_id in $_idf contains a control character — refused, label stays unknown"
+            LABEL=""
+        fi
+    fi
 fi
 GW=$(ip route 2>/dev/null | grep '^default' | head -1 | awk '{print $3}')
 
@@ -102,6 +121,8 @@ fi
     printf 'GATEWAY_IP=%s\n'         "${GW:-unknown}"
     printf 'GA_BUILD_TIMESTAMP=%s\n' "${BUILD_TS:-unknown}"
 } > "$ENV_FILE"
+# `>` keeps the mode of an existing file: force it, before any secret is appended.
+chmod 600 "$ENV_FILE"
 
 # --- per-device InfluxDB credential (ADR-0002 / ADR-0003 Step 2) -------------
 #
@@ -112,11 +133,9 @@ fi
 # 2026-07-09): bounded wait, loud journal lines either way, creds written only
 # when BOTH fields are non-empty. Same find+wait shape as ga-fluent-bit-env.
 find_influx_cred() {
-    _root=$(ga_data_root 2>/dev/null) || _root=$GA_DATA_ROOT_UNRESOLVED
-    for c in "$_root"/*_ga_manager/$CRED_NAME; do
-        [ -f "$c" ] && { printf '%s' "$c"; return 0; }
-    done
-    [ -f "$LEGACY_CRED" ] && { printf '%s' "$LEGACY_CRED"; return 0; }
+    c="$(gm_dir)/$CRED_NAME"
+    [ -f "$c" ] && [ ! -L "$c" ] && { printf '%s' "$c"; return 0; }
+    [ -f "$LEGACY_CRED" ] && [ ! -L "$LEGACY_CRED" ] && { printf '%s' "$LEGACY_CRED"; return 0; }
     return 1
 }
 
@@ -139,6 +158,11 @@ fi
 
 U=$(sed -n 's/^username: *//p' "$CRED_FILE" | head -1)
 P=$(sed -n 's/^password: *//p' "$CRED_FILE" | head -1)
+
+if ! clean "$U" || ! clean "$P"; then
+    warn "cred file $CRED_FILE holds a control character in username/password — credential treated as absent, writes will 401"
+    exit 0
+fi
 
 if [ -n "$U" ] && [ -n "$P" ]; then
     printf 'INFLUX_USER=%s\n'     "$U" >> "$ENV_FILE"

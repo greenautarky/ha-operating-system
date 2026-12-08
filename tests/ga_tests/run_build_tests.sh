@@ -253,14 +253,18 @@ grep -q 'ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
 # CFG-28b: the influx cred is read from the addon-PRIVATE /data sidecar, not only
 # the legacy /share view that any share:rw addon can read (Vuln-8).
 # Strict (Odoo #1610 review): the BODY of find_influx_cred must take its root from the
-# resolver (ga_data_root, falling back to the unresolvable path) and glob
-# "$_root"/*_ga_manager/$CRED_NAME; CRED_NAME is the sidecar; the resolver is sourced
-# from its fixed path; and no hard-coded supervisor/addons|apps path is left.
+# resolver (ga_data_root, falling back to the unresolvable path) via gm_dir and read
+# "$(gm_dir)/$CRED_NAME" from the PINNED ga_manager slug (no glob over *_ga_manager: the
+# script runs as root, #1220); CRED_NAME is the sidecar; the resolver is sourced from its
+# fixed path; and no hard-coded supervisor/addons|apps path is left.
 _fic_body="$(sed -n '/^find_influx_cred()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
+_gmd_body="$(sed -n '/^gm_dir()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
 grep -qx 'CRED_NAME=ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
+  && grep -qx 'GM_SLUG=99f1cad4_ga_manager' "$TG_ENV_SH" 2>/dev/null \
   && grep -qx '\. "\${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"' "$TG_ENV_SH" 2>/dev/null \
-  && grep -qxF '    _root=$(ga_data_root 2>/dev/null) || _root=$GA_DATA_ROOT_UNRESOLVED' <<<"$_fic_body" \
-  && grep -qxF '    for c in "$_root"/*_ga_manager/$CRED_NAME; do' <<<"$_fic_body" \
+  && grep -qxF '    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED' <<<"$_gmd_body" \
+  && grep -qxF '    printf '"'"'%s/%s'"'"' "$_gr" "$GM_SLUG"' <<<"$_gmd_body" \
+  && grep -qxF '    c="$(gm_dir)/$CRED_NAME"' <<<"$_fic_body" \
   && ! grep -v '^[[:space:]]*#' "$TG_ENV_SH" 2>/dev/null | grep -qE 'supervisor/(addons|apps)' \
   && _pass "CFG-28b: ga-telegraf-env prefers the /data influx sidecar (off /share)" \
   || _fail "CFG-28b: ga-telegraf-env still reads the influx cred only from /share (Vuln-8)"

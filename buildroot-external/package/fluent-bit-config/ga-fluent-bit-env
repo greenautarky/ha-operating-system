@@ -61,6 +61,22 @@ UUID_FILE=/mnt/data/supervisor/homeassistant/.storage/core.uuid
 CRED_NAME=ga-fleet-loki.yaml
 
 log() { echo "ga-fluent-bit-env: $*"; }
+# Loud: stderr + journal at warning level (a refused value must not hide in INFO).
+warn() {
+    echo "ga-fluent-bit-env: WARNING: $*" >&2
+    logger -t ga-fluent-bit-env -p daemon.warning "$*" 2>/dev/null || true
+}
+
+# The ga_manager add-on private data dir. PINNED: the slug is the fixed repository
+# hash + name. A glob over *_ga_manager would also match any other add-on whose
+# slug ends the same way, and this script runs as root and trusts what it reads.
+GM_SLUG=99f1cad4_ga_manager
+gm_dir() {
+    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED
+    printf '%s/%s' "$_gr" "$GM_SLUG"
+}
+# clean <value> — true when the value holds no control character (CR, LF, TAB, ...).
+clean() { [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ]; }
 
 mkdir -p "$FB_DIR/storage" "$FB_DIR/db"
 
@@ -92,13 +108,16 @@ LABEL=$(cat "$LABEL_FILE" 2>/dev/null)
 # devices, 2026-07-15). The addon cannot write /mnt/data/ga-device-label (no
 # mount), so the host-side env-builder heals it here instead.
 if [ -z "$LABEL" ]; then
-    _root=$(ga_data_root) || _root=$GA_DATA_ROOT_UNRESOLVED   # loud on stderr when unresolved
-    for _idf in "$_root"/*_ga_manager/$IDENTITY_NAME; do
-        [ -r "$_idf" ] || continue
+    _idf="$(gm_dir)/$IDENTITY_NAME"
+    if [ -f "$_idf" ] && [ ! -L "$_idf" ]; then
         LABEL=$(sed -n 's/.*"device_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
                 "$_idf" 2>/dev/null | head -1)
-        [ -n "$LABEL" ] && { log "DEVICE_LABEL derived from ga-identity.json: $LABEL"; break; }
-    done
+        if [ -n "$LABEL" ] && ! clean "$LABEL"; then
+            warn "device_id in $_idf contains a control character — refused, label stays unknown"
+            LABEL=""
+        fi
+        [ -n "$LABEL" ] && log "DEVICE_LABEL derived from ga-identity.json: $LABEL"
+    fi
 fi
 
 # ── per-device Loki credential (ADR-0003 Step 3) ─────────────────────────────
@@ -111,10 +130,9 @@ fi
 # telegraf.service): only wait when the addon data root exists but the cred does
 # not, so a device that will never have a cred does not pay 30s every boot.
 find_cred() {
-    _root=$(ga_data_root 2>/dev/null) || return 1
-    for c in "$_root"/*_ga_manager/$CRED_NAME; do
-        [ -f "$c" ] && { printf '%s' "$c"; return 0; }
-    done
+    ga_data_root >/dev/null 2>&1 || return 1
+    c="$(gm_dir)/$CRED_NAME"
+    [ -f "$c" ] && [ ! -L "$c" ] && { printf '%s' "$c"; return 0; }
     return 1
 }
 
@@ -137,6 +155,19 @@ if [ -n "$CRED" ]; then
     L_USER=$(sed -n 's/^username: *//p' "$CRED" | head -1)
     L_PASS=$(sed -n 's/^password: *//p' "$CRED" | head -1)
     L_TENANT=$(sed -n 's/^tenant: *//p' "$CRED" | head -1)
+    # Every value lands in the env file and is read by fluent-bit as KEY=VALUE:
+    # a control character would let one value forge another line. Refused values
+    # make the credential absent (--check fails, nothing is sent).
+    _bad=0
+    for _v in "$L_HOST" "$L_PORT" "$L_USER" "$L_PASS" "$L_TENANT"; do
+        clean "$_v" || _bad=1
+    done
+    [ -z "$L_HOST" ] || printf '%s' "$L_HOST" | grep -Eq '^[A-Za-z0-9._-]+$' || _bad=1
+    [ -z "$L_PORT" ] || printf '%s' "$L_PORT" | grep -Eq '^[0-9]+$' || _bad=1
+    if [ "$_bad" = 1 ]; then
+        warn "loki cred $CRED holds an invalid value (control character, or host/port not matching) — credential treated as absent, logs are not sent"
+        L_HOST=""; L_PORT=""; L_USER=""; L_PASS=""; L_TENANT=""
+    fi
 fi
 
 # No complete credential: nothing is sent. --check says so (fluent-bit does not
