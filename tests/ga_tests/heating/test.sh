@@ -7,7 +7,11 @@
 #     ga_heating (one room entity per area with a TRV);
 #   * the add-ons (ga_hmvapp_addon, ga_default_addon) are DATA PRODUCERS — they
 #     read the valves and write InfluxDB rows, they do not drive the valves;
-#   * exactly ONE sender on each valve.
+#   * exactly ONE sender on each valve;
+#   * ONE exception, amended on 2026-12-08 (ADR-0053 §13.11 option 1): ga_manager
+#     writes the TRVZB firmware frost floor `frost_protection_temperature` to
+#     zigbee2mqtt/<ieee>/set when it applies a building heating profile. Nothing
+#     else on a radiator has a writer other than ga_heating.
 #
 # Every test here asks the device for an OUTCOME, never for a version string or a
 # "started" container (global rule 66: a started container can be crash-looping
@@ -31,6 +35,11 @@
 #            payload, so a setpoint write would be invisible to a log grep; the
 #            test therefore also counts every `/set` publish it sees and reports
 #            the coverage (rule 9: a grep over zero lines proves nothing).
+#            Narrowed 2026-12-08 to the PLAN SETPOINT fields and widened to
+#            ga_manager: ADR-0021 now carves out exactly one firmware field,
+#            `frost_protection_temperature`, which ga_manager writes directly
+#            (ADR-0053 §13.11 option 1). See the HEAT-05 block for why
+#            `system_mode` went with it.
 #   HEAT-06/07/08  the heating decision contract v1 (ADR-0021 §3): the closed
 #            decision engine (ga_hmvapp_addon >= 2.0.0) publishes ONE
 #            sensor.hm_<ieee>_desired_offset per valve in a room with a dedicated
@@ -393,7 +402,7 @@ else
 fi
 
 # =========================================================================
-# HEAT-05 — no add-on writes setpoints or modes
+# HEAT-05 — no add-on writes a PLAN SETPOINT to a valve
 # =========================================================================
 # A WRITE is a publish to zigbee2mqtt/<ieee>/set; the same keys also appear in
 # every state echo the add-ons log ("Received message from zigbee2mqtt/<ieee>:
@@ -401,23 +410,54 @@ fi
 # one of the keys on the same log line. Coverage is reported (lines inspected,
 # /set publishes seen) because ga_hmvapp_addon 1.7.1 prints the topic without
 # the payload — a grep that sees no /set line at all has proven nothing.
-# hmvapp absent = PASS with that message: ADR-0021 allows the rework to remove it.
+# A container that is absent = PASS with that message, for each of the three:
+# ADR-0021's rework may remove hmvapp, ga_default_addon is not on every device,
+# and a missing ga_manager is not a hole here because HEAT-00 already FAILS on
+# it (the suite reads Core through that add-on). A check cannot ask a container
+# that is not there; what it must not do is call that silence a clean valve.
+#
+# THE MATCHED KEYS ARE THE PLAN SETPOINT FIELDS ONLY —
+# occupied_heating_setpoint and current_heating_setpoint. Two deliberate
+# consequences of the ADR-0021 amendment Thomas decided on 2026-12-08
+# (ADR-0053 §13.11 option 1), both of which are the point of this check and
+# neither of which is a bug to be "fixed" by widening the pattern back:
+#
+#   * `frost_protection_temperature` is NOT matched. That one TRVZB firmware
+#     field is the carve-out: ga_manager's profile_apply worker (building
+#     heating profiles) writes the frost floor straight to
+#     zigbee2mqtt/<ieee>/set, and ga_heating remains the only writer of
+#     everything else on a radiator. A /set carrying it is therefore green —
+#     from ANY add-on, because the field is the licence, not the sender.
+#   * `system_mode` is DROPPED from the matched keys, accepted as a loss. The
+#     carve-out write and a mode write cannot be told apart by sender, and
+#     narrowing the field list was chosen over exempting a whole add-on: the
+#     alternative (keep system_mode, skip ga_manager) would have left the ONE
+#     add-on that now writes to a valve uninspected, which is the opposite of
+#     policing the carve-out. The setpoint fields are what a resident feels.
+#
+# ga_manager is inspected FOR THAT REASON: it is the add-on the carve-out names,
+# so leaving it out would mean the gate no longer covers any writer at all. Its
+# own log is otherwise free of z2m topics — the suite talks to Core through it
+# over HTTP, and an /api/services call carries no zigbee2mqtt/<ieee>/set topic.
 heat05() {
   _msg=""; _bad=0
-  for _slug in ga_hmvapp_addon ga_default_addon; do
+  for _slug in ga_hmvapp_addon ga_default_addon ga_manager; do
     _c=$(ctr_of "$_slug")
-    if [ -z "$_c" ]; then _msg="$_msg $_slug: container absent (allowed — ADR-0021 rework may remove it);"; continue; fi
+    if [ -z "$_c" ]; then _msg="$_msg $_slug: container absent, nothing to inspect;"; continue; fi
     _log=$(docker logs --since "$SET_WINDOW" "$_c" 2>&1)
     _lines=$(printf '%s\n' "$_log" | grep -c . )
     _sets=$(printf '%s\n' "$_log" | grep -cE "zigbee2mqtt/0x[0-9a-f]+/set")
-    _writes=$(printf '%s\n' "$_log" | grep -E "zigbee2mqtt/0x[0-9a-f]+/set" | grep -cE "occupied_heating_setpoint|system_mode")
-    _msg="$_msg $_slug: $_lines lines, $_sets /set publishes, $_writes setpoint/mode writes;"
+    # the plan setpoint fields, and ONLY those: frost_protection_temperature is
+    # the ADR-0053 §13.11 carve-out and must not match, system_mode is the
+    # accepted loss. Both are explained in the block comment above.
+    _writes=$(printf '%s\n' "$_log" | grep -E "zigbee2mqtt/0x[0-9a-f]+/set" | grep -cE "occupied_heating_setpoint|current_heating_setpoint")
+    _msg="$_msg $_slug: $_lines lines, $_sets /set publishes, $_writes setpoint writes;"
     [ "$_writes" -eq 0 ] || _bad=1
   done
   echo "last $SET_WINDOW:$_msg"
   [ "$_bad" -eq 0 ]
 }
-run_test_show "HEAT-05" "no add-on writes occupied_heating_setpoint/system_mode to a valve (hmvapp + default_addon logs, $SET_WINDOW)" 'heat05'
+run_test_show "HEAT-05" "no add-on writes occupied_heating_setpoint/current_heating_setpoint to a valve (hmvapp + default_addon + ga_manager logs, $SET_WINDOW; frost_protection_temperature is the ADR-0053 §13.11 carve-out)" 'heat05'
 
 # =========================================================================
 # HEAT-06 — a decision per valve (heating decision contract v1, ADR-0021 §3)

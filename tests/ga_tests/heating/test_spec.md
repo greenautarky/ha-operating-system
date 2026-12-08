@@ -2,7 +2,8 @@
 
 The OUTCOME line for ADR-0021 (heating responsibilities: control and valve
 calibration in the ga_heating custom component, add-ons are data producers,
-one sender per valve) and for its §3, the heating decision contract v1
+one sender per valve — with the single field carved out on 2026-12-08, see
+HEAT-05) and for its §3, the heating decision contract v1
 (ga_heating 0.4.0 consumes, the closed engine ga_hmvapp_addon >= 2.0.0
 produces). Asked of the device itself: Core's state machine via the
 ga_manager add-on (`/core/api/states`, reduced to `climate.*`, `number.*`,
@@ -27,8 +28,29 @@ z2m / mosquitto / add-on container logs.
   device still carrying ga_heating < 0.4.0.
 - HEAT-04 `.storage/ga_heating` `room_modes[<room>]` == live state (the
   2026-08-27 "mode never reached the state machine" class, ga-heating #27).
-- HEAT-05 no `/set` publish carrying `occupied_heating_setpoint`/`system_mode`
-  in the hmvapp/default_addon logs; hmvapp absent is a PASS (rework may remove it).
+- HEAT-05 no `/set` publish carrying `occupied_heating_setpoint` or
+  `current_heating_setpoint` — the plan setpoint fields — in the
+  hmvapp/default_addon/**ga_manager** logs of the last 10 min. The
+  discriminator is a `zigbee2mqtt/0x<ieee>/set` topic AND one of those keys on
+  the SAME log line (the keys also appear in every state echo an add-on logs);
+  lines inspected and `/set` publishes seen are reported for coverage, because
+  hmvapp 1.7.1 printed the topic without the payload and a grep over zero
+  lines proves nothing. A container that is absent is a PASS naming that
+  reason — a missing `ga_manager` is not a hole here, because HEAT-00 already
+  FAILS on it.
+  Narrowed and widened on 2026-12-08 for the ADR-0021 amendment Thomas decided
+  as ADR-0053 §13.11 option 1 — ga_manager's `profile_apply` worker writes the
+  TRVZB firmware frost floor straight to the valve, and ga_heating stays the
+  only writer of everything else on a radiator:
+  - `frost_protection_temperature` is **not** matched, from any add-on: that
+    one field IS the carve-out (the field is the licence, not the sender).
+  - `ga_manager` is now inspected, because it is the add-on the carve-out
+    names — without it the gate would police no writer at all.
+  - `system_mode` is **deliberately dropped** from the matched keys, and that
+    loss of coverage is accepted: the carve-out write and a mode write cannot
+    be told apart by sender, so narrowing the field list was chosen over
+    exempting a whole add-on. Restoring `system_mode` would re-flag the
+    carve-out; it is not a bug to be fixed by widening the pattern back.
 - HEAT-06 for every valve in a room with a dedicated sensor,
   `sensor.hm_<ieee>_desired_offset` exists with a numeric state, `contract == 1`
   and `valid_until` in the future. ISO-8601 UTC stamps are compared as strings
@@ -76,5 +98,19 @@ STATEFUL Core (`GA_HEAT_LIVE`: service calls change what the next read returns,
 a valve write turns an `auto` room manual, `late-echo` re-manuals it once after a
 restore, `hvac-refused` makes `set_hvac_mode` fail), and the selftest checks
 where the rooms END plus three mutations of `room_modes.sh` (no restore, hard
-`auto`, one-shot without re-check), each of which must turn HEAT-12 red. CI runs it on every PR (lint.yml, step
+`auto`, one-shot without re-check), each of which must turn HEAT-12 red.
+
+HEAT-05's carve-out is proven the same way, since a check that only ever goes
+green proves nothing: `must-fail-manager-setpoint` (ga_manager publishes
+`occupied_heating_setpoint` to a valve) must be RED,
+`must-pass-manager-frost-floor` (the same sender, the same topic, only
+`frost_protection_temperature`) must be GREEN, and
+`must-fail-hmvapp-setpoint` keeps the original hmvapp 1.7.1 case RED. All three
+also assert the coverage line, so a green over zero inspected `/set` publishes
+cannot pass for a carve-out. Three mutations of `test.sh` back them: dropping
+the matched keys, or dropping `ga_manager` from the inspected slugs, must turn
+`must-fail-manager-setpoint` GREEN, and putting `frost_protection_temperature`
+back among the matched keys must turn `must-pass-manager-frost-floor` RED.
+
+CI runs it on every PR (lint.yml, step
 "Heating suite selftest", next to provisioning/selftest.sh).

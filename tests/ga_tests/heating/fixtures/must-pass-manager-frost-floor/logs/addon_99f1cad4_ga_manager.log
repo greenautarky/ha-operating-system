@@ -1,0 +1,2 @@
+2026-12-08 09:14:01 INFO  [profile_apply] building 'Stuttgart K185', profile 'winter': frost floor 7.0 C on 3 valve(s)
+2026-12-08 09:14:02 INFO  [profile_apply] publish zigbee2mqtt/0x0cae5ffffeab11e6/set {"frost_protection_temperature": 7}

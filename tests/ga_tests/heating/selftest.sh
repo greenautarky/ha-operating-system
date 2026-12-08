@@ -126,6 +126,32 @@ echo "== must-fail-set-no-cred (no z2m MQTT credential: cannot inspect = FAIL, n
 expect must-fail-set-no-cred HEAT-02 FAIL
 expect_detail must-fail-set-no-cred "no z2m MQTT credential readable"
 
+# HEAT-05 — the only thing an add-on may write to a radiator valve is the TRVZB
+# firmware frost floor (ADR-0053 §13.11 option 1, Thomas 2026-12-08: ga_manager's
+# profile_apply worker writes `frost_protection_temperature` straight to
+# zigbee2mqtt/<ieee>/set; ga_heating stays the only writer of everything else).
+# Three fixtures, because a carve-out needs all three halves proven:
+# the new writer caught on a plan setpoint, the new writer FORGIVEN on the frost
+# floor, and the original hmvapp case still red. Each asserts the coverage line
+# too: "0 setpoint writes" over 0 /set publishes would be a green that proves
+# nothing (rule 9).
+# Honest about which of these moved: before the narrowing, must-fail-manager-
+# setpoint was PASS (ga_manager was not inspected) and must-pass-manager-frost-
+# floor was a vacuous PASS (its ga_manager log was never read) — both of those
+# verdict/coverage pairs went from red to green with the change. The
+# must-fail-hmvapp-setpoint VERDICT was already red and is a regression guard,
+# not a proof; what proves the narrowing for it are the three test.sh mutations
+# at the bottom of this file.
+echo "== must-fail-manager-setpoint (ga_manager publishes a PLAN SETPOINT to a valve: the carve-out does not cover it) =="
+expect must-fail-manager-setpoint HEAT-05 FAIL
+expect_detail must-fail-manager-setpoint "ga_manager: 2 lines, 1 /set publishes, 1 setpoint writes"
+echo "== must-pass-manager-frost-floor (ga_manager publishes ONLY frost_protection_temperature: the ADR-0053 §13.11 carve-out) =="
+expect must-pass-manager-frost-floor HEAT-05 PASS
+expect_detail must-pass-manager-frost-floor "ga_manager: 2 lines, 1 /set publishes, 0 setpoint writes"
+echo "== must-fail-hmvapp-setpoint (the original hmvapp 1.7.1 class: an add-on setpoint write is still red) =="
+expect must-fail-hmvapp-setpoint HEAT-05 FAIL
+expect_detail must-fail-hmvapp-setpoint "ga_hmvapp_addon: 1 lines, 1 /set publishes, 1 setpoint writes"
+
 echo "== must-fail-calibration-no-source (ga_heating < 0.4.0 shape: entry without source) =="
 expect must-fail-calibration-no-source HEAT-03 FAIL
 expect_detail must-fail-calibration-no-source "no calibration{offset,written_at,source} for climate.0x0cae5ffffeab11e6"
@@ -193,6 +219,7 @@ expect must-skip-no-engine HEAT-07 SKIP
 expect must-skip-no-engine HEAT-08 SKIP
 expect_detail must-skip-no-engine "decision engine not installed — HEAT-06 needs ga_hmvapp_addon >= 2.0.0"
 expect must-skip-no-engine HEAT-05 PASS
+expect_detail must-skip-no-engine "ga_hmvapp_addon: container absent, nothing to inspect;"
 
 echo "== must-skip-no-cred (engine present, credential not delivered) =="
 expect must-skip-no-cred HEAT-07 SKIP
@@ -320,6 +347,17 @@ mutate_suite no-refresh 'refresh_states || {' ': || {' \
   must-pass-stale-snapshot-refreshed HEAT-06 FAIL "valid_until=2020-01-01T00:00:00 <= now="
 mutate_suite sensor-selector-old 'if [ -n "$_rsws" ]; then echo "$_rws"' 'if [ -n "$_srcws" ] && [ "$_srcws" != valve ]; then echo "$_rws"' \
   must-pass-house-average-room HEAT-06 FAIL "sensor.hm_0x0cae5ffffeab11e9_desired_offset absent"
+
+# HEAT-05's narrowing (ADR-0053 §13.11): three mutations, so none of the three
+# verdicts above can be an accident of the fixture.
+mutate_suite heat05-keys-dropped 'occupied_heating_setpoint|current_heating_setpoint' 'zzz_no_such_key' \
+  must-fail-manager-setpoint HEAT-05 PASS "ga_manager: 2 lines, 1 /set publishes, 0 setpoint writes"
+mutate_suite heat05-manager-not-inspected 'for _slug in ga_hmvapp_addon ga_default_addon ga_manager; do' 'for _slug in ga_hmvapp_addon ga_default_addon; do' \
+  must-fail-manager-setpoint HEAT-05 PASS "ga_default_addon: 0 lines, 0 /set publishes, 0 setpoint writes"
+# and the carve-out itself: put the frost floor back among the matched keys and
+# the must-pass fixture goes red — the green above is the carve-out, not silence.
+mutate_suite heat05-frost-floor-trips 'occupied_heating_setpoint|current_heating_setpoint' 'occupied_heating_setpoint|frost_protection_temperature' \
+  must-pass-manager-frost-floor HEAT-05 FAIL "ga_manager: 2 lines, 1 /set publishes, 1 setpoint writes"
 
 # Fail closed on zero: a harness that inspected nothing is a failure, not a pass.
 if (( ran == 0 )); then
