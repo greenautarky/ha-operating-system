@@ -1,0 +1,177 @@
+#!/bin/sh
+# ga-pstore-collect - keep the previous boot's kernel evidence from /sys/fs/pstore
+# on the data partition, empty pstore for the next crash, and SAY SO (Odoo #2101).
+#
+# pstore/ramoops (reserved-memory region in the device tree, built-in driver)
+# holds, across a warm reset: dmesg-ramoops-N (panic / oops records), console-
+# ramoops-0 (the previous boot's console), pmsg-ramoops-0 (/dev/pmsg0, e.g. the
+# ga-storage-watchdog reason). The RAM is not erased by reading, and ramoops
+# keeps only one generation: unless this script empties it, the next crash
+# record has nowhere to go. systemd-pstore is told to leave the files alone
+# (usr/lib/systemd/pstore.conf.d/10-ga.conf) because it archives to
+# /var/lib/systemd/pstore on the 84 MiB overlay partition and runs before the
+# data partition is mounted; this script runs after ga-boot-check, so the
+# failure trail (ga-journal-dump bootcheck-unclean) has read the live files first.
+#
+# POLICY - what is archived, what is only drained
+#   A dmesg-* record (panic / oops / watchdog-panic)  -> archive everything, warn.
+#   No dmesg record, but the previous boot was unclean (ga-boot-check left
+#   the verdict file: power cut, hard hang, hardware watchdog reset)
+#                                                     -> archive console + pmsg, warn.
+#   Clean previous boot                               -> drain silently (the console
+#                                                        record exists on EVERY boot; archiving
+#                                                        it would wear the eMMC for nothing).
+# A record is deleted from pstore ONLY after its copy is verified (size equal).
+# A failed copy, a full data partition or a read-only data partition leaves the
+# record where it is and logs at error level (<3>): losing a crash record
+# quietly is the one thing this script must not do.
+#
+# REPORT: journal lines at warning level (<4>, passes the log shipper's PRIORITY
+# 0-4 filter, so they reach Loki / the fleet manager), the RAM status file
+# /run/ga-pstore.json, and a verdict file in the Supervisor /share bridge
+# (published symlink-safe via ga-share-publish) for ga_manager. Whether
+# ga_manager forwards that file to the fleet-manager health is not done here.
+#
+# Always exits 0: a collector must never fail the boot.
+#
+# Test hooks (host tests only): GA_PSTORE_SRC, GA_PSTORE_DEST, GA_PSTORE_STATUS,
+# GA_PSTORE_VERDICT, GA_PSTORE_UNCLEAN_FILE, GA_PSTORE_PUBLISH, GA_PSTORE_MIN_FREE_KB,
+# GA_PSTORE_BOOT_ID, GA_PSTORE_NOW.
+
+TAG="ga-pstore-collect"
+SRC="${GA_PSTORE_SRC:-/sys/fs/pstore}"
+DEST="${GA_PSTORE_DEST:-/mnt/data/pstore}"
+STATUS="${GA_PSTORE_STATUS:-/run/ga-pstore.json}"
+VERDICT="${GA_PSTORE_VERDICT:-/mnt/data/supervisor/share/.ga_last_pstore}"
+UNCLEAN_FILE="${GA_PSTORE_UNCLEAN_FILE:-/mnt/data/supervisor/share/.ga_last_boot_unclean}"
+PUBLISH="${GA_PSTORE_PUBLISH:-/usr/libexec/ga-share-publish}"
+MIN_FREE_KB="${GA_PSTORE_MIN_FREE_KB:-65536}"   # leave the data partition 64 MiB
+KEEP=10                                         # newest archives kept (<= ~1 MiB each)
+
+logw() { echo "<4>$TAG: $*"; }
+loge() { echo "<3>$TAG: $*"; }
+logi() { echo "<6>$TAG: $*"; }
+
+# JSON-safe one-line string (printable ASCII, no quote or backslash, 160 chars).
+jstr() { printf '%s' "$1" | tr -c 'A-Za-z0-9 ._:/=,()#-' '?' | cut -c1-160; }
+
+write_status() {   # state reason count archive
+    {
+        printf '{"state":"%s","reason":"%s","records":%s,"archive":"%s","boot_id":"%s","ts":"%s"}\n' \
+            "$1" "$(jstr "$2")" "$3" "$(jstr "$4")" "$BOOT_ID" "$NOW"
+    } > "$STATUS.tmp" 2>/dev/null && mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null
+    return 0
+}
+
+publish_verdict() {   # reason archive
+    [ -x "$PUBLISH" ] || return 0
+    {
+        echo "detected_at=$NOW"
+        echo "boot_id=$BOOT_ID"
+        echo "reason=$(jstr "$1")"
+        echo "archive=$(jstr "$2")"
+    } | "$PUBLISH" "$VERDICT" >/dev/null 2>&1 || loge "could not publish $VERDICT"
+    return 0
+}
+
+BOOT_ID="${GA_PSTORE_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)}"
+NOW="${GA_PSTORE_NOW:-$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)}"
+
+if [ ! -d "$SRC" ]; then
+    logi "no $SRC (pstore not mounted) - nothing to collect"
+    write_status absent "no pstore" 0 ""
+    exit 0
+fi
+
+# Real records only (a directory entry per record; the glob may match nothing).
+files=""
+n=0
+for f in "$SRC"/*; do
+    [ -f "$f" ] || continue
+    files="$files
+$f"
+    n=$((n + 1))
+done
+if [ "$n" -eq 0 ]; then
+    logi "pstore is empty - no record from the previous boot"
+    write_status empty "" 0 ""
+    exit 0
+fi
+
+has_dmesg=0
+for f in $files; do
+    case "$(basename "$f")" in dmesg-*) has_dmesg=1 ;; esac
+done
+unclean=0
+[ -f "$UNCLEAN_FILE" ] && unclean=1
+
+drain() {   # delete every listed record after a successful (or unnecessary) archive
+    for f in $files; do rm -f "$f" 2>/dev/null || loge "cannot remove $f from pstore"; done
+}
+
+if [ "$has_dmesg" -eq 0 ] && [ "$unclean" -eq 0 ]; then
+    logi "previous boot was clean, $n pstore file(s) drained without archiving"
+    drain
+    write_status drained "clean boot" "$n" ""
+    exit 0
+fi
+
+# ---- what happened (first line of the first dmesg record, panic message) -----
+reason="unclean previous boot, no panic record (power cut, hard hang or hardware watchdog reset)"
+if [ "$has_dmesg" -eq 1 ]; then
+    first="$(ls -1 "$SRC"/dmesg-* 2>/dev/null | head -1)"
+    kind="$(head -n1 "$first" 2>/dev/null | cut -c1-40)"     # e.g. "Panic#1 Part1"
+    # dmesg records are compressed text; ramoops hands them out decompressed.
+    msg="$(grep -h -m1 -E 'Kernel panic - not syncing|Oops|BUG:|blocked for more than [0-9]+ seconds|soft lockup' "$SRC"/dmesg-* 2>/dev/null | head -1 | sed 's/^<[0-9]>//; s/^\[[ 0-9.]*\] //')"
+    reason="${kind:-dmesg record}${msg:+: $msg}"
+fi
+
+# ---- archive --------------------------------------------------------------------
+dir="$DEST/$(date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null || echo unknown)-$(printf '%s' "$BOOT_ID" | cut -c1-8)"
+free_kb="$(df -Pk "$(dirname "$DEST")" 2>/dev/null | awk 'NR==2{print $4}')"
+case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
+if [ "$free_kb" -lt "$MIN_FREE_KB" ]; then
+    loge "PSTORE RECORDS KEPT IN RAM, NOT ARCHIVED: data partition has $((free_kb / 1024)) MiB free (< $((MIN_FREE_KB / 1024)) MiB); previous boot: $reason"
+    write_status failed "no space: $reason" "$n" ""
+    publish_verdict "no space: $reason" ""
+    exit 0
+fi
+if ! mkdir -p "$dir" 2>/dev/null; then
+    loge "PSTORE RECORDS KEPT IN RAM, NOT ARCHIVED: cannot create $dir; previous boot: $reason"
+    write_status failed "cannot create archive dir: $reason" "$n" ""
+    publish_verdict "archive failed: $reason" ""
+    exit 0
+fi
+
+bad=0
+for f in $files; do
+    b="$(basename "$f")"
+    want="$(wc -c < "$f" 2>/dev/null | tr -d ' ')"
+    if cp "$f" "$dir/$b" 2>/dev/null && [ "$(wc -c < "$dir/$b" 2>/dev/null | tr -d ' ')" = "$want" ]; then
+        rm -f "$f" 2>/dev/null || loge "cannot remove $f from pstore"
+    else
+        bad=$((bad + 1))
+        loge "copy of $b to $dir FAILED - the record stays in pstore"
+        rm -f "$dir/$b" 2>/dev/null
+    fi
+done
+sync 2>/dev/null
+
+if [ "$bad" -gt 0 ]; then
+    loge "PSTORE: $bad of $n record(s) NOT archived; previous boot: $reason"
+    write_status failed "$bad copy failures: $reason" "$n" "$dir"
+    publish_verdict "archive incomplete: $reason" "$dir"
+    exit 0
+fi
+
+# ---- retention: newest KEEP archives ----------------------------------------------
+i=0
+for d in $(ls -1d "$DEST"/*/ 2>/dev/null | sort -r); do
+    i=$((i + 1))
+    [ "$i" -gt "$KEEP" ] && rm -rf "$d"
+done
+
+logw "PREVIOUS BOOT LEFT KERNEL EVIDENCE: $reason; $n pstore file(s) archived to $dir"
+write_status archived "$reason" "$n" "$dir"
+publish_verdict "$reason" "$dir"
+exit 0
