@@ -1,0 +1,11 @@
+[Unit]
+Description=GreenAutarky journal trail, every 2 minutes
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=120
+AccuracySec=10s
+# No Persistent=: it would write a stamp file to the SD card on every run.
+
+[Install]
+WantedBy=timers.target

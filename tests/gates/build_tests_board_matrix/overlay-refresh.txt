@@ -17,8 +17,14 @@ usr/libexec/ga-rauc-slots
 usr/libexec/ga-stage-vendored-components
 etc/systemd/system/ga-ethernet-retire.path
 usr/lib/systemd/system/ga-rauc-install.path
-# Persistent, capped journal (2026-11-30): the fixtures' bake still has the RAM-only journald drop-in (JD-B01/B02/B08 judge the rule, not the old bake).
-etc/systemd/journald.conf.d/00-ga.conf
-new:usr/libexec/ga-journal-persist-check
-new:usr/lib/systemd/system/ga-journal-persist-check.service
-new:etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service
+# Odoo #2230: host/kernel journal trail (JD-B08..B11); fixtures predate it. "link:" = a symlink copied from the live overlay.
+new:usr/libexec/ga-journal-trail
+new:usr/libexec/ga-journal-trail-migrate
+new:usr/lib/systemd/system/ga-journal-trail.service
+new:usr/lib/systemd/system/ga-journal-trail.timer
+new:usr/lib/systemd/system/ga-journal-trail-migrate.service
+link:etc/systemd/system/timers.target.wants/ga-journal-trail.timer
+link:etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service
+usr/lib/systemd/system/ga-journal-dump-shutdown.service
+usr/libexec/ga-boot-check
+usr/sbin/ga-uplink-ladder

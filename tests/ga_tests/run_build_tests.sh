@@ -253,14 +253,18 @@ grep -q 'ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
 # CFG-28b: the influx cred is read from the addon-PRIVATE /data sidecar, not only
 # the legacy /share view that any share:rw addon can read (Vuln-8).
 # Strict (Odoo #1610 review): the BODY of find_influx_cred must take its root from the
-# resolver (ga_data_root, falling back to the unresolvable path) and glob
-# "$_root"/*_ga_manager/$CRED_NAME; CRED_NAME is the sidecar; the resolver is sourced
-# from its fixed path; and no hard-coded supervisor/addons|apps path is left.
+# resolver (ga_data_root, falling back to the unresolvable path) via gm_dir and read
+# "$(gm_dir)/$CRED_NAME" from the PINNED ga_manager slug (no glob over *_ga_manager: the
+# script runs as root, #1220); CRED_NAME is the sidecar; the resolver is sourced from its
+# fixed path; and no hard-coded supervisor/addons|apps path is left.
 _fic_body="$(sed -n '/^find_influx_cred()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
+_gmd_body="$(sed -n '/^gm_dir()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
 grep -qx 'CRED_NAME=ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
+  && grep -qx 'GM_SLUG=99f1cad4_ga_manager' "$TG_ENV_SH" 2>/dev/null \
   && grep -qx '\. "\${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"' "$TG_ENV_SH" 2>/dev/null \
-  && grep -qxF '    _root=$(ga_data_root 2>/dev/null) || _root=$GA_DATA_ROOT_UNRESOLVED' <<<"$_fic_body" \
-  && grep -qxF '    for c in "$_root"/*_ga_manager/$CRED_NAME; do' <<<"$_fic_body" \
+  && grep -qxF '    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED' <<<"$_gmd_body" \
+  && grep -qxF '    printf '"'"'%s/%s'"'"' "$_gr" "$GM_SLUG"' <<<"$_gmd_body" \
+  && grep -qxF '    c="$(gm_dir)/$CRED_NAME"' <<<"$_fic_body" \
   && ! grep -v '^[[:space:]]*#' "$TG_ENV_SH" 2>/dev/null | grep -qE 'supervisor/(addons|apps)' \
   && _pass "CFG-28b: ga-telegraf-env prefers the /data influx sidecar (off /share)" \
   || _fail "CFG-28b: ga-telegraf-env still reads the influx cred only from /share (Vuln-8)"
@@ -4222,7 +4226,7 @@ PKG_TG="${GA_SRC:+${GA_SRC}/buildroot-external/package/telegraf}"
 RAUC_INSTALL="${TARGET}/usr/sbin/ga-rauc-install"
 [[ -f "$RAUC_INSTALL" ]] || RAUC_INSTALL="${OVL}/usr/sbin/ga-rauc-install"
 
-# --- Persistent bounded journal + failure trail (reversed from the RAM-only journal of Odoo #1256 option C, 2026-11-30) ---
+# --- Volatile journal + bounded failure trail (Odoo #1256, option C) ---
 # Source-level counterpart of tests/gates/journald_volatile/selftest.sh (which
 # runs over fixtures and the live script); this block checks the BUILT tree.
 # HAOS 18.x: upstream owns etc/systemd/journald.conf (Storage=auto); the GA
@@ -4241,18 +4245,12 @@ fi
 _jd_f() { ov_file "$1" "${_jd_roots[@]}" 2>/dev/null || echo "/nonexistent/$1"; }
 if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1; then
   _jd_st="$(jd_effective Storage "${_jd_roots[@]}")"
-  [[ "$_jd_st" == "persistent" ]] \
-    && _pass "JD-B01: journald's effective Storage= is persistent ($(jd_files "${_jd_roots[@]}" | wc -l) files)" \
-    || _fail "JD-B01: journald's effective Storage= is '${_jd_st}', not persistent (a reboot erases the journal)"
-  _jd_sm="$(jd_effective SystemMaxUse "${_jd_roots[@]}")"; _jd_kf="$(jd_effective SystemKeepFree "${_jd_roots[@]}")"
-  { [[ "$_jd_sm" =~ ^([0-9]+)M$ ]] && [[ "${BASH_REMATCH[1]}" -le 64 ]] && [[ "$_jd_kf" =~ ^([0-9]+)M$ ]] && [[ "${BASH_REMATCH[1]}" -ge 64 ]]; } \
-    && _pass "JD-B02: the persistent journal is hard-capped (SystemMaxUse=${_jd_sm}, SystemKeepFree=${_jd_kf})" \
-    || _fail "JD-B02: effective SystemMaxUse='${_jd_sm}' (need <=64M) / SystemKeepFree='${_jd_kf}' (need >=64M)"
-  { [[ -x "$(_jd_f usr/libexec/ga-journal-persist-check)" ]] \
-    && grep -qE '^[^#]*echo "<4>' "$(_jd_f usr/libexec/ga-journal-persist-check)" \
-    && { [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]] || [[ -f "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-persist-check.service)" ]]; }; } \
-    && _pass "JD-B08: ga-journal-persist-check present, warns at <4>, enabled (the RAM fallback is loud)" \
-    || _fail "JD-B08: ga-journal-persist-check missing, not at warning level, or not enabled"
+  [[ "$_jd_st" == "volatile" ]] \
+    && _pass "JD-B01: journald's effective Storage= is volatile ($(jd_files "${_jd_roots[@]}" | wc -l) files)" \
+    || _fail "JD-B01: journald's effective Storage= is '${_jd_st}', not volatile (journald is the largest SD writer when persistent)"
+  [[ "$(jd_effective RuntimeMaxUse "${_jd_roots[@]}")" =~ ^[0-9]+M$ ]] \
+    && _pass "JD-B02: the RAM journal is bounded (effective RuntimeMaxUse)" \
+    || _fail "JD-B02: effective RuntimeMaxUse missing - the RAM journal is unbounded"
   if [[ -x "$(_jd_f usr/libexec/ga-journal-dump)" ]]; then
     _pass "JD-B03: ga-journal-dump present and executable"
     grep -qE '^MAX_BYTES=2097152$' "$(_jd_f usr/libexec/ga-journal-dump)" \
@@ -4268,8 +4266,31 @@ if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1;
     && _pass "JD-B06: ga-rauc-install dumps before the install" || _fail "JD-B06: ga-rauc-install does not call ga-journal-dump"
   grep -q 'ga-journal-dump' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
     && _pass "JD-B07: ga-boot-check dumps on an unclean previous boot" || _fail "JD-B07: ga-boot-check does not call ga-journal-dump"
+  # --- host/kernel trail (Odoo #2230 option c1): source-level twin of tests/gates/journal_trail ---
+  _jt="$(_jd_f usr/libexec/ga-journal-trail)"
+  { [[ -x "$_jt" ]] && grep -qE '^MAX_FILE=524288$' "$_jt" && grep -qE '^KEEP=2$' "$_jt" && grep -qE '^MAX_APPEND=65536$' "$_jt"; } \
+    && _pass "JD-B08: ga-journal-trail present, executable, bounded (2 x 512 KiB, 64 KiB per flush)" \
+    || _fail "JD-B08: ga-journal-trail missing, not executable, or its bounds changed"
+  { grep -qE '^ExecStart=/usr/libexec/ga-journal-trail( |$)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^LogLevelMax=notice$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^OnUnitActiveSec=120$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && ! grep -qiE '^Persistent=(true|yes|1|on)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && [[ -L "$(_jd_f etc/systemd/system/timers.target.wants/ga-journal-trail.timer)" ]]; } \
+    && _pass "JD-B09: trail service (LogLevelMax=notice) + 2-min timer (no Persistent=) enabled" \
+    || _fail "JD-B09: trail service/timer missing, uncapped, persistent, or not enabled"
+  { [[ -x "$(_jd_f usr/libexec/ga-journal-trail-migrate)" ]] \
+    && grep -q 'import-journal' "$(_jd_f usr/libexec/ga-journal-trail-migrate)" \
+    && [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service)" ]] \
+    && grep -q 'ExecStop=-/usr/libexec/ga-journal-trail shutdown' "$(_jd_f usr/lib/systemd/system/ga-journal-dump-shutdown.service)" 2>/dev/null; } \
+    && _pass "JD-B10: legacy-journal migration enabled; shutdown flush wired" \
+    || _fail "JD-B10: migration script/unit missing or not enabled, or the shutdown flush is not wired"
+  { grep -qE '^[^#]*echo "<4>BOOT VERDICT: clean' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
+    && grep -qE '^[^#]*echo "<4>\[ga-rauc-install\] REBOOT REASON' "$(_jd_f usr/sbin/ga-rauc-install)" 2>/dev/null \
+    && grep -qE '^[^#]*log warning "SWITCH seq=' "$(_jd_f usr/sbin/ga-uplink-ladder)" 2>/dev/null; } \
+    && _pass "JD-B11: boot verdict, RAUC reboot reason and uplink switch are emitted at warning (the trail keeps priority <= warning)" \
+    || _fail "JD-B11: a host event the trail depends on (boot verdict / reboot reason / uplink switch) is not at warning level"
 else
-  _fail "JD-B01..08: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
+  _fail "JD-B01..07: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
 fi
 
 if [[ -f "$RAUC_INSTALL" ]]; then
