@@ -114,6 +114,9 @@
 #   * at most one return attempt per $GA_LADDER_RETURN_GAP_S (default 30 min),
 #     so a Wi-Fi that is in range but broken costs one short outage per half hour
 #     at the worst, never a loop.
+# Ethernet ranks above every Wi-Fi: a device on Wi-Fi or on the dongle goes back to
+# a profile of type ethernet that may autoconnect (= enabled; the default is OFF and
+# only the fm turns it on) once its carrier has been seen on the same stable ticks.
 # Only acts while the current rung is `full`: a failing rung is the strike logic's
 # job. GA_LADDER_RETURN=0 turns it off. Logged as SWITCH ... reason=return: ...
 #
@@ -675,32 +678,34 @@ profile_prio() { _p=$($NMCLI -t -f connection.autoconnect-priority connection sh
 return_check() {
     _act="$1"
     [ "$RETURN" = 1 ] && [ -n "$_act" ] && [ ! -f "$SWITCH_REC" ] || return 1
-    [ "$(profile_type "$_act")" = 802-11-wireless ] || { rm -f "$RET_SEEN"; return 1; }
+    _at=$(profile_type "$_act")
+    case "$_at" in 802-11-wireless|gsm|cdma) ;; *) rm -f "$RET_SEEN"; return 1 ;; esac   # Ethernet is the top rung
     read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
     if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
-    _ap=$(profile_prio "$_act")
+    _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
     # candidates: another Wi-Fi profile ranked above the active one, allowed to
     # autoconnect, neither parked nor recently tried. Highest priority first.
     _best=""; _bp=""
     $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
     while IFS=: read -r _n _t _a; do
         [ "$_n" = "$_act" ] && continue
-        [ "$_t" = 802-11-wireless ] && [ "$_a" = yes ] || continue
+        case "$_t" in 802-11-wireless|802-3-ethernet) ;; *) continue ;; esac
+        [ "$_a" = yes ] || continue   # Ethernet disabled (the default; only the fm enables it) = autoconnect no
         [ -f "$PARK_DIR/$_n" ] && continue
         if [ -f "$TRIED_DIR/$_n" ]; then
             _tu=$(cat "$TRIED_DIR/$_n" 2>/dev/null || echo 0)
             [ "$NOW" -lt "$_tu" ] 2>/dev/null && continue
         fi
-        _pp=$(profile_prio "$_n")
+        if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
         [ "$_pp" -gt "$_ap" ] || continue
         if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
     done < "$STATE.ret-list"
     rm -f "$STATE.ret-list"
     [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
     # the scan cache goes stale: ask the radio (no data cost), then require the SSID
-    rescan_wait
-    if ! wifi_in_range "$_best"; then
-        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') is not in range - stability count reset"
+    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
+    if ! $_have "$_best"; then
+        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
         rm -f "$RET_SEEN"; return 1
     fi
     read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }

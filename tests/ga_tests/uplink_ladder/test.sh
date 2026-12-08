@@ -646,6 +646,32 @@ for k in 0 1 2 3 4; do GA_LADDER_RETURN=0 rtick $((T+k*400)); done
 [ "$(ret_ups)" = 0 ] && PASS "RET-10 GA_LADDER_RETURN=0 switches it off" || FAIL "RET-10" "returned while disabled"
 printf 'home-wifi:wlan0\n' > "$WORK/active"
 
+echo "--- RET-ETH: return to Ethernet (ETH > Wi-Fi > dongle) ---"
+printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+printf 'wired:0\nsite-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+etick() { NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-nosite" run full full "$WORK/eth-rungs" "$1"; cat "$WORK/nm.log" >> "$WORK/nm.all"; }
+eth_ups() { grep -c "connection up wired" "$WORK/nm.all"; }
+mkdir -p "$WORK/sys/eth0"
+for from in openstick-auto site-wifi; do
+  ret_reset; printf '%s:wlan0\n' "$from" > "$WORK/active"
+  printf '1\n' > "$WORK/sys/eth0/carrier"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+  # eth0 has carrier but NO default route yet, so failover_tick leaves it to the rungs
+  for k in 0 1 2 3; do etick $((T+k*200)); done
+  [ "$(eth_ups)" = 1 ] && PASS "RET-ETH $from -> Ethernet: carrier stable + dwell, ladder brings the cable back" || FAIL "RET-ETH $from -> ETH (no return)" "ups=$(eth_ups)"
+done
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf '0\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3 4; do etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH no carrier: never switches to Ethernet" || FAIL "RET-ETH no carrier" "switched"
+ret_reset; printf '1\n' > "$WORK/sys/eth0/carrier"
+printf 'wired:802-3-ethernet:no\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+for k in 0 1 2 3 4; do etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH Ethernet disabled (autoconnect no, the default): never returned to" || FAIL "RET-ETH disabled" "switched to a disabled Ethernet"
+ret_reset; for k in 0 1 2 3 4 5 6 7; do
+  if [ $((k % 2)) = 0 ]; then printf '1\n' > "$WORK/sys/eth0/carrier"; else printf '0\n' > "$WORK/sys/eth0/carrier"; fi
+  printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"; etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH a flapping cable is not returned to" || FAIL "RET-ETH flap" "switched"
+printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'home-wifi:wlan0\n' > "$WORK/active"
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 exit "$fail"
