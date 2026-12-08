@@ -142,12 +142,13 @@ fi
 
 # ---- degraded signal C: beacon-loss association flapping ----
 # wpa_supplicant logs "CTRL-EVENT-BEACON-LOSS" each time it misses the AP's
-# beacons; a storm of them at STRONG signal is the power-save disassociation
+# beacons; only wpa_supplicant's own journal lines count (other units can write
+# the same text to the journal); a storm of them at STRONG signal is the power-save disassociation
 # pathology (mode C). Counted over a short window rather than as a cumulative
 # delta because, unlike tx-report errors, these are transient log lines. The
 # strong-RSSI gate is essential: a genuinely weak link loses beacons too, and we
 # must not reboot for that.
-beacon_loss=$(journalctl --since "-${BEACON_LOSS_WINDOW_MIN} min" --no-pager 2>/dev/null \
+beacon_loss=$(journalctl _COMM=wpa_supplicant --since "-${BEACON_LOSS_WINDOW_MIN} min" --no-pager 2>/dev/null \
                 | grep -c "CTRL-EVENT-BEACON-LOSS" || true)
 beacon_loss=${beacon_loss:-0}
 degraded_beacon=0

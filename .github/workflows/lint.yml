@@ -764,6 +764,13 @@ jobs:
         # default, credential timer). Red on the tree before this change: 14 of 17.
         run: bash tests/gates/fluent_bit_no_anonymous/selftest.sh
 
+      - name: root-run env builders read only the pinned ga_manager data dir
+        # tests/gates/root_env_trust: no glob over the ga_manager slug in code, and the live
+        # ga-fluent-bit-env / ga-telegraf-env / ga-telemetry-env / ga-uplink-ladder / ga-wifi-watchdog
+        # driven with spoofed dirs, control-character values, symlink/FIFO state, a 0644 env file.
+        # Red on the tree before this change: 29 of 40.
+        run: bash tests/gates/root_env_trust/selftest.sh
+
       - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
         # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
         # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in
