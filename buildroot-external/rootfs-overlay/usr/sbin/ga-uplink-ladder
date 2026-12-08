@@ -95,6 +95,31 @@
 # there a switch is a reconnect, verified and rolled back (rules above), never
 # a metric change. GA_UPLINK_FAILOVER=0 turns the eth0 part off.
 #
+# RETURN TO A HIGHER-RANKED WI-FI (Odoo #2228 F5, rc2 gate 2026-12-08)
+# --------------------------------------------------------------------
+# Falling to the dongle parks the customer Wi-Fi for the cooldown and then only
+# unparks it (autoconnect yes). NetworkManager never moves an ACTIVE Wi-Fi
+# connection back to a better-ranked profile on the same radio, and the dongle
+# is healthy (verdict full), so nothing ever looked again: K31 stayed on the SIM
+# 17+ minutes after the customer Wi-Fi had recovered, until it was reconnected
+# by hand. The SIM costs data, so it is used only while needed.
+# While a Wi-Fi rung stands that has a LOWER autoconnect-priority than another
+# usable Wi-Fi profile (not parked, not recently tried, autoconnect yes, SSID in
+# a fresh scan), the ladder goes back through the SAME verified switch every
+# candidate gets (switch_to / check_switch: not full on the next tick = restore
+# the previous rung and bar the candidate). Guards against flapping:
+#   * the candidate must be seen in range on $GA_LADDER_RETURN_TICKS consecutive
+#     ticks (default 3 = ~6 min), after its park cooldown has expired,
+#   * the device must have stood on the lower rung >= $GA_LADDER_RETURN_DWELL_S,
+#   * at most one return attempt per $GA_LADDER_RETURN_GAP_S (default 30 min),
+#     so a Wi-Fi that is in range but broken costs one short outage per half hour
+#     at the worst, never a loop.
+# Ethernet ranks above every Wi-Fi: a device on Wi-Fi or on the dongle goes back to
+# a profile of type ethernet that may autoconnect (= enabled; the default is OFF and
+# only the fm turns it on) once its carrier has been seen on the same stable ticks.
+# Only acts while the current rung is `full`: a failing rung is the strike logic's
+# job. GA_LADDER_RETURN=0 turns it off. Logged as SWITCH ... reason=return: ...
+#
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
 # switches silently is how we end up debugging a site instead of reading it.
@@ -154,6 +179,14 @@ UP_TIMEOUT_S="${GA_LADDER_UP_TIMEOUT_S:-25}"
 SETTLE_S="${GA_LADDER_SETTLE_S:-90}"
 TRIED_COOLDOWN_S="${GA_LADDER_TRIED_COOLDOWN_S:-600}"
 SWITCH_REC="$STATE.switch"
+RETURN="${GA_LADDER_RETURN:-1}"
+RETURN_TICKS="${GA_LADDER_RETURN_TICKS:-3}"
+RETURN_DWELL_S="${GA_LADDER_RETURN_DWELL_S:-600}"
+RETURN_GAP_S="${GA_LADDER_RETURN_GAP_S:-1800}"
+RET_SEEN="$STATE.ret-seen"       # "<candidate> <consecutive ticks in range>"
+RET_SINCE="$STATE.ret-since"     # "<active rung> <since>"
+RET_LAST="$STATE.ret-last"       # time of the last return attempt
+RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
 PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
@@ -639,6 +672,58 @@ check_switch() {
     return 0
 }
 
+# --- return to a higher-ranked Wi-Fi (Odoo #2228 F5) --------------------------
+profile_prio() { _p=$($NMCLI -t -f connection.autoconnect-priority connection show "$1" 2>/dev/null | cut -d: -f2-); case "$_p" in ''|*[!0-9-]*) _p=0 ;; esac; echo "$_p"; }
+
+# $1 = the active rung, known `full`. rc 0 = a return switch was made this tick.
+return_check() {
+    _act="$1"
+    [ "$RETURN" = 1 ] && [ -n "$_act" ] && [ ! -f "$SWITCH_REC" ] || return 1
+    _at=$(profile_type "$_act")
+    case "$_at" in 802-11-wireless|gsm|cdma) ;; *) rm -f "$RET_SEEN"; return 1 ;; esac   # Ethernet is the top rung
+    read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
+    if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
+    _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
+    # candidates: another Wi-Fi profile ranked above the active one, allowed to
+    # autoconnect, neither parked nor recently tried. Highest priority first.
+    _best=""; _bp=""
+    $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
+    while IFS=: read -r _n _t _a; do
+        [ "$_n" = "$_act" ] && continue
+        case "$_t" in 802-11-wireless|802-3-ethernet) ;; *) continue ;; esac
+        [ "$_a" = yes ] || continue   # Ethernet disabled (the default; only the fm enables it) = autoconnect no
+        [ -f "$PARK_DIR/$_n" ] && continue
+        if [ -f "$TRIED_DIR/$_n" ]; then
+            _tu=$(cat "$TRIED_DIR/$_n" 2>/dev/null || echo 0)
+            [ "$NOW" -lt "$_tu" ] 2>/dev/null && continue
+        fi
+        if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
+        [ "$_pp" -gt "$_ap" ] || continue
+        if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
+    done < "$STATE.ret-list"
+    rm -f "$STATE.ret-list"
+    [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
+    # the scan cache goes stale: ask the radio (no data cost), then require the SSID
+    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
+    if ! $_have "$_best"; then
+        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
+        rm -f "$RET_SEEN"; return 1
+    fi
+    read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }
+    [ "$_sc" = "$_best" ] || _sk=0
+    _sk=$((_sk + 1)); echo "$_best $_sk" > "$RET_SEEN"
+    _dw=$((NOW - _ss)); _gap=$((NOW - $(cat "$RET_LAST" 2>/dev/null || echo 0)))
+    if [ "$_sk" -lt "$RETURN_TICKS" ] || [ "$_dw" -lt "$RETURN_DWELL_S" ] || [ "$_gap" -lt "$RETURN_GAP_S" ]; then
+        log notice "return: '$_best' is back in range ($_sk/$RETURN_TICKS ticks), on '$_act' for ${_dw}s/${RETURN_DWELL_S}s, last attempt ${_gap}s ago (min ${RETURN_GAP_S}s) - waiting"
+        return 1
+    fi
+    echo "$NOW" > "$RET_LAST"; rm -f "$RET_SEEN"; : > "$RET_PENDING"
+    SW_VERDICT=full
+    SW_REASON="return: '$_best' (priority $_bp) in range on $_sk consecutive ticks, '$_act' (priority $_ap) carried the device for ${_dw}s"
+    switch_to "$_act" "$_best"
+    return 0
+}
+
 # A switch NetworkManager made on its own between two ticks (an unparked rung
 # autoconnecting back, a cable plugged in) is a switch too: compare the active
 # connection with the one this script saw at the end of the previous tick.
@@ -724,6 +809,9 @@ main_body() {
     # record a new switch of its own this tick.
     _had_switch=0
     [ "$BUILTIN_MODEM" = 1 ] && [ -f "$SWITCH_REC" ] && _had_switch=1
+    # a return switch (F5) is verified the same way, on every board
+    [ -f "$RET_PENDING" ] && [ -f "$SWITCH_REC" ] && _had_switch=1
+    [ -f "$SWITCH_REC" ] || rm -f "$RET_PENDING"
     release_expired
     path_probe_tick
     if [ "$BUILTIN_MODEM" = 1 ]; then
@@ -763,6 +851,11 @@ main_body() {
         fi
         [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
+        rm -f "$RET_PENDING"
+        if [ "$_had_switch" = 0 ] && return_check "$_active"; then
+            write_status "switching" "$_verdict" 0
+            return 0
+        fi
         write_status "${_active:-none}" "$_verdict" 0
         return 0
     fi
