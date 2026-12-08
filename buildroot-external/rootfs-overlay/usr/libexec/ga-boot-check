@@ -33,7 +33,7 @@ log_crash() {
         echo "Possible causes: kernel panic, watchdog reset, power loss, or forced reboot"
         echo ""
         echo "To investigate, run:"
-        echo "  zcat /mnt/data/journal-dump/dump-*.log.gz   # failure trail (second line; journalctl -b -1 has the full previous boot)"
+        echo "  zcat /mnt/data/journal-dump/dump-*.log.gz   # failure trail (the journal is RAM-only); the host/kernel trail: cat /mnt/data/journal-trail/trail.log.1 /mnt/data/journal-trail/trail.log"
         echo "  dmesg | head -50    # Current boot kernel messages"
         echo "=========================================="
         echo ""
@@ -63,14 +63,17 @@ main() {
         } | /usr/libexec/ga-share-publish "$VERDICT_FILE"
         # Remove the stale marker (new one will be created by ga-crash-marker.service)
         rm -f "$MARKER_FILE"
-        # The persistent journal holds the crashed boot, but a bounded dump keeps
+        # The journal is RAM-only: the crashed boot's journal is gone, so keep
         # what this boot knows (kernel messages, pstore records) next to the
         # verdict. Bounded, never fails.
         if [ -x /usr/libexec/ga-journal-dump ]; then
             /usr/libexec/ga-journal-dump bootcheck-unclean || true
         fi
     else
-        echo "Clean boot - previous shutdown was graceful"
+        # WARNING level on purpose (Odoo #2230): the host/kernel trail keeps only
+        # priority <= warning, and the boot verdict is exactly what a post-mortem
+        # needs (the unclean case above is already <4>). One line per boot.
+        echo "<4>BOOT VERDICT: clean - previous shutdown was graceful"
         rm -f "$VERDICT_FILE"
     fi
 }
