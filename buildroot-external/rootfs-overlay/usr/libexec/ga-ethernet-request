@@ -1,0 +1,97 @@
+#!/bin/sh
+# ga-ethernet-request — apply the resident's Ethernet choice from Settings.
+#
+# WHY THIS EXISTS (Odoo #2226). The greenautarky_site component runs inside the
+# Home Assistant Core container, which has no ga-manage-ethernet and no way to
+# reach the host. It files a request; this host service answers it:
+#
+#   Core writes   /config/ga/ga-ethernet-request.json   {"id":"<token>","action":"enable|withdraw|check"}
+#   this applies  ga-manage-ethernet enable | withdraw | uplink-check
+#   Core reads    /config/ga/ga-ethernet-result.json    {"id":"<same>","action":..,"result":{..}}
+#
+# Triggered by ga-ethernet-request.path (the request file appearing).
+#
+# TRUST. /config is Core's directory, but an add-on that maps `config:rw` can
+# write it as well, so the request is treated as HOSTILE input: it is moved into
+# a root-only staging directory first (one rename, never followed through a
+# symlink), size-capped, and only an exact id and one of three verbs is
+# accepted. The verbs carry no argument. `withdraw` is guarded by
+# ga-manage-ethernet itself (no LTE / no measured alternative uplink = refused),
+# so a forged request can switch Ethernet on, which is what the resident can do
+# too, but can never take a device offline.
+#
+# POSIX /bin/sh; every path is env-overridable for tests/ga_tests/ethernet_withdraw.
+set -u
+
+REQ="${GA_ETHREQ_FILE:-/mnt/data/supervisor/homeassistant/ga/ga-ethernet-request.json}"
+RES="${GA_ETHREQ_RESULT:-/mnt/data/supervisor/homeassistant/ga/ga-ethernet-result.json}"
+MANAGE="${GA_ETHREQ_MANAGE:-/usr/sbin/ga-manage-ethernet}"
+PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
+STAGE_DIR="${GA_SHARE_STAGE_DIR:-/mnt/data/.ga-share-stage}"
+MAX_BYTES=2048
+
+log() { logger -t ga-ethernet-request -p "daemon.$1" "$2" 2>/dev/null || true; echo "ga-ethernet-request: $2" >&2; }
+js() { printf '%s' "$1" | tr -d '"\\' | tr -d '\000-\037'; }
+
+publish() { # $1 = id  $2 = action  $3 = result JSON object
+  printf '{"id":"%s","action":"%s","finished_at":"%s","result":%s}\n' \
+    "$(js "$1")" "$(js "$2")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" | "$PUBLISH" "$RES" 0644 \
+    || log err "could not publish $RES"
+}
+
+[ -e "$REQ" ] || [ -L "$REQ" ] || exit 0
+
+mkdir -p "$STAGE_DIR" 2>/dev/null; chmod 0700 "$STAGE_DIR" 2>/dev/null || true
+TMP="$STAGE_DIR/.ethreq.$$"
+rm -f "$TMP"
+# One rename: what we then read cannot change under us, and a symlink planted
+# at $REQ moves as a symlink (and is refused below), it is never followed.
+if ! mv -f -T "$REQ" "$TMP" 2>/dev/null; then
+  # Never leave it: PathExists would fire this service again for ever.
+  rm -f "$REQ" 2>/dev/null
+  log warning "could not take the request file"; exit 0
+fi
+trap 'rm -f "$TMP"' EXIT
+
+if [ -L "$TMP" ] || [ ! -f "$TMP" ]; then
+  log warning "request is not a regular file - refused"
+  publish "" "" '{"ok":false,"reason":"bad_request"}'; exit 0
+fi
+if [ "$(wc -c < "$TMP")" -gt "$MAX_BYTES" ]; then
+  log warning "request larger than $MAX_BYTES bytes - refused"
+  publish "" "" '{"ok":false,"reason":"bad_request"}'; exit 0
+fi
+
+# The device jq has no regex builtins (no oniguruma) - validate the id charset/length in shell.
+ID=$(jq -er 'if (.id|type)=="string" then .id else empty end' "$TMP" 2>/dev/null) || ID=""
+case "$ID" in *[!A-Za-z0-9_-]*) ID="" ;; esac
+if [ "${#ID}" -lt 8 ] || [ "${#ID}" -gt 64 ]; then ID=""; fi
+ACTION=$(jq -er 'if (.action|type)=="string" then .action else empty end' "$TMP" 2>/dev/null) || ACTION=""
+if [ -z "$ID" ]; then
+  log warning "request without a valid id - refused"
+  publish "" "" '{"ok":false,"reason":"bad_request"}'; exit 0
+fi
+
+case "$ACTION" in
+  enable)
+    if OUT=$("$MANAGE" enable 2>&1); then
+      publish "$ID" "$ACTION" '{"ok":true,"enabled":true}'
+    else
+      log err "enable failed: $OUT"; publish "$ID" "$ACTION" '{"ok":false,"reason":"enable_failed"}'
+    fi
+    ;;
+  withdraw|check)
+    VERB=withdraw; [ "$ACTION" = check ] && VERB=uplink-check
+    OUT=$("$MANAGE" "$VERB" 2>/dev/null)
+    if printf '%s' "$OUT" | jq -e 'type=="object"' >/dev/null 2>&1; then
+      publish "$ID" "$ACTION" "$(printf '%s' "$OUT" | jq -c '.')"
+    else
+      log err "$VERB produced no JSON"; publish "$ID" "$ACTION" '{"ok":false,"reason":"internal_error"}'
+    fi
+    ;;
+  *)
+    log warning "unknown action - refused"
+    publish "$ID" "" '{"ok":false,"reason":"bad_request"}'
+    ;;
+esac
+exit 0
