@@ -44,6 +44,9 @@ case "$*" in
   *"-f 802-11-wireless.ssid connection show "*)
       # the ssid of the profile named last on the command line
       for _a in $*; do :; done; echo "802-11-wireless.ssid:${_a}" ;;
+  *"-f connection.autoconnect-priority connection show "*)
+      for _a in "$@"; do :; done
+      awk -F: -v n="$_a" '$1==n {print "connection.autoconnect-priority:" $2; f=1} END{if(!f) print "connection.autoconnect-priority:0"}' "${NM_PRIO:-/dev/null}" ;;
   *"-f SSID device wifi list")          cat "${NM_SCAN:-/dev/null}" ;;
   *"-f GENERAL.CONNECTION device show "*) echo "GENERAL.CONNECTION:${NM_CONN:-home-wifi}" ;;
   "device wifi rescan")                 # a rescan refreshes the scan cache
@@ -80,7 +83,7 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     NM_ACTIVE="$WORK/active" NM_PROFILES="$3" IP_ROUTE="$WORK/route" \
     NM_DEVICES="${NM_DEVICES:-}" NM_APN="${NM_APN:-}" GA_MMCLI="$WORK/mmcli" MM_OUT="${MM_OUT:-$WORK/mm-none}" \
     GA_BOARD_CONF="$WORK/no-board.conf" GA_LTE_APN_FILE="${GA_LTE_APN_FILE:-$WORK/no-apn-file}" \
-    NM_SCAN="${NM_SCAN:-$WORK/scan-two}" NM_IFACE="${NM_IFACE:-eth0}" NM_SCAN_AFTER="${NM_SCAN_AFTER:-}" \
+    NM_PRIO="${NM_PRIO:-}" NM_SCAN="${NM_SCAN:-$WORK/scan-two}" NM_IFACE="${NM_IFACE:-eth0}" NM_SCAN_AFTER="${NM_SCAN_AFTER:-}" \
     GA_LADDER_RESCAN_WAIT_S=0 GA_LADDER_TRIED_DIR="$WORK/tried" \
     GA_NMCLI="$WORK/nmcli" GA_IP="$WORK/ip" GA_LADDER_SYS_NET="$WORK/sys" \
     GA_LADDER_STATE="$WORK/state" GA_LADDER_BOOT_MARK="$WORK/booted" \
@@ -584,6 +587,64 @@ gtick 3001600 "$WORK/mm-reg"; [ ! -e "$WORK/state.modemgone" ] && ! rs && PASS "
 rm -f "$WORK/hw"; gtick 3002000; gtick 3002200; ! rs && [ ! -e "$WORK/state.modemgone" ] && PASS "no modem hardware at all: never restarts ModemManager" || FAIL "no hw inert" "$(cat "$WORK/sc.log" 2>&1)"
 : > "$WORK/hw"; dsgw_off; gtick 3003000; gtick 3003200; ! rs && PASS "iHost (no built-in modem): never restarts ModemManager" || FAIL "iHost gone inert" "$(cat "$WORK/sc.log")"
 unset GA_MODEM_HW GA_SYSTEMCTL SC_LOG GA_LADDER_MODEM_GONE_GRACE_S GA_LADDER_MODEM_GONE_EVERY_S GA_LADDER_MODEM_GONE_MAX
+
+# ── RETURN to a recovered higher-ranked Wi-Fi (Odoo #2228 F5, rc2 gate 2026-12-08) ──
+# K31 failed over to the dongle, the customer Wi-Fi recovered, and the ladder
+# never looked again (NM keeps an active Wi-Fi association; the dongle was full).
+echo ""
+echo "--- RET: return from the dongle to the recovered Wi-Fi ---"
+printf 'site-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/ret-rungs"
+printf 'site-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+printf 'site-wifi\n' > "$WORK/scan-site"; printf 'other\n' > "$WORK/scan-nosite"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+ret_reset() { rm -rf "$WORK/state"* "$WORK/parked" "$WORK/tried" "$WORK/hist" "$WORK/booted"; : > "$WORK/nm.all"; }
+rtick() { NM_PRIO="$WORK/ret-prio" NM_SCAN="${RSCAN:-$WORK/scan-site}" run full full "$WORK/ret-rungs" "$1"; cat "$WORK/nm.log" >> "$WORK/nm.all"; }
+ret_ups() { grep -c "connection up site-wifi" "$WORK/nm.all"; }
+ret_reset
+T=2000000
+rtick $T; rtick $((T+120)); rtick $((T+240))
+[ "$(ret_ups)" = 0 ] && PASS "RET-01 in range for 3 ticks but only 240 s on the dongle: not yet (dwell)" || FAIL "RET-01" "switched early"
+rtick $((T+600))
+[ "$(ret_ups)" = 1 ] && PASS "RET-02 stable 4 ticks + dwell 600 s: the ladder brings the customer Wi-Fi back up" || FAIL "RET-02 no return (the F5 defect)" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q "SWITCH seq=1 from=openstick-auto to=site-wifi reason=reconnect: return:" "$WORK/hist/switches" 2>/dev/null \
+  || grep -q '"from":"openstick-auto","to":"site-wifi","reason":"reconnect: return:' "$WORK/hist/switches" \
+  && PASS "RET-03 the return is a recorded switch with its reason" || FAIL "RET-03" "$(cat "$WORK/hist/switches" 2>&1)"
+
+# no flapping on a Wi-Fi that comes and goes: the stability count restarts
+ret_reset
+for k in 0 1 2 3 4 5 6 7; do
+  if [ $((k % 2)) = 0 ]; then RSCAN="$WORK/scan-site"; else RSCAN="$WORK/scan-nosite"; fi
+  rtick $((T+k*400))
+done; RSCAN=
+[ "$(ret_ups)" = 0 ] && PASS "RET-04 a Wi-Fi that is up/down on alternate ticks is never returned to (no flapping)" || FAIL "RET-04" "switched on a flapping Wi-Fi"
+
+# parked rung (cooldown running) is not a candidate
+ret_reset; mkdir -p "$WORK/parked"; : > "$WORK/booted"; echo $((T+99999)) > "$WORK/parked/site-wifi"
+for k in 0 1 2 3 4 5; do rtick $((T+k*200)); done
+[ "$(ret_ups)" = 0 ] && PASS "RET-05 a parked Wi-Fi (cooldown not over) is not returned to" || FAIL "RET-05" "returned to a parked rung"
+
+# already on the best rung: no rescan, no switch
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4 5; do rtick $((T+k*400)); done
+[ "$(ret_ups)" = 0 ] && ! grep -q "wifi rescan" "$WORK/nm.all" && PASS "RET-06 on the highest-ranked Wi-Fi: nothing probed, nothing switched" || FAIL "RET-06" "acted on the best rung"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+
+# a failed return is undone and not repeated inside the gap
+ret_reset
+for k in 0 1 2 3; do rtick $((T+k*200)); done      # return at T+600 (dwell 600)
+[ "$(ret_ups)" = 1 ] || FAIL "RET-07 precondition" "no return attempt"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+NM_PRIO="$WORK/ret-prio" run limited limited "$WORK/ret-rungs" $((T+600+120)); cat "$WORK/nm.log" >> "$WORK/nm.all"
+grep -q "connection up openstick-auto" "$WORK/nm.log" && PASS "RET-07 return target not full: previous rung restored" || FAIL "RET-07" "$(cat "$WORK/nm.log")"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 1 2 3 4 5 6; do rtick $((T+720+k*200)); done  # still in range, still inside the 1800 s gap / tried cooldown
+[ "$(ret_ups)" = 1 ] && PASS "RET-08 no second attempt inside the gap (a broken-but-in-range Wi-Fi cannot loop)" || FAIL "RET-08" "ups=$(ret_ups)"
+rtick $((T+600+1900)); rtick $((T+600+2100)); rtick $((T+600+2300))
+[ "$(ret_ups)" = 2 ] && PASS "RET-09 after the gap it tries again (bounded, not abandoned)" || FAIL "RET-09" "ups=$(ret_ups)"
+GA_LADDER_RETURN=0 ret_reset
+for k in 0 1 2 3 4; do GA_LADDER_RETURN=0 rtick $((T+k*400)); done
+[ "$(ret_ups)" = 0 ] && PASS "RET-10 GA_LADDER_RETURN=0 switches it off" || FAIL "RET-10" "returned while disabled"
+printf 'home-wifi:wlan0\n' > "$WORK/active"
 
 echo ""
 echo "Results: $pass passed, $fail failed"
