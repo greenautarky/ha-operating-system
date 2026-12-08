@@ -82,8 +82,9 @@ EXPECTED_PROGRAMS: dict[str, int] = {
     "buildroot-external/rootfs-overlay/usr/sbin/ga-addon-prime": 1,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-host-stats": 1,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-journal-trail": 1,
-    "buildroot-external/rootfs-overlay/usr/libexec/ga-rauc-slots": 11,
+    "buildroot-external/rootfs-overlay/usr/libexec/ga-rauc-slots": 12,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-manager-guard": 2,
+    "buildroot-external/rootfs-overlay/usr/sbin/ga-rauc-mirror-slot": 2,   # #1750: no regex builtin
     "buildroot-external/rootfs-overlay/usr/sbin/ga-mesh-watchdog": 3,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-telemetry-profile-apply": 1,
     "buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder": 1,   # mesh_connected (#2239): no regex builtin
