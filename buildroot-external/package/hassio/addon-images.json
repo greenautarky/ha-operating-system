@@ -30,9 +30,9 @@
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.282.1",
+      "version": "0.283.0",
       "store_ahead": {
-        "reason": "0.282.1 = 0.280.11 plus the 1.6.3 integration (ga_manager #451: ota-mirror-slot job for Odoo #1750, OpenStick seed address aligned with our image, no self-update while provisioning Odoo #1706, identity sent last wins + steady-device external_url Odoo #1877); published 2026-12-08, the store (vibe_addons) is NOT moved. PREVIOUS 0.280.11 = the 1.6.2 failover/self-heal stack (remote MQTT watchdog and rebuild, uplink.path, security cluster 1, installed mirror from the fleet-manager). The field store keeps 0.277.11 until 2026-12-18 (Manager 2026-11-23); the bench store carries 0.280.11.",
+        "reason": "0.283.0 = 0.282.1 plus the add-on-side OS download for hosts below BOSv1.6.2-rc1 (resumable, installs through the host rauc over D-Bus, orderly reboot; ga_manager #450, Odoo #2266: field update over slow uplinks for BOSv1.6.0/1.6.1; hosts from BOSv1.6.2-rc1 keep the host path); published 2026-12-09, the store (vibe_addons) is NOT moved. PREVIOUS 0.282.1 = 0.280.11 plus the 1.6.3 integration (ga_manager #451: ota-mirror-slot job for Odoo #1750, OpenStick seed address aligned with our image, no self-update while provisioning Odoo #1706, identity sent last wins + steady-device external_url Odoo #1877); published 2026-12-08, the store (vibe_addons) is NOT moved. PREVIOUS 0.280.11 = the 1.6.2 failover/self-heal stack (remote MQTT watchdog and rebuild, uplink.path, security cluster 1, installed mirror from the fleet-manager). The field store keeps 0.277.11 until 2026-12-18 (Manager 2026-11-23); the bench store carries 0.280.11.",
         "until": "2026-12-18"
       }
     },
