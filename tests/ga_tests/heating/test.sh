@@ -7,7 +7,10 @@
 #     ga_heating (one room entity per area with a TRV);
 #   * the add-ons (ga_hmvapp_addon, ga_default_addon) are DATA PRODUCERS — they
 #     read the valves and write InfluxDB rows, they do not drive the valves;
-#   * exactly ONE sender on each valve.
+#   * exactly ONE sender on each valve — with ONE field carved out (ADR-0021
+#     amendment 2026-12-08, ADR-0053 §13.11.1): ga_manager's profile_apply writes
+#     the TRVZB firmware frost floor `frost_protection_temperature`; ga_heating
+#     stays the only writer of everything else (HEAT-05 polices both halves).
 #
 # Every test here asks the device for an OUTCOME, never for a version string or a
 # "started" container (global rule 66: a started container can be crash-looping
@@ -31,6 +34,8 @@
 #            payload, so a setpoint write would be invisible to a log grep; the
 #            test therefore also counts every `/set` publish it sees and reports
 #            the coverage (rule 9: a grep over zero lines proves nothing).
+#            Widened 2026-12-09 to ga_manager, whose write line has a different
+#            shape (`profile-apply: <valve> <- {...}`, no /set topic); see HEAT-05.
 #   HEAT-06/07/08  the heating decision contract v1 (ADR-0021 §3): the closed
 #            decision engine (ga_hmvapp_addon >= 2.0.0) publishes ONE
 #            sensor.hm_<ieee>_desired_offset per valve in a room with a dedicated
@@ -394,31 +399,72 @@ else
 fi
 
 # =========================================================================
-# HEAT-05 — no add-on writes setpoints or modes
+# HEAT-05 — no add-on writes a PLAN SETPOINT or a MODE to a valve
 # =========================================================================
-# A WRITE is a publish to zigbee2mqtt/<ieee>/set; the same keys also appear in
-# every state echo the add-ons log ("Received message from zigbee2mqtt/<ieee>:
-# {...occupied_heating_setpoint...}"), so the discriminator is a /set topic AND
-# one of the keys on the same log line. Coverage is reported (lines inspected,
-# /set publishes seen) because ga_hmvapp_addon 1.7.1 prints the topic without
-# the payload — a grep that sees no /set line at all has proven nothing.
-# hmvapp absent = PASS with that message: ADR-0021 allows the rework to remove it.
+# ADR-0021 amendment 2026-12-08 / ADR-0053 §13.11.1 (Thomas, option 1): ga_manager's
+# profile_apply worker may write exactly ONE valve field, the TRVZB firmware frost
+# floor `frost_protection_temperature`; ga_heating stays the only writer of everything
+# else. This check polices both halves: red on a plan setpoint (or mode) from ANY of
+# ga_hmvapp_addon, ga_default_addon, ga_manager; green on the frost floor alone.
+#
+# A WRITE LINE is one of two shapes, because the add-ons log their writes differently:
+#   * hmvapp / default_addon: a publish to zigbee2mqtt/<ieee>/set on the log line (the
+#     same keys also appear in every state echo, "Received message from
+#     zigbee2mqtt/<ieee>: {...}", so the /set topic is the discriminator);
+#   * ga_manager (0.284.0, profile_apply.py): the line
+#       profile-apply: <valve friendly name> <- {<field>: <value>}
+#     carried in the "msg" field of its JSON log line (LOG_FORMAT defaults to json).
+#     ga_manager does NOT log the topic, so the /set discriminator alone is blind to
+#     it — a check that only knew that shape would stay green on a ga_manager
+#     setpoint write forever (rule 9: coverage, not exit code).
+# A WRITE is a write line carrying occupied_heating_setpoint, current_heating_setpoint
+# or system_mode. `frost_protection_temperature` is NOT matched: that one field IS the
+# carve-out, from any add-on.
+#
+# `system_mode` stays red. ADR-0053 §13.11.1 says it is deliberately no longer policed;
+# Thomas' relayed decision (ga_manager#403, 2026-12-08) says only "HEAT-05 is narrowed
+# to the plan setpoint fields" and does not mention giving up system_mode. ga_manager
+# does not write it, so keeping it costs nothing and loses no coverage. Dropping it is
+# one token here ('|system_mode') once the decision is explicit.
+#
+# What was inspected is stated per add-on (lines, write lines, writes). Not silent:
+#   * ga_hmvapp_addon / ga_default_addon absent = PASS saying so (ADR-0021 allows the
+#     rework to remove hmvapp; default_addon is not on every device);
+#   * ga_manager absent = FAIL: it is the one add-on the carve-out names, and the
+#     suite reads Core through it, so a device without it is not a clean valve;
+#   * a log `docker logs` cannot read = FAIL naming the add-on;
+#   * nothing inspected at all = FAIL.
+# A quiet window is normal (a profile apply is rare) and reported, not failed.
 heat05() {
-  _msg=""; _bad=0
-  for _slug in ga_hmvapp_addon ga_default_addon; do
+  _msg=""; _bad=0; _inspected=0
+  _wl='zigbee2mqtt/0x[0-9a-f]+/set|profile-apply: .+ <- [{]'
+  _wk='occupied_heating_setpoint|current_heating_setpoint|system_mode'
+  for _slug in ga_hmvapp_addon ga_default_addon ga_manager; do
     _c=$(ctr_of "$_slug")
-    if [ -z "$_c" ]; then _msg="$_msg $_slug: container absent (allowed — ADR-0021 rework may remove it);"; continue; fi
-    _log=$(docker logs --since "$SET_WINDOW" "$_c" 2>&1)
+    if [ -z "$_c" ]; then
+      if [ "$_slug" = ga_manager ]; then
+        _msg="$_msg $_slug: container ABSENT, the add-on the frost-floor carve-out names cannot be inspected;"; _bad=1
+      else
+        _msg="$_msg $_slug: container absent, not inspected (allowed — ADR-0021 rework may remove it);"
+      fi
+      continue
+    fi
+    _log=$(docker logs --since "$SET_WINDOW" "$_c" 2>&1); _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+      _msg="$_msg $_slug: log UNREADABLE (docker logs rc=$_rc), not inspected;"; _bad=1; continue
+    fi
+    _inspected=$((_inspected + 1))
     _lines=$(printf '%s\n' "$_log" | grep -c . )
-    _sets=$(printf '%s\n' "$_log" | grep -cE "zigbee2mqtt/0x[0-9a-f]+/set")
-    _writes=$(printf '%s\n' "$_log" | grep -E "zigbee2mqtt/0x[0-9a-f]+/set" | grep -cE "occupied_heating_setpoint|system_mode")
-    _msg="$_msg $_slug: $_lines lines, $_sets /set publishes, $_writes setpoint/mode writes;"
+    _sets=$(printf '%s\n' "$_log" | grep -cE "$_wl")
+    _writes=$(printf '%s\n' "$_log" | grep -E "$_wl" | grep -cE "$_wk")
+    _msg="$_msg $_slug: $_lines lines, $_sets write lines, $_writes setpoint/mode writes;"
     [ "$_writes" -eq 0 ] || _bad=1
   done
+  [ "$_inspected" -gt 0 ] || { _msg="$_msg NOTHING inspected;"; _bad=1; }
   echo "last $SET_WINDOW:$_msg"
   [ "$_bad" -eq 0 ]
 }
-run_test_show "HEAT-05" "no add-on writes occupied_heating_setpoint/system_mode to a valve (hmvapp + default_addon logs, $SET_WINDOW)" 'heat05'
+run_test_show "HEAT-05" "no add-on writes occupied_heating_setpoint/current_heating_setpoint/system_mode to a valve (hmvapp + default_addon + ga_manager logs, $SET_WINDOW; frost_protection_temperature is the ADR-0053 §13.11.1 carve-out)" 'heat05'
 
 # =========================================================================
 # HEAT-06 — a decision per valve (heating decision contract v1, ADR-0021 §3)

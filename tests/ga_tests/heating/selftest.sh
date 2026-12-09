@@ -126,6 +126,37 @@ echo "== must-fail-set-no-cred (no z2m MQTT credential: cannot inspect = FAIL, n
 expect must-fail-set-no-cred HEAT-02 FAIL
 expect_detail must-fail-set-no-cred "no z2m MQTT credential readable"
 
+# HEAT-05 — the only thing an add-on may write to a radiator valve is the TRVZB
+# firmware frost floor (ADR-0021 amendment 2026-12-08, ADR-0053 §13.11.1: ga_manager's
+# profile_apply writes `frost_protection_temperature`; ga_heating is the only writer of
+# everything else). The ga_manager fixtures carry the EXACT log shape ga_manager 0.284.0
+# emits (JSON "msg": "profile-apply: <valve> <- {<field>: <value>}", generated with its
+# real _JsonFormatter) — NOT a zigbee2mqtt/<ieee>/set topic, which it never logs. Each
+# asserts the coverage line too: "0 writes" over 0 write lines proves nothing (rule 9).
+echo "== HEAT-05 must-pass-manager-frost-floor (ga_manager writes ONLY frost_protection_temperature: the carve-out) =="
+expect must-pass-manager-frost-floor HEAT-05 PASS
+expect_detail must-pass-manager-frost-floor "ga_manager: 3 lines, 2 write lines, 0 setpoint/mode writes;"
+echo "== HEAT-05 must-pass-manager-state-echo (setpoint keys in a state echo are not a write) =="
+expect must-pass-manager-state-echo HEAT-05 PASS
+expect_detail must-pass-manager-state-echo "ga_manager: 2 lines, 1 write lines, 0 setpoint/mode writes;"
+echo "== HEAT-05 must-fail-manager-setpoint / current / spaced name / mixed dict (plan setpoint from ga_manager is RED) =="
+expect must-fail-manager-setpoint HEAT-05 FAIL
+expect_detail must-fail-manager-setpoint "ga_manager: 2 lines, 1 write lines, 1 setpoint/mode writes;"
+expect must-fail-manager-current-setpoint HEAT-05 FAIL
+expect must-fail-manager-setpoint-spaced-name HEAT-05 FAIL
+expect must-fail-manager-frost-and-setpoint HEAT-05 FAIL
+echo "== HEAT-05 must-fail-manager-system-mode (system_mode stays policed: ga_manager does not write it) =="
+expect must-fail-manager-system-mode HEAT-05 FAIL
+echo "== HEAT-05 must-fail-hmvapp-setpoint / must-fail-default-system-mode (the original add-on cases stay red) =="
+expect must-fail-hmvapp-setpoint HEAT-05 FAIL
+expect_detail must-fail-hmvapp-setpoint "ga_hmvapp_addon: 1 lines, 1 write lines, 1 setpoint/mode writes;"
+expect must-fail-default-system-mode HEAT-05 FAIL
+echo "== HEAT-05 must-fail-manager-absent / must-fail-log-unreadable (cannot inspect = RED, not green) =="
+expect must-fail-manager-absent HEAT-05 FAIL
+expect_detail must-fail-manager-absent "ga_manager: container ABSENT"
+expect must-fail-log-unreadable HEAT-05 FAIL
+expect_detail must-fail-log-unreadable "ga_manager: log UNREADABLE"
+
 echo "== must-fail-calibration-no-source (ga_heating < 0.4.0 shape: entry without source) =="
 expect must-fail-calibration-no-source HEAT-03 FAIL
 expect_detail must-fail-calibration-no-source "no calibration{offset,written_at,source} for climate.0x0cae5ffffeab11e6"
@@ -200,6 +231,7 @@ expect must-skip-no-engine HEAT-07 SKIP
 expect must-skip-no-engine HEAT-08 SKIP
 expect_detail must-skip-no-engine "decision engine not installed — HEAT-06 needs ga_hmvapp_addon >= 2.0.0"
 expect must-skip-no-engine HEAT-05 PASS
+expect_detail must-skip-no-engine "ga_hmvapp_addon: container absent, not inspected"
 
 echo "== must-skip-no-cred (engine present, credential not delivered) =="
 expect must-skip-no-cred HEAT-07 SKIP
@@ -327,6 +359,19 @@ mutate_suite no-refresh 'refresh_states || {' ': || {' \
   must-pass-stale-snapshot-refreshed HEAT-06 FAIL "valid_until=2020-01-01T00:00:00 <= now="
 mutate_suite sensor-selector-old 'if [ -n "$_rsws" ]; then echo "$_rws"' 'if [ -n "$_srcws" ] && [ "$_srcws" != valve ]; then echo "$_rws"' \
   must-pass-house-average-room HEAT-06 FAIL "sensor.hm_0x0cae5ffffeab11e9_desired_offset absent"
+
+# HEAT-05's three halves, each backed by a mutation of the LIVE test.sh so that no
+# verdict above is an accident of its fixture.
+mutate_suite heat05-manager-shape-blind '|profile-apply: .+ <- [{]' '' \
+  must-fail-manager-setpoint HEAT-05 PASS "ga_manager: 2 lines, 0 write lines, 0 setpoint/mode writes;"
+mutate_suite heat05-manager-not-inspected 'for _slug in ga_hmvapp_addon ga_default_addon ga_manager; do' 'for _slug in ga_hmvapp_addon ga_default_addon; do' \
+  must-fail-manager-setpoint HEAT-05 PASS "ga_default_addon: 0 lines, 0 write lines, 0 setpoint/mode writes;"
+mutate_suite heat05-frost-floor-trips "_wk='occupied_heating_setpoint|" "_wk='frost_protection_temperature|occupied_heating_setpoint|" \
+  must-pass-manager-frost-floor HEAT-05 FAIL "ga_manager: 3 lines, 2 write lines, 2 setpoint/mode writes;"
+mutate_suite heat05-unreadable-ignored 'if [ "$_rc" -ne 0 ]; then' 'if false; then' \
+  must-fail-log-unreadable HEAT-05 PASS "ga_manager: 1 lines, 0 write lines, 0 setpoint/mode writes;"
+mutate_suite heat05-absent-manager-green 'container ABSENT, the add-on the frost-floor carve-out names cannot be inspected;"; _bad=1' 'container ABSENT, the add-on the frost-floor carve-out names cannot be inspected;"' \
+  must-fail-manager-absent HEAT-05 PASS "ga_manager: container ABSENT"
 
 # Fail closed on zero: a harness that inspected nothing is a failure, not a pass.
 if (( ran == 0 )); then

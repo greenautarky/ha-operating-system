@@ -1,0 +1,1 @@
+{"ts": "2026-12-08T09:14:02.000000Z", "level": "INFO", "logger": "ga_manager.workers.profile_apply", "msg": "profile-apply: Bad Heizkoerper links <- {'occupied_heating_setpoint': 19.0}"}
