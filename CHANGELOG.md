@@ -12,6 +12,12 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## BOSv1.6.2 (iHost, release/1.6.2)
+
+Final of BOSv1.6.2-rc3 (gated on K31, 2026-12-09; the K7 soak and the sign-off live in the private release evidence). The image equals rc3 plus the release markers; no feature after rc3 (Gate A enforces it at bake time). `line/1.6/stable.json` is promoted separately, by the PROMOTE workflow and a human merge.
+
+Highlights since BOSv1.6.1: persistent, capped journal on the data partition (see below); eth0 > Wi-Fi > SIM uplink failover by path probe, one owner for uplink switching, return from the dongle to a recovered Wi-Fi (Odoo #2201, #2239, #2228); the setup wizard has no Ethernet step and Ethernet stays OFF until the fleet-manager switches it on (Odoo #2262); fluent-bit ships logs only with a per-device Loki credential and the enroll endpoint is no longer read from the shared folder (#1219, #1221); resumable, verified OS bundle fetch (Odoo #2136); runc 1.4.4, docker-engine and docker-cli 29.9.3, logger applet and rootfs command gate; Core 2026.10.4.7 and Supervisor 2026.10.5.5 (CVE rebuilds); add-ons ga_manager 0.280.11, ga_default_addon 2.4.0, ga_zigbee2mqtt 2.12.1-13, ga_influxdbv1 0.0.26, ga_ihosthardwarecontrol 1.2.3 (cross-spawn CVE-2026-137199, Odoo #2257), greenautarky-site 2.17.0.
+
 ## Unreleased (BOSv1.6.2): persistent, capped journal on the data partition
 
 - **The journal survives a reboot again (`Storage=persistent`), on both boards.** The 28.11. field outage (9 h 20 min) could not be reconstructed: the RAM journal (`Storage=volatile`, Odoo #1256 option C, BOSv1.5.2 to BOSv1.6.1) was gone after the reboot and the log shipper had the same gap. `journalctl -b -1` works again. The existing mechanism is used, nothing new is mounted: upstream HAOS bind-mounts `/mnt/data/logs` (data partition) on `/var/log/journal` (`var-log-journal.mount`) and its tmpfiles rule sets `/var/log/journal` to `2755 root:systemd-journal`; `/etc` and `/usr` are a read-only image.
