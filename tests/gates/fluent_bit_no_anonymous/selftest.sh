@@ -25,7 +25,7 @@ CRED="$W/root/99f1cad4_ga_manager/ga-fleet-loki.yaml"
 run() {  # run <mode...> -> rc in RC, env file in $W/fb/env
   rm -rf "$W/fb"
   env PATH="$W/bin:$PATH" GA_FLUENT_BIT_DIR="$W/fb" GA_DATA_ROOT_LIB="$W/dataroot.sh" GA_TELEMETRY_ENV_BIN=/bin/false \
-    GA_TELEMETRY_ENV_BRIDGE="$W/none/x.json" GA_FLB_NOCRED_MARK="$W/mark" sh "$ENVSCRIPT" "$@" > "$W/out" 2>&1; RC=$?
+    GA_TELEMETRY_ENV_BRIDGE="$W/none/x.json" GA_FLB_NOCRED_MARK="${MARK:-$W/mark}" sh "$ENVSCRIPT" "$@" > "$W/out" 2>&1; RC=$?
 }
 envval() { sed -n "s/^$1=//p" "$W/fb/env" 2>/dev/null; }
 full() { printf 'host: logs.example.test\nport: 3101\nusername: dev_X\npassword: p-1\ntenant: X\n' > "$CRED"; }
@@ -41,6 +41,8 @@ chk "no credential: a WARNING is written to stderr/journal" 'grep -q "WARNING: .
 chk "no credential: the journal entry is priority daemon.warning" 'grep -q -- "-p daemon.warning .*sends NO logs" "$W/logger.log"'
 run --check; chk "no credential: second run in the same boot does not repeat the warning" '! grep -q "sends NO logs" "$W/out"'
 full; run --check; chk "credential present: warning marker cleared" '[ ! -e "$W/mark" ]'
+rm -f "$CRED"; ln -sfn /proc/nonexistent/x "$W/dangle"; MARK="$W/dangle" run; 
+chk "no credential: an unwritable marker path does not abort the env build" '[ "$RC" = 0 ] && [ "$(envval LOKI_HOST)" = 127.0.0.1 ]'
 echo "== incomplete credential"
 printf 'host: logs.example.test\nport: 3101\nusername: dev_X\n' > "$CRED"; run --check; chk "--check refuses an incomplete credential" '[ "$RC" != 0 ]'
 run; chk "write with an incomplete credential sends nowhere" '[ "$(envval LOKI_HOST)" = 127.0.0.1 ]'

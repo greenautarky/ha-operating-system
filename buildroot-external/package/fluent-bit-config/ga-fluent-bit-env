@@ -187,7 +187,9 @@ if [ -z "$L_HOST" ] || [ -z "$L_PORT" ] || [ -z "$L_USER" ] || \
     fi
     if [ ! -e "$NOCRED_MARK" ]; then
         warn "$_why — this device sends NO logs to Loki (no anonymous fallback) until a complete per-device credential arrives"
-        mkdir -p "$(dirname "$NOCRED_MARK")" 2>/dev/null && : > "$NOCRED_MARK" 2>/dev/null
+        # Subshell: in dash a failed redirection on the special builtin ':' kills the
+        # whole script, and the marker is a nicety — the env file must still be written.
+        ( mkdir -p "$(dirname "$NOCRED_MARK")" && : > "$NOCRED_MARK" ) 2>/dev/null || true
     fi
     log "$_why — logs are not sent until it arrives"
     [ "$MODE" = --check ] && exit 1
