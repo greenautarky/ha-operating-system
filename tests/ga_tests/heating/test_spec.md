@@ -27,8 +27,19 @@ z2m / mosquitto / add-on container logs.
   device still carrying ga_heating < 0.4.0.
 - HEAT-04 `.storage/ga_heating` `room_modes[<room>]` == live state (the
   2026-08-27 "mode never reached the state machine" class, ga-heating #27).
-- HEAT-05 no `/set` publish carrying `occupied_heating_setpoint`/`system_mode`
-  in the hmvapp/default_addon logs; hmvapp absent is a PASS (rework may remove it).
+- HEAT-05 no add-on writes a plan setpoint or a mode to a valve, across the
+  `ga_hmvapp_addon`, `ga_default_addon` and `ga_manager` logs of the last 10 min.
+  A write line is a `zigbee2mqtt/0x<ieee>/set` publish (hmvapp, default_addon) or
+  ga_manager's own `profile-apply: <valve> <- {<field>: <value>}` line (0.284.0;
+  it does not log the topic). Red when a write line carries
+  `occupied_heating_setpoint`, `current_heating_setpoint` or `system_mode`.
+  Green on `frost_protection_temperature` alone — the one field ADR-0021's
+  amendment of 2026-12-08 (ADR-0053 §13.11.1) lets ga_manager write; the field is
+  the licence, not the sender. `system_mode` stays red: ga_manager does not write
+  it, and the relayed decision does not say it is given up (see the PR text).
+  Reported per add-on: lines, write lines, writes. Absent hmvapp/default_addon =
+  PASS saying so; absent `ga_manager`, an unreadable log, or nothing inspected =
+  FAIL (cannot inspect is not clean).
 - HEAT-06 for every valve in a room with a dedicated sensor,
   `sensor.hm_<ieee>_desired_offset` exists with a numeric state, `contract == 1`
   and `valid_until` in the future. ISO-8601 UTC stamps are compared as strings
