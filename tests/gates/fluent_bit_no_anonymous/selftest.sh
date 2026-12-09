@@ -19,13 +19,13 @@ no() { ran=$((ran+1)); bad=$((bad+1)); echo "  FAIL  $1"; }
 chk() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 
 mkdir -p "$W/bin" "$W/root/99f1cad4_ga_manager"
-printf '#!/bin/sh\nexit 0\n' > "$W/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$W/bin/logger"; chmod +x "$W/bin/"*
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/sleep"; printf '#!/bin/sh\necho "$*" >> "%s/logger.log"\n' "$W" > "$W/bin/logger"; chmod +x "$W/bin/"*
 printf 'ga_data_root() { echo "%s/root"; }\n' "$W" > "$W/dataroot.sh"
 CRED="$W/root/99f1cad4_ga_manager/ga-fleet-loki.yaml"
 run() {  # run <mode...> -> rc in RC, env file in $W/fb/env
   rm -rf "$W/fb"
   env PATH="$W/bin:$PATH" GA_FLUENT_BIT_DIR="$W/fb" GA_DATA_ROOT_LIB="$W/dataroot.sh" GA_TELEMETRY_ENV_BIN=/bin/false \
-    GA_TELEMETRY_ENV_BRIDGE="$W/none/x.json" sh "$ENVSCRIPT" "$@" > "$W/out" 2>&1; RC=$?
+    GA_TELEMETRY_ENV_BRIDGE="$W/none/x.json" GA_FLB_NOCRED_MARK="$W/mark" sh "$ENVSCRIPT" "$@" > "$W/out" 2>&1; RC=$?
 }
 envval() { sed -n "s/^$1=//p" "$W/fb/env" 2>/dev/null; }
 full() { printf 'host: logs.example.test\nport: 3101\nusername: dev_X\npassword: p-1\ntenant: X\n' > "$CRED"; }
@@ -35,6 +35,12 @@ echo "== no credential"
 rm -f "$CRED"; run --check; chk "--check refuses without a credential" '[ "$RC" != 0 ]'
 run; chk "write: env file points at an unreachable endpoint" '[ "$(envval LOKI_HOST)" = 127.0.0.1 ] && [ "$(envval LOKI_PORT)" = 9 ]'
 chk "write: no anonymous user and no :3100 in the env file" '! grep -qiE "anonymous|=3100$" "$W/fb/env"'
+echo "== loud without a credential (Odoo #2126)"
+rm -f "$CRED" "$W/mark"; run --check
+chk "no credential: a WARNING is written to stderr/journal" 'grep -q "WARNING: .*sends NO logs" "$W/out"'
+chk "no credential: the journal entry is priority daemon.warning" 'grep -q -- "-p daemon.warning .*sends NO logs" "$W/logger.log"'
+run --check; chk "no credential: second run in the same boot does not repeat the warning" '! grep -q "sends NO logs" "$W/out"'
+full; run --check; chk "credential present: warning marker cleared" '[ ! -e "$W/mark" ]'
 echo "== incomplete credential"
 printf 'host: logs.example.test\nport: 3101\nusername: dev_X\n' > "$CRED"; run --check; chk "--check refuses an incomplete credential" '[ "$RC" != 0 ]'
 run; chk "write with an incomplete credential sends nowhere" '[ "$(envval LOKI_HOST)" = 127.0.0.1 ]'
