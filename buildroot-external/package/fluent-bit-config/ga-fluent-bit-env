@@ -59,6 +59,8 @@ SHARE_PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
 IDENTITY_NAME=ga-identity.json
 UUID_FILE=/mnt/data/supervisor/homeassistant/.storage/core.uuid
 CRED_NAME=ga-fleet-loki.yaml
+# Once-per-boot marker for the "no credential" warning (/run is gone after reboot).
+NOCRED_MARK="${GA_FLB_NOCRED_MARK:-/run/ga-fluent-bit-nocred}"
 
 log() { echo "ga-fluent-bit-env: $*"; }
 # Loud: stderr + journal at warning level (a refused value must not hide in INFO).
@@ -175,11 +177,21 @@ fi
 # (loopback, discard port), so even a start that slips past the check sends nothing.
 if [ -z "$L_HOST" ] || [ -z "$L_PORT" ] || [ -z "$L_USER" ] || \
    [ -z "$L_PASS" ] || [ -z "$L_TENANT" ]; then
+    # LOUD (Odoo #2126): a device without a credential ships NO logs. That must
+    # not hide at INFO — it is a journal WARNING, once per boot (the credential
+    # timer re-runs this every 2 minutes; the marker keeps it from flooding).
     if [ -n "$CRED" ]; then
-        log "loki cred $CRED incomplete — logs are not sent until it is complete"
+        _why="loki cred $CRED incomplete"
     else
-        log "no per-device loki cred — logs are not sent until it arrives"
+        _why="no per-device loki cred"
     fi
+    if [ ! -e "$NOCRED_MARK" ]; then
+        warn "$_why — this device sends NO logs to Loki (no anonymous fallback) until a complete per-device credential arrives"
+        # Subshell: in dash a failed redirection on the special builtin ':' kills the
+        # whole script, and the marker is a nicety — the env file must still be written.
+        ( mkdir -p "$(dirname "$NOCRED_MARK")" && : > "$NOCRED_MARK" ) 2>/dev/null || true
+    fi
+    log "$_why — logs are not sent until it arrives"
     [ "$MODE" = --check ] && exit 1
     L_HOST=127.0.0.1
     L_PORT=9
@@ -187,6 +199,7 @@ if [ -z "$L_HOST" ] || [ -z "$L_PORT" ] || [ -z "$L_USER" ] || \
     L_PASS=none
     L_TENANT=none
 else
+    rm -f "$NOCRED_MARK" 2>/dev/null
     [ "$MODE" = --check ] && exit 0
     log "per-device loki cred loaded (user=$L_USER tenant=$L_TENANT endpoint=$L_HOST:$L_PORT)"
 fi
