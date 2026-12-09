@@ -34,6 +34,10 @@
       "store_ahead": {
         "reason": "0.280.11 = the 1.6.2 failover/self-heal stack (remote MQTT watchdog and rebuild, uplink.path, security cluster 1, installed mirror from the fleet-manager). The field store keeps 0.277.11 until 2026-12-18 (Manager 2026-11-23); the bench store carries 0.280.11.",
         "until": "2026-12-18"
+      },
+      "hold": {
+        "reason": "1.6.2 FINAL = rc3 content; ga_manager 0.283.x is 1.6.3 content (owner decision, Thomas go 2026-12-09).",
+        "until": "2026-12-18"
       }
     },
     "ga_default_addon": {
