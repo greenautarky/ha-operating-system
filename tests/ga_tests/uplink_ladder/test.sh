@@ -672,6 +672,37 @@ ret_reset; for k in 0 1 2 3 4 5 6 7; do
 [ "$(eth_ups)" = 0 ] && PASS "RET-ETH a flapping cable is not returned to" || FAIL "RET-ETH flap" "switched"
 printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'home-wifi:wlan0\n' > "$WORK/active"
 
+# ── RET-STATE: the device sequence (Odoo #2228, K10 2026-12-09) ─────────────────
+# RET-01..10 start every case from a CLEAN state dir. On a device the return
+# follows a real FAILOVER, and the failover leaves $STATE.switch behind; on an
+# iHost (no built-in modem) nothing cleared it on a healthy tick, so return_check
+# (guarded by "no switch record") never ran: K10 stayed 30 min on the dongle.
+# This case drives the whole sequence statefully, through the real script.
+echo ""
+echo "--- RET-STATE: failover writes the switch record, then the return must still happen ---"
+ret_reset
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+S=3000000
+# 1. customer Wi-Fi goes bad: 3 strikes -> parked, switched to the dongle
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ -f "$WORK/state.switch" ] && PASS "RET-STATE-01 precondition: the failover left its switch record" || FAIL "RET-STATE-01" "no switch record - scenario not reproduced: $(tr '\n' ';' < "$WORK/nm.all")"
+# 2. the dongle carries (full); the Wi-Fi recovers and is in range; its park expires
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4 5 6 7 8 9 10 11; do rtick $((S+300+k*120)); done   # S+300 .. S+1620
+[ "$(ret_ups)" -ge 1 ] && PASS "RET-STATE-02 healthy dongle after a failover, Wi-Fi back in range: automatic return happens" || FAIL "RET-STATE-02 no return after a failover (the #2228 K10 defect)" "$(tr '\n' ';' < "$WORK/nm.all" | tail -c 600)"
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); done
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4; do rtick $((S+300+k*120)); done   # only ~600 s since the switch
+[ "$(ret_ups)" = 0 ] && PASS "RET-STATE-03 anti-flap kept: no return before the park cooldown / dwell, even with the record cleared" || FAIL "RET-STATE-03" "returned too early: $(tr '\n' ';' < "$WORK/nm.all")"
+# a blip on a fresh switch must still be verified (record younger than SETTLE_S is kept)
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); done
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+NM_PRIO="$WORK/ret-prio" run full full "$WORK/ret-rungs" $((S+240+30))
+[ -f "$WORK/state.switch" ] && PASS "RET-STATE-04 a full tick inside the settle window does not clear the switch record yet" || FAIL "RET-STATE-04" "record cleared before SETTLE_S"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 exit "$fail"
