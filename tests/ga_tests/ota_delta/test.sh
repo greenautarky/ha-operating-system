@@ -25,6 +25,8 @@
 #           kernel slot-install never do
 #   OTD-12  hook: the read-back must come from the medium - a page cache that
 #           cannot be dropped refuses (no_cache_drop), before the write if known
+#   OTD-13  nothing in this repo builds deltas for publishing until the hook
+#           refuses a wrong base in install-check (slots still untouched)
 #   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
 #           input that does not verify against the keyring
 #   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
@@ -272,6 +274,35 @@ else
   SKIP "OTD-11 armv7 under qemu: set GA_OTD_ARM_ROOT to a Debian armhf root with usr/bin/xdelta3 (+ qemu-arm-static), or GA_OTD_ARM_STATIC=<static armv7 xdelta3>"
   [ -z "${GA_OTD_REQUIRE_ARM:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_ARM set but no armv7 root" >&2; fail=$((fail+1)); }
 fi
+
+# ── condition before the first published delta (review B1) ───────────────────
+# RAUC marks the target bad and rewrites the shared boot files BEFORE the slot
+# hook runs, so a delta refused there costs the device its second slot for the
+# whole full download. Until the hook refuses a wrong base in install-check -
+# before anything is touched - no workflow or script may build delta bundles.
+# (Seen here: this repo. A publisher in another repo is not.)
+echo "== condition before the first published delta"
+early_refusal() {  # <hook> — true when a wrong base is refused in install-check
+  newdev; printf '\377' | dd of="$D/rootfs.A" bs=1 seek=1000000 conv=notrunc 2>/dev/null; cp "$1" "$D/bundle/hook"
+  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" \
+    GA_DELTA_DROP_CACHES="$D/drop_caches" GA_DELTA_DECODER="$(command -v xdelta3)" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" \
+    RAUC_SYSTEM_COMPATIBLE=haos-ihost /bin/sh "$D/bundle/hook" install-check > "$D/out" 2>&1 && return 1
+  [ "$(reason)" = base_mismatch ]
+}
+publish_ok() {  # <hook> <tree> — false when <tree> builds deltas with a hook that refuses too late
+  early_refusal "$1" && return 0
+  [ -d "$2/.github/workflows" ] || { echo "no workflows in $2" >&2; return 1; }
+  [ -z "$(callers "$2")" ]
+}
+callers() { grep -rl 'make-delta-bundle' "$1/.github/workflows" "$1/scripts" 2>/dev/null | grep -v '/scripts/ota-delta/'; }
+ok "OTD-13 no workflow or script builds deltas while the base is only checked after the slot was marked bad" "publish_ok '$HOOK' '$ROOT'" "callers: $(callers "$ROOT" | tr '\n' ' ')"
+mkdir -p "$WORK/pub/.github/workflows" "$WORK/pub/scripts"
+echo '      - run: scripts/ota-delta/make-delta-bundle.sh --from a --to b' > "$WORK/pub/.github/workflows/release.yml"
+printf '#!/bin/sh\necho base_mismatch > "$GA_DELTA_REASON_FILE"\nexit 12\n' > "$WORK/hook-early"
+early_refusal "$HOOK" && EARLY=1 || EARLY=0
+ok "OTD-13a must flag: a publishing workflow with a hook that does not refuse early" "! publish_ok '$WORK/hook-target' '$WORK/pub'"
+ok "OTD-13b must not flag: the same workflow once install-check refuses a wrong base" "publish_ok '$WORK/hook-early' '$WORK/pub'"
+echo "  INFO  the hook refuses a wrong base in install-check: $([ "$EARLY" = 1 ] && echo yes || echo 'not yet')"
 
 # ── red proofs: remove ONE guard from a copy of the hook; THAT case must fail ─
 echo "== red proofs (mutants)"
