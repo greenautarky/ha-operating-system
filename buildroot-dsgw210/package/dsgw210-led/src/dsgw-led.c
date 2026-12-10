@@ -19,6 +19,12 @@
  *                          the control socket (CTL_SOCK). SIGTERM/SIGINT:
  *                          all LEDs off, exit 0. Sends sd_notify READY=1.
  *   dsgw-led set "<Opt>"   exit 2 unknown option, 3 daemon not running.
+ *   dsgw-led hold "Solid <Colour>"
+ *                          like set, but final: later set/hold requests are
+ *                          refused and the daemon leaves the LEDs lit when it
+ *                          exits. For a power-off that ends with the power cut
+ *                          (dsgw210-power-loss): LED dark = unit is off. Only
+ *                          solid options, nothing animates them afterwards.
  *   dsgw-led get           print the current option (as last set).
  *   dsgw-led list          print every accepted option.
  *   dsgw-led selftest      no daemon (refuses if one runs): init + all
@@ -373,6 +379,7 @@ struct dstate {
 	int bus_up;
 	unsigned fail_streak;
 	uint64_t next_retry;
+	int held;			/* "hold": final, survives exit */
 };
 
 static void dstate_init(struct dstate *d, uint64_t now)
@@ -483,13 +490,29 @@ static int daemon_tick(struct dstate *d, uint64_t now)
 	return left > 0 ? left : 0;
 }
 
-/* Handle one protocol line ("SET <opt>" / "GET"). Returns 0 or -1. */
+/* Handle one line ("SET <opt>" / "HOLD <opt>" / "GET"). Returns 0 or -1. */
 static int handle_request(struct dstate *d, const char *line, char *reply,
 			  size_t rlen, uint64_t now)
 {
 	const struct optdef *o;
 	const char *bus = d->fail_streak ? "bus=failing" : "bus=ok";
 
+	if (d->held && strcmp(line, "GET")) {
+		snprintf(reply, rlen, "ERR held: %s\n", d->cur_name);
+		return -1;
+	}
+	if (!strncmp(line, "HOLD ", 5)) {
+		o = find_option(line + 5);
+		if (!o || o->kind != K_SOLID) {
+			snprintf(reply, rlen, "ERR not a solid option: %.200s\n",
+				 line + 5);
+			return -1;
+		}
+		dstate_set(d, o, now);
+		d->held = 1;
+		snprintf(reply, rlen, "OK %s\t%s\n", d->cur_name, bus);
+		return 0;
+	}
 	if (!strncmp(line, "SET ", 4)) {
 		o = find_option(line + 4);
 		if (!o) {
@@ -639,8 +662,9 @@ static void serve_client(struct dstate *d, int lfd)
 		if (read_line(c, line, sizeof(line)) == 0) {
 			if (handle_request(d, line, reply, sizeof(reply),
 					   now_ms()) == 0 &&
-			    !strncmp(line, "SET ", 4))
-				logmsg(6, "option -> %s", d->cur_name);
+			    strcmp(line, "GET"))
+				logmsg(6, "option -> %s%s", d->cur_name,
+				       d->held ? " (held)" : "");
 			if (write(c, reply, strlen(reply)) < 0)
 				logmsg(4, "reply to client: %s",
 				       strerror(errno));
@@ -684,15 +708,15 @@ static int cmd_daemon(void)
 			serve_client(&d, lfd);
 	}
 
-	/* Shutdown: LEDs off, a few attempts, never hang. */
+	/* Shutdown: LEDs off, a few attempts, never hang. Held: leave them lit. */
 	memset(off, 0, sizeof(off));
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < 3 && !d.held; i++) {
 		if (write_frame(&d, (const uint8_t (*)[3])off, 1) == 0)
 			break;
 		bus_close();
 		usleep(100000);
 	}
-	if (i == 3)
+	if (i == 3)	/* never with d.held */
 		logmsg(3, "could not switch LEDs off on exit: %s", bus_err);
 	close(lfd);
 	unlink(CTL_SOCK);
@@ -768,7 +792,8 @@ fail:
 static void usage(void)
 {
 	fprintf(stderr,
-		"usage: dsgw-led daemon | set \"<Option>\" | get | list | selftest\n");
+		"usage: dsgw-led daemon | set \"<Option>\" |"
+		" hold \"Solid <Colour>\" | get | list | selftest\n");
 }
 
 int main(int argc, char **argv)
@@ -791,13 +816,14 @@ int main(int argc, char **argv)
 			printf("%s\n", options[i].name);
 		return 0;
 	}
-	if (!strcmp(argv[1], "set") && argc == 3) {
+	if ((!strcmp(argv[1], "set") || !strcmp(argv[1], "hold")) && argc == 3) {
 		if (!find_option(argv[2])) {
 			fprintf(stderr, "dsgw-led: unknown option \"%s\""
 				" (see: dsgw-led list)\n", argv[2]);
 			return 2;
 		}
-		snprintf(req, sizeof(req), "SET %s", argv[2]);
+		snprintf(req, sizeof(req), "%s %s",
+			 argv[1][0] == 'h' ? "HOLD" : "SET", argv[2]);
 		return cmd_client(req);
 	}
 	usage();

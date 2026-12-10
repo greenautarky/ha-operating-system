@@ -1,0 +1,13 @@
+[Unit]
+Description=DSGW-210: shut down when input power is lost (battery as a short buffer)
+After=dsgw-led.service
+
+[Service]
+ExecStart=/usr/libexec/dsgw210-power-loss
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
