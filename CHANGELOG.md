@@ -14,7 +14,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 
-`ga-rauc-install` first asks the store for `haos_<board>-<version>.delta-from-<running release>.raucb`: a signed bundle with xdelta3 patches against the running rootfs and kernel. Without one (404) the update runs as before. Any delta failure installs the full bundle in the same run; `ga-rauc-install.delta.json` says which payload was used and why. `GA_OTA_DELTA=0` switches it off. The first possible delta is 1.6.3 to the next release; no release publishes delta bundles yet. Generator: `scripts/ota-delta/make-delta-bundle.sh`.
+`ga-rauc-install` first asks the store for `haos_<board>-<version>.delta-from-<running release>.raucb`: a signed bundle with xdelta3 patches against the running rootfs and kernel. Without one (404) the update runs as before. A probe that fails for any other reason gets one try, then the full bundle follows without a pause. A delta is only taken from the slot of the requested release, its download resumes after a reboot, and a refused delta is skipped only until another file is published under its name. Any delta failure installs the full bundle in the same run; `ga-rauc-install.delta.json` says which payload was used and why. `GA_OTA_DELTA=0` switches it off. The first possible delta is 1.6.3 to the next release; no release publishes delta bundles yet. Generator: `scripts/ota-delta/make-delta-bundle.sh`.
 
 ## Unreleased (feat/1.6-haos18): second-slot mirror after the 1.6 soak (Odoo #1750)
 

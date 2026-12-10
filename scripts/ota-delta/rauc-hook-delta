@@ -14,7 +14,9 @@
 #      (the partition is larger than the image: never hash the partition)
 #   3. xdelta3 -d under a memory cap, output written to the target slot
 #   4. flush, drop caches, read back <to_size> bytes of the target,
-#      sha256 == the manifest's to_sha256
+#      sha256 == the manifest's to_sha256. Caches that cannot be dropped refuse:
+#      the hash would then prove the page cache, not the medium. Checked before
+#      the write, so that refusal leaves the target as it was.
 # The decoder's exit code is logged, never the verdict: only the read-back hash is.
 #
 # Any failure: the reason code goes to $GA_DELTA_REASON_FILE (read by
@@ -26,7 +28,7 @@
 # launch_and_wait_default_handler; a failed hook leaves it bad).
 #
 # Reason codes: manifest_invalid no_decoder no_memcap base_unknown base_mismatch
-#               decode_failed target_mismatch write_failed
+#               no_cache_drop decode_failed target_mismatch write_failed
 #
 # GA_DELTA_* variables relocate files / tune limits (host tests only).
 
@@ -38,6 +40,7 @@ CMDLINE="${GA_DELTA_CMDLINE:-/proc/cmdline}"
 MEM_KB="${GA_DELTA_MEM_KB:-262144}"          # ulimit -v for the decoder (address space)
 WINDOW="${GA_DELTA_WINDOW:-16777216}"        # xdelta3 -B: must equal the encoder's
 BS="${GA_DELTA_BS:-1048576}"
+DROP_CACHES="${GA_DELTA_DROP_CACHES:-/proc/sys/vm/drop_caches}"
 
 refuse() {  # <reason> <message>
     mkdir -p "$(dirname "$REASON_FILE")" 2>/dev/null
@@ -94,6 +97,7 @@ delta_install() {
 
     # shellcheck disable=SC3045  # ulimit -v: busybox ash and dash have it
     ( ulimit -v "$MEM_KB" ) 2>/dev/null || refuse no_memcap "cannot enforce the decoder memory cap (ulimit -v $MEM_KB)"
+    [ -w "$DROP_CACHES" ] || refuse no_cache_drop "$DROP_CACHES is not writable: the read-back would not prove the medium"
     src="$(running_device "$cls")" || refuse base_unknown "cannot tell the running $cls slot (system.conf / rauc.slot=)"
     [ "$src" != "$dev" ] || refuse base_unknown "running $cls slot is the install target ($dev)"
     have="$(slot_hash "$src" "$from_size")"
@@ -110,12 +114,14 @@ delta_install() {
     dec_rc="$(cat "$rcf" 2>/dev/null)"; rm -f "$rcf"
     echo "GA delta: $cls decoder exit ${dec_rc:-?}, dd exit $dd_rc (logged, not the verdict)"
     sync
-    [ -w /proc/sys/vm/drop_caches ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+    cache_rc=0
+    { echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_rc=1
     got="$(slot_hash "$dev" "$to_size")"
-    if [ "$got" != "$to_sha" ]; then
+    if [ "$got" != "$to_sha" ] || [ "$cache_rc" != 0 ]; then
         dd if=/dev/zero of="$dev" bs=4096 count=1 conv=fsync 2>/dev/null
         if [ "${dec_rc:-1}" != 0 ]; then refuse decode_failed "xdelta3 exit ${dec_rc:-?}, target not written correctly"
         elif [ "$dd_rc" != 0 ]; then refuse write_failed "dd exit $dd_rc writing $dev"
+        elif [ "$got" = "$to_sha" ]; then refuse no_cache_drop "writing $DROP_CACHES failed: the read-back of $dev does not prove the medium"
         else refuse target_mismatch "read-back sha256 over $to_size bytes of $dev is ${got:-unreadable}, expected $to_sha"; fi
     fi
     echo "GA delta: $cls target verified ($to_size bytes of $dev, sha256 $to_sha)"

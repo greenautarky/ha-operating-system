@@ -23,6 +23,8 @@
 #   OTD-08  hook: manifest without the delta keys -> manifest_invalid
 #   OTD-09  hook: install-check / boot / spl go to hook-full unchanged; rootfs and
 #           kernel slot-install never do
+#   OTD-12  hook: the read-back must come from the medium - a page cache that
+#           cannot be dropped refuses (no_cache_drop), before the write if known
 #   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
 #           input that does not verify against the keyring
 #   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
@@ -174,13 +176,13 @@ device=$D/rootfs.B
 type=raw
 parent=kernel.1
 EOC
-  echo "console=ttyS2 root=/dev/x rauc.slot=A quiet" > "$D/cmdline"
+  echo "console=ttyS2 root=/dev/x rauc.slot=A quiet" > "$D/cmdline"; : > "$D/drop_caches"
   cp -a "$WORK/x" "$D/bundle"
 }
 # runhook <hook> <class> [extra env...] — as rauc runs a slot hook
 runhook() {
   _h="$1"; _c="$2"; shift 2
-  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" \
+  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" GA_DELTA_DROP_CACHES="$D/drop_caches" \
     GA_DELTA_DECODER="${DEC:-$(command -v xdelta3)}" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" \
     RAUC_SLOT_CLASS="$_c" RAUC_SLOT_DEVICE="$D/$_c.B" RAUC_IMAGE_NAME="$D/bundle/$_c.xdelta3" RAUC_SYSTEM_COMPATIBLE=haos-ihost \
     "$@" /bin/sh "$_h" slot-install > "$D/out" 2>&1
@@ -221,6 +223,12 @@ run_cases() {  # <hook> <prefix>
   ok "$P-07 running slot would be the target -> base_unknown" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = base_unknown ]" "rc=$(rc) reason=$(reason)"
   newdev; grep -v '^rootfs_to_sha256' "$D/bundle/manifest.raucm" > "$D/m"; mv "$D/m" "$D/bundle/manifest.raucm"; runhook "$H" rootfs
   ok "$P-08 manifest without the target hash -> manifest_invalid" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs
+  ok "$P-12 the page cache is dropped before the read-back" "[ \$(rc) = 0 ] && [ \"\$(cat '$D/drop_caches')\" = 3 ]" "rc=$(rc) drop=$(cat "$D/drop_caches")"
+  newdev; cp "$D/rootfs.B" "$D/before"; runhook "$H" rootfs GA_DELTA_DROP_CACHES="$D/nodir/drop_caches"
+  ok "$P-12a cache cannot be dropped: refused (no_cache_drop) with the target untouched" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && cmp -s '$D/before' '$D/rootfs.B'" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs GA_DELTA_DROP_CACHES=/dev/full
+  ok "$P-12b dropping the cache FAILS after the write: refused, target not left looking valid" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && [ \"\$(head -c 4096 '$D/rootfs.B' | tr -d '\\000' | wc -c)\" = 0 ]" "rc=$(rc) reason=$(reason)"
   # 09: the bundle's own `hook` file is the hook under test; hook-full is the target's recorder
   newdev; : > "$D/hooklog"; cp "$H" "$D/bundle/hook"
   env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" RAUC_SLOT_CLASS=boot /bin/sh "$D/bundle/hook" slot-install >/dev/null 2>&1
@@ -284,6 +292,8 @@ mutant memcap       MUT-06 'ulimit -v "$MEM_KB"
       "$DECODER"' 'true
       "$DECODER"'
 mutant running-slot MUT-07 '[ "$src" != "$dev" ] ||' 'true ||'
+mutant cache-pre    MUT-12a '[ -w "$DROP_CACHES" ] ||' 'true ||'
+mutant cache-post   MUT-12b '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_rc=1' '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null'
 mutant dispatch     MUT-09 'rootfs|kernel) delta_install; exit 0 ;;' 'rootfs) delta_install; exit 0 ;;'
 
 echo

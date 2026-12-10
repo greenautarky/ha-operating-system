@@ -269,9 +269,9 @@ jobs:
         # memory cap, running-slot detection, dispatch to the target's own hook,
         # the generator's refusals, the static armv7 decoder under qemu-user
         # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
-        # it is missing), and five mutants of the live hook that must each turn
+        # it is missing), a page cache that cannot be dropped, and seven mutants of the live hook that must each turn
         # the named case red. The installer side (delta first, full fallback)
-        # is OTAR-D01..D09 in ota_resume above.
+        # is OTAR-D01..D15 in ota_resume above.
         timeout-minutes: 20
         run: |
           sudo apt-get update -qq

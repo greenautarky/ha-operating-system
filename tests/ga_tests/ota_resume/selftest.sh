@@ -101,8 +101,10 @@ MOLD='    if [ $(( $(uptime_s) - _run_start )) -ge "$DEADLINE_S" ]; then'
 MNEW='    if false; then'
 expect SELF-09 m-no-deadline "no per-run deadline" OTAR-16
 
-MOLD='ATTEMPT="$ATTEMPTS_USED"'
-MNEW='ATTEMPT=0'
+MOLD='ATTEMPT="$ATTEMPTS_USED"
+json_str'
+MNEW='ATTEMPT=0
+json_str'
 expect SELF-10 m-attempts-reset "the attempt count restarts on every run (endless retries across reboots)" OTAR-17
 
 MOLD='            write_status retrying "$(fsize "$PART")" "" "$FETCH_ERR" $((_now + _pause))
@@ -113,6 +115,59 @@ expect SELF-11 m-no-heartbeat "no status heartbeat during a backoff pause" OTAR-
 MOLD='( while :; do sleep "$HEARTBEAT_S"; write_status installing "$_isize" "$_isize"; done ) &'
 MNEW='( : ) &'
 expect SELF-12 m-no-install-heartbeat "no status heartbeat during rauc install" OTAR-19
+
+# ── the delta path (ADR-0056): the fallback itself, then the review's S1-S3 ──
+MOLD='        to_full "$_dr"
+        continue'
+MNEW='        exit 5'
+expect SELF-13 m-d-no-full-after-install "no full bundle after a refused delta install" OTAR-D03
+
+MOLD='        if [ "$PAYLOAD" = delta ]; then
+            case "$FETCH_ERR" in'
+MNEW='        if false; then
+            case "$FETCH_ERR" in'
+expect SELF-14 m-d-no-full-after-fetch "no full bundle after a failed delta fetch" OTAR-D02 OTAR-D05
+
+MOLD='"$_dr" "$DELTA_SHA" > "$DELTA_MARK"; }'
+MNEW='"$_dr" "$DELTA_SHA" > /dev/null; }'
+expect SELF-15 m-d-no-marker "the refusal of a delta not remembered" OTAR-D03b OTAR-D04
+
+MOLD='[ "$_frc" = 1 ] && [ "$PROBE_OK" = 0 ]'
+MNEW='false'
+expect SELF-16 m-d-probe-retries "a failing delta probe is retried with backoff before the full bundle" OTAR-D11
+
+MOLD='    [ "$_old" = "$PART" ] || [ "$_old" = "$FULL_BUNDLE.part" ]'
+MNEW='    [ "$_old" = "$FULL_BUNDLE.part" ]'
+expect SELF-17 m-d-partial-dropped "the delta partial deleted at the start of every run" OTAR-D12
+
+MOLD='[ "$PROBE_OK" = 0 ] && [ ! -s "$PART" ]'
+MNEW='[ "$PROBE_OK" = 0 ]'
+expect SELF-18 m-d-probe-drops-partial "one failed probe throws a delta partial away" OTAR-D12b
+
+MOLD='MAX_ATTEMPTS="$FULL_MAX_ATTEMPTS"; ATTEMPT="$ATTEMPTS_USED"'
+MNEW='MAX_ATTEMPTS="$FULL_MAX_ATTEMPTS"; ATTEMPT=0'
+expect SELF-19 m-d-full-limit-rearmed "the fallback re-arms the attempt limit of the full bundle" OTAR-D13
+
+MOLD='    DELTA_STATE="$1"'
+MNEW='    DELTA_STATE=""'
+expect SELF-20 m-d-decision-lost "the decision against the delta lost with a reboot" OTAR-D13b
+
+MOLD='ATTEMPT="${DELTA_STATE:-0}"; fi'
+MNEW='ATTEMPT=0; fi'
+expect SELF-21 m-d-delta-limit-rearmed "the delta attempts restart on every run" OTAR-D13c
+
+MOLD='        # release, which is not what a per-rc request asked for.
+        FALLBACK_URL=""'
+MNEW='        FALLBACK_URL=""; [ -z "$FULL_FALLBACK_URL" ] || FALLBACK_URL="${FULL_FALLBACK_URL%.raucb}$_sfx"'
+expect SELF-22 m-d-prod-delta "the prod slot delta taken for a per-rc request (another release)" OTAR-D14
+
+MOLD='        if [ "$(sed -n 2p "$DELTA_MARK" 2>/dev/null)" = "$_want" ]; then'
+MNEW='        if [ -s "$DELTA_MARK" ]; then'
+expect SELF-23 m-d-marker-by-name "a refusal sticks to the name, not to the refused file" OTAR-D15
+
+MOLD='        no_delta | previously_failed:* )'
+MNEW='        previously_failed:* )'
+expect SELF-24 m-d-no-delta-loud "a WARNING on every update without a delta" OTAR-D02b
 
 evaluate
 echo "--- ota_resume selftest: $pass passed, $fail failed ---"

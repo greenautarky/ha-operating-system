@@ -99,7 +99,9 @@ GA_RELEASE="${2:-}"
 regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
 # The accepted request (host-owned, root only): line 1 version, line 2
-# ga_release (may be empty), line 3 the fetch attempts used so far. Attempts,
+# ga_release (may be empty), line 3 the fetch attempts used for the full bundle,
+# line 4 the delta payload of this request: the attempts used for it, or - once
+# the request left the delta path - the reason why (ADR-0056). Attempts,
 # not a wall-clock time: a device that accepts a request before NTP has set the
 # clock would otherwise see its deadline expire the moment the clock jumps.
 # GA_OTA_STATE_DIR relocates it (host tests only).
@@ -110,6 +112,7 @@ STATUS_FILE="$GM_DATA_DIR/ga-rauc-install.status"
 # the phase is NOT a resumable download). GA_OTA_PHASE_FILE: host tests only.
 PHASE_FILE="${GA_OTA_PHASE_FILE:-/run/ga-rauc-install.phase}"
 ATTEMPTS_USED=""
+DELTA_STATE=""
 
 gm_request_pending() { [ -e "$REQUEST_FILE" ] || [ -L "$REQUEST_FILE" ]; }
 
@@ -119,6 +122,7 @@ if [ -z "$VERSION" ] && ! gm_request_pending && regular_file "$STATE_REQ"; then
     VERSION="$(sed -n 1p "$STATE_REQ" | head -c 64 | tr -d '[:space:]')"
     GA_RELEASE="$(sed -n 2p "$STATE_REQ" | head -c 64 | tr -d '[:space:]')"
     ATTEMPTS_USED="$(sed -n 3p "$STATE_REQ" | head -c 8 | tr -d '[:space:]')"
+    DELTA_STATE="$(sed -n 4p "$STATE_REQ" | head -c 64 | tr -cd 'a-z0-9_:')"
     echo "[ga-rauc-install] resuming accepted request VERSION='$VERSION' GA_RELEASE='${GA_RELEASE}' from $STATE_REQ"
 fi
 
@@ -191,10 +195,10 @@ fi
 case "$ATTEMPTS_USED" in
     "" | *[!0-9]* ) ATTEMPTS_USED=0 ;;
 esac
-# save_state <attempts used> — false when it could not be written
+# save_state <full attempts used> — false when it could not be written
 save_state() {
     mkdir -p "$STATE_DIR" && chmod 0700 "$STATE_DIR" \
-       && printf '%s\n%s\n%s\n' "$VERSION" "$GA_RELEASE" "$1" > "$STATE_REQ.tmp" \
+       && printf '%s\n%s\n%s\n%s\n' "$VERSION" "$GA_RELEASE" "$1" "$DELTA_STATE" > "$STATE_REQ.tmp" \
        && mv -f "$STATE_REQ.tmp" "$STATE_REQ"
 }
 if ! save_state "$ATTEMPTS_USED" 2>/dev/null; then
@@ -419,8 +423,11 @@ SIDECAR="$PART.sidecar"      # the sidecar of the current attempt
 # and the FULL bundle stays the fallback, in the same run, for ANY failure: no
 # delta staged, delta fetch failed, the bundle refused, or the install hook
 # refusing (wrong base, corrupt patch, decoder trouble). The hook writes its
-# reason code to $DELTA_REASON_FILE. A delta the hook refused is not tried again
-# for this (version, release, running release): a marker in $STATE_DIR.
+# reason code to $DELTA_REASON_FILE. A delta FILE the hook refused is not tried
+# again: a marker in $STATE_DIR holds the reason and the file's sha256, so a
+# corrected delta under the same name is tried. The probe (the delta's sidecar)
+# gets ONE try: whatever is wrong with it, the full bundle must not wait for it.
+# Only a delta whose download has begun is retried (and resumed after a reboot).
 # GA_OTA_DELTA=0 switches the delta path off. What was installed and why a
 # fallback happened goes to ga-rauc-install.delta.json next to the status file.
 FULL_PRIMARY_URL="$PRIMARY_URL"; FULL_FALLBACK_URL="$FALLBACK_URL"
@@ -430,6 +437,8 @@ DELTA_INFO_FILE="$GM_DATA_DIR/ga-rauc-install.delta.json"
 RELEASE_FILE="${GA_RELEASE_FILE:-/etc/ga-release}"
 PAYLOAD=full
 DELTA_REASON=""
+DELTA_SHA=""                 # sha256 of the delta fetched in this run (its sidecar)
+PROBE_OK=0                   # 1 = this attempt got a valid sidecar
 RUNNING_RELEASE=""
 if regular_file "$RELEASE_FILE"; then
     RUNNING_RELEASE="$(head -n 1 "$RELEASE_FILE" | head -c 64 | tr -d '[:space:]')"
@@ -452,7 +461,9 @@ set_payload() {
     if [ "$1" = delta ]; then
         _sfx=".delta-from-${RUNNING_RELEASE}.raucb"
         PRIMARY_URL="${FULL_PRIMARY_URL%.raucb}$_sfx"
-        FALLBACK_URL=""; [ -z "$FULL_FALLBACK_URL" ] || FALLBACK_URL="${FULL_FALLBACK_URL%.raucb}$_sfx"
+        # No second slot for a delta: the prod slot's delta builds the PROD
+        # release, which is not what a per-rc request asked for.
+        FALLBACK_URL=""
         BUNDLE_NAME="${FULL_BUNDLE_NAME%.raucb}$_sfx"
         BUNDLE="$STAGING_DIR/ga-rauc-install-${VERSION}.delta.raucb"
     else
@@ -462,22 +473,23 @@ set_payload() {
     PART="$BUNDLE.part"; PART_SHA="$PART.sha256"; PART_ETAG="$PART.etag"
     PART_HDR="$PART.hdr"; PART_CODE="$PART.code"; SIDECAR="$PART.sidecar"
 }
-# to_full <reason> — leave the delta path: loud, recorded, the full bundle next
+# to_full <reason> — leave the delta path for this request: recorded, loud when
+# something went wrong, the full bundle next with ITS attempt count (a reboot
+# must not re-arm the limit of the full download).
 to_full() {
     DELTA_REASON="$1"
-    echo "[ga-rauc-install] WARNING: DELTA FALLBACK ($1) - installing the FULL bundle instead" >&2
+    case "$1" in
+        no_delta | previously_failed:* )  # the normal case / already reported when it happened
+            echo "[ga-rauc-install] no usable delta for $RUNNING_RELEASE ($1) - the full bundle" ;;
+        * ) echo "[ga-rauc-install] WARNING: DELTA FALLBACK ($1) - installing the FULL bundle instead" >&2 ;;
+    esac
     rm -f "$BUNDLE" "$PART" "$PART_SHA" "$PART_ETAG" "$PART_HDR" "$PART_CODE" "$SIDECAR"
     set_payload full
-    MAX_ATTEMPTS="$FULL_MAX_ATTEMPTS"; ATTEMPT=0
+    MAX_ATTEMPTS="$FULL_MAX_ATTEMPTS"; ATTEMPT="$ATTEMPTS_USED"
+    DELTA_STATE="$1"
+    save_state "$ATTEMPTS_USED" 2>/dev/null || true
     write_delta_info
 }
-
-# A newer request replaces an older one: partials of other versions only
-# take space on the data partition.
-for _old in "$STAGING_DIR"/ga-rauc-install-*.raucb.part; do
-    [ -e "$_old" ] || continue
-    [ "$_old" = "$PART" ] || rm -f "$_old" "$_old".sha256 "$_old".etag "$_old".hdr "$_old".code "$_old".sidecar
-done
 
 # ── fetch tuning (GA_OTA_*: host tests and operator debug only) ────────────
 # num_or <value> <default> <name> — a non-number is announced, never used.
@@ -506,16 +518,30 @@ write_status queued
 FULL_MAX_ATTEMPTS="$MAX_ATTEMPTS"
 if [ "${GA_OTA_DELTA:-1}" = 0 ]; then DELTA_REASON=disabled
 elif [ -z "$RUNNING_RELEASE" ]; then DELTA_REASON=running_release_unknown
-elif [ -e "$DELTA_MARK" ]; then DELTA_REASON="previously_failed:$(head -c 40 "$DELTA_MARK" 2>/dev/null | tr -cd 'a-z_')"
+elif [ -n "$(printf '%s' "$DELTA_STATE" | tr -d '0-9')" ]; then DELTA_REASON="$DELTA_STATE"  # decided before a reboot
 else
     DELTA_MAX="$(num_or "${GA_OTA_DELTA_ATTEMPTS:-}" 6 GA_OTA_DELTA_ATTEMPTS)"
     [ "$DELTA_MAX" -ge 1 ] || DELTA_MAX=1
     [ "$DELTA_MAX" -le "$MAX_ATTEMPTS" ] || DELTA_MAX="$MAX_ATTEMPTS"
-    set_payload delta; MAX_ATTEMPTS="$DELTA_MAX"
+    if [ "${DELTA_STATE:-0}" -ge "$DELTA_MAX" ]; then DELTA_REASON=fetch_failed
+    else set_payload delta; MAX_ATTEMPTS="$DELTA_MAX"; ATTEMPT="${DELTA_STATE:-0}"; fi
 fi
 [ "$PAYLOAD" = delta ] || echo "[ga-rauc-install] delta path off: $DELTA_REASON"
 write_delta_info
 [ "$STATUS_EVERY_S" -ge 1 ] || STATUS_EVERY_S=1
+
+# A newer request replaces an older one: partials of other versions only take
+# space on the data partition. This version's full partial always stays, its
+# delta partial while the delta is the payload. Refusal markers of other
+# updates (version, release or running release) are stale as well.
+for _old in "$STAGING_DIR"/ga-rauc-install-*.raucb.part; do
+    [ -e "$_old" ] || continue
+    [ "$_old" = "$PART" ] || [ "$_old" = "$FULL_BUNDLE.part" ] || \
+        rm -f "$_old" "$_old".sha256 "$_old".etag "$_old".hdr "$_old".code "$_old".sidecar
+done
+for _old in "$STATE_DIR"/delta-failed.*; do
+    [ "$_old" = "$DELTA_MARK" ] || rm -f "$_old"
+done
 
 fsize() { stat -c %s "$1" 2>/dev/null || echo 0; }
 
@@ -554,6 +580,7 @@ fetch_sidecar() {
 # 1 = transient (retry), 2 = permanent (give up). Sets FETCH_ERR.
 FETCH_ERR=""
 attempt_fetch() {
+    PROBE_OK=0
     if ! pin_endpoint; then
         FETCH_ERR="no pinned OTA endpoint"
         return 1
@@ -586,6 +613,14 @@ attempt_fetch() {
     if ! printf '%s' "$_want" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || [ "$_name" != "$BUNDLE_NAME" ]; then
         FETCH_ERR="sidecar $URL.sha256 is malformed or names '$_name', not $BUNDLE_NAME"
         return 1
+    fi
+    PROBE_OK=1
+    if [ "$PAYLOAD" = delta ]; then
+        DELTA_SHA="$_want"
+        if [ "$(sed -n 2p "$DELTA_MARK" 2>/dev/null)" = "$_want" ]; then
+            FETCH_ERR="previously_failed:$(sed -n 1p "$DELTA_MARK" | head -c 40 | tr -cd 'a-z_')"
+            return 2
+        fi
     fi
 
     # A partial that belongs to another build of this slot starts over.
@@ -678,10 +713,16 @@ _run_start="$(uptime_s)"
 while :; do
     supersede_if_requested
     ATTEMPT=$((ATTEMPT + 1))
-    save_state "$ATTEMPT" 2>/dev/null || true
+    if [ "$PAYLOAD" = delta ]; then DELTA_STATE="$ATTEMPT"; else ATTEMPTS_USED="$ATTEMPT"; fi
+    save_state "$ATTEMPTS_USED" 2>/dev/null || true
     _frc=0
     attempt_fetch || _frc=$?
     [ "$_frc" = 0 ] && break
+    if [ "$PAYLOAD" = delta ] && [ "$_frc" = 1 ] && [ "$PROBE_OK" = 0 ] && [ ! -s "$PART" ]; then
+        echo "[ga-rauc-install] delta probe failed: $FETCH_ERR" >&2
+        to_full probe_failed
+        continue 2
+    fi
     _now="$(date +%s)"
     if [ $(( $(uptime_s) - _run_start )) -ge "$DEADLINE_S" ]; then
         FETCH_ERR="$FETCH_ERR (deadline of ${DEADLINE_S}s for this run reached)"
@@ -689,7 +730,11 @@ while :; do
     fi
     if [ "$_frc" = 2 ] || [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
         if [ "$PAYLOAD" = delta ]; then
-            case "$FETCH_ERR" in "not staged:"*) to_full no_delta ;; *) to_full fetch_failed ;; esac
+            case "$FETCH_ERR" in
+                "not staged:"* ) to_full no_delta ;;
+                previously_failed:* ) to_full "${FETCH_ERR%% *}" ;;
+                * ) to_full fetch_failed ;;
+            esac
             continue 2
         fi
         write_status failed "$(fsize "$PART")" "" "$FETCH_ERR"
@@ -753,7 +798,7 @@ if ! rauc install "$BUNDLE"; then
         _dr="$(head -c 40 "$DELTA_REASON_FILE" 2>/dev/null | tr -cd 'a-z_')"
         [ -n "$_dr" ] || _dr=rauc_install_failed
         echo "[ga-rauc-install] delta install failed: $_dr" >&2
-        { mkdir -p "$STATE_DIR" && printf '%s\n' "$_dr" > "$DELTA_MARK"; } 2>/dev/null || true
+        { mkdir -p "$STATE_DIR" && printf '%s\n%s\n' "$_dr" "$DELTA_SHA" > "$DELTA_MARK"; } 2>/dev/null || true
         to_full "$_dr"
         continue
     fi
@@ -766,9 +811,12 @@ fi
 
 stop_heartbeat
 write_delta_info
+_pl="$PAYLOAD payload"
+case "$DELTA_REASON" in "" | no_delta ) ;; * ) _pl="$_pl, delta fallback: $DELTA_REASON" ;; esac
+[ "$PAYLOAD" != delta ] || rm -f "$DELTA_MARK"
 # WARNING level on purpose (Odoo #2230): this is the REBOOT REASON of an update, and the
 # host/kernel trail keeps only priority <= warning.
-echo "<4>[ga-rauc-install] REBOOT REASON: RAUC install OK ($PAYLOAD payload${DELTA_REASON:+, delta fallback: $DELTA_REASON}) - scheduling reboot in 5s"
+echo "<4>[ga-rauc-install] REBOOT REASON: RAUC install OK ($_pl) - scheduling reboot in 5s"
 rm -f "$BUNDLE"
 write_status rebooting
 clear_state
