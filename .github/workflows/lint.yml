@@ -736,6 +736,14 @@ jobs:
         # command; a committed must-fail fixture (the pre-#2187 QCFG writes)
         # proves the guard can go red.
         run: sh tests/ga_tests/lte_rat/test.sh
+      - name: power_loss - the DSGW-210 shuts down when input power is lost (Odoo #2274)
+        # Live dsgw210-power-loss with stub LED/systemctl and fed charger readings,
+        # in sh and in busybox sh; seven mutants must each break their own case.
+        # Plus the LED daemon's host unit test (mock I2C), which had no CI run.
+        run: |
+          sh tests/ga_tests/power_loss/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/power_loss/test.sh
+          make -C buildroot-dsgw210/package/dsgw210-led/src test
 
       - name: build tests - per-board skips (table held to the live runner)
         # tests/ga_tests/build_board_skips.tsv turns a FAIL into a SKIP with a

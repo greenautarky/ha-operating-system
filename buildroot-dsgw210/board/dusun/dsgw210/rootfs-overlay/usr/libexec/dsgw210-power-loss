@@ -1,0 +1,64 @@
+#!/bin/sh
+# dsgw210-power-loss - input power lost = shut down at once (Odoo #2274, decision 2026-12-10).
+#
+# The battery is only a short buffer: a unit with a battery behaves like one without.
+#   power lost      -> LED solid red, emergency shutdown, the kernel switches the battery
+#                      off (bq25890 patch 0008), LED dark = unit is off
+#   power returns   -> the unit starts by itself; if it returns during the shutdown, the
+#                      kernel restarts instead (power_loss_shutdown below)
+# A unit without a battery never gets here: it is dead before the first reading.
+#
+# Emergency shutdown: a normal one waits for every service and took 85-95 s on DUT2. Here
+# nothing is waited for: the kernel syncs all filesystems and makes them read-only while the
+# programs still run, then powers off. Programs see what they would see without a battery;
+# what the battery buys is a filesystem that is never cut off in the middle of a write.
+#
+# Polls instead of waiting for a uevent: a missed event would drain the battery.
+# The loss must be seen CONFIRM times in a row, so a glitch of the supply does nothing.
+# An unreadable state is never taken as a loss. Paths are overridable for the host test
+# tests/ga_tests/power_loss/test.sh.
+set -u
+ONLINE="${DSGW_PL_ONLINE:-/sys/class/power_supply/bq25890-charger-0/online}"
+PARAM="${DSGW_PL_PARAM:-/sys/module/bq25890_charger/parameters/power_loss_shutdown}"
+SLEEP="${DSGW_PL_SLEEP:-sleep}"
+SYSRQ="${DSGW_PL_SYSRQ:-/proc/sysrq-trigger}"
+MOUNTS="${DSGW_PL_MOUNTS:-/proc/mounts}"
+CONFIRM=2
+
+log() { echo "<$1>dsgw210-power-loss: $2"; }
+
+lost=0; blind=0
+while :; do
+	state=""
+	read -r state 2>/dev/null < "$ONLINE" || state=""
+	case "$state" in
+	0)	lost=$((lost + 1)) ;;
+	1)	lost=0 ;;
+	*)	lost=0
+		[ "$blind" = 1 ] || log 3 "cannot read $ONLINE - a power loss is NOT detected"
+		blind=1 ;;
+	esac
+	if [ -n "$state" ] && [ "$blind" = 1 ]; then
+		blind=0; log 5 "charger state readable again"
+	fi
+	[ "$lost" -ge "$CONFIRM" ] && break
+	"$SLEEP" 1
+done
+
+log 4 "input power lost - shutting down"
+# None of these may stop the shutdown.
+timeout 2 dsgw-led hold "Solid Red" || log 3 "LED not set"
+echo 1 > "$PARAM" || log 3 "cannot set $PARAM - if power returns during the shutdown, the unit stays off"
+# Its ExecStop removes the marker; skipped, the next boot would report a crash.
+timeout 3 systemctl stop ga-crash-marker.service || log 4 "crash marker still set"
+# s = sync, u = all filesystems read-only. u runs in the background: wait for the data partition.
+echo s > "$SYSRQ" && echo u > "$SYSRQ" || log 3 "sysrq failed"
+n=0
+while [ "$n" -lt 25 ] && ! grep -qE '^[^ ]+ /mnt/data ext4 ro[ ,]' "$MOUNTS"; do
+	n=$((n + 1)); "$SLEEP" 0.2
+done
+[ "$n" -lt 25 ] || log 3 "/mnt/data is still writable after 5 s, powering off anyway"
+# Twice --force: straight to the kernel, no service is stopped.
+systemctl poweroff --force --force || systemctl poweroff || { log 2 "poweroff FAILED"; exit 1; }
+# Stay active until the end: an exit would restart the loop.
+while :; do "$SLEEP" 60; done
