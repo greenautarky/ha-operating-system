@@ -2,7 +2,7 @@
 # Self-test for scripts/check-pin-parity.sh (the LIVE script) over copies of the LIVE pin
 # files. A "release" tree is a copy of the live files; "here" is a second copy that is then
 # mutated one pin at a time.
-#   must-pass: identical trees; here HIGHER than the release (release hold / older marker);
+#   must-pass: two equal trees; here HIGHER than the release (release hold / older marker);
 #              a release add-on pin lower than here (deliberate ga_manager hold)
 #   must-fail: docker floor, a floor gate MIN_*, go floor, Core pin, Supervisor pin, DSGW Core pin,
 #              an add-on version each lower here than on the release tree
