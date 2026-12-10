@@ -72,3 +72,20 @@ paths = ['''^buildroot-external/package/telegraf/telegraf\.conf$''']
 # Both conditions must hold before a finding is suppressed, so a NEW secret in
 # this same file — or this same commit touching another file — still fails.
 condition = "AND"
+
+[[allowlists]]
+description = """
+NOT a credential: false positive of the upstream generic-api-key rule. The
+variable GA_GATE_VCCIO5_KEYS holds two FIELD NAMES of the release-gate record
+(vccio5_fresh_sd, vccio5_ota_keeps_1v8); the rule fires on "KEYS=" followed by
+an identifier. Nothing to revoke, so rules 1 and 2 above do not apply; rule 3
+does, and the entry is pinned to the one commit and the two files. The commit
+is not on master: it sits on an old feature branch, and the push scan covers all
+branches (--log-opts=--all), so every master run was red on it since 2026-11-23.
+"""
+commits = ["07a21440d038c0dd95564eb064db36cd29480980"]
+paths = [
+  '''^scripts/lib/release-gate\.sh$''',
+  '''^tests/gates/release_evidence/selftest\.sh$''',
+]
+condition = "AND"
