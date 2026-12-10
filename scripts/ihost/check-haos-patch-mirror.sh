@@ -8,7 +8,7 @@
 # ha-operating-system 43cdc2283, where it builds the fielded iHost).
 #
 # docker-engine/ is a second real dir: the GA container floor
-# (buildroot-external/container-floor.mk) builds docker-engine 29.8.2, and
+# (buildroot-external/container-floor.mk) builds docker-engine 29.9.3, and
 # HAOS 18.3's bridge-subnet patch for 29.7.2 did not apply there. HAOS 18.4
 # ships docker-engine 29.8.2 itself and rebased the patch to it, so the dir now
 # holds a byte-identical copy of HAOS 18.4's patch (verified to apply with no
@@ -62,4 +62,4 @@ for m in "$MIR"/*; do
     [ -e "$UP/$(basename "$m")" ] || fail "$m mirrors a HAOS patch dir that no longer exists"
 done
 [ "$n" -gt 0 ] || fail "found zero HAOS patch dirs"
-echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the 29.8.2 rebase)"
+echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the 29.9.3 floor, rebase of 29.8.2)"
