@@ -719,6 +719,10 @@ jobs:
         # board files existed (10 of 23 cases flip).
         run: sh tests/ga_tests/board_conf/test.sh
 
+      - name: firewall_lan_scan - LAN-side open ports vs the pinned per-board list (Odoo #2193)
+        # Judges nmap -oG output: a real DSGW scan must pass; an extra open port,
+        # reject-instead-of-drop, a partial scan and an empty scan must not.
+        run: sh tests/ga_tests/firewall_lan_scan/test.sh
       - name: board components - components_<board> staged on that board only
         # Runs the live sync-components.sh / ga_build pre-flight / build-test
         # image check against a fixture repo (Odoo #2187). Needs yq (runner
@@ -929,6 +933,11 @@ jobs:
       # Fixtures: tests/gates/pstore_ramoops/{must-fail,must-pass}.
       - name: pstore/ramoops region + built-in driver + hang panic + collector (both boards)
         run: bash tests/gates/pstore_ramoops/selftest.sh
+
+      # The DSGW-210 power button is a UI confirmation key (Odoo #1138): right pin, and a
+      # key code systemd-logind does not act on. 7 cases on the live device tree, 5 mutants.
+      - name: DSGW-210 power button - readable, never powers the device off
+        run: bash tests/gates/dsgw_power_button/selftest.sh
 
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
