@@ -1,0 +1,2 @@
+{"ts": "2026-12-08T09:14:01.000000Z", "level": "INFO", "logger": "ga_manager.workers.profile_apply", "msg": "profile-apply: 3 valve(s) found for building profile winter"}
+{"ts": "2026-12-08T09:14:02.000000Z", "level": "INFO", "logger": "ga_manager.workers.profile_apply", "msg": "profile-apply: 0x0cae5ffffeab11e6 <- {'current_heating_setpoint': 21.5}"}
