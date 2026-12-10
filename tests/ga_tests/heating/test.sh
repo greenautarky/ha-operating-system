@@ -420,11 +420,9 @@ fi
 # or system_mode. `frost_protection_temperature` is NOT matched: that one field IS the
 # carve-out, from any add-on.
 #
-# `system_mode` stays red. ADR-0053 §13.11.1 says it is deliberately no longer policed;
-# Thomas' relayed decision (ga_manager#403, 2026-12-08) says only "HEAT-05 is narrowed
-# to the plan setpoint fields" and does not mention giving up system_mode. ga_manager
-# does not write it, so keeping it costs nothing and loses no coverage. Dropping it is
-# one token here ('|system_mode') once the decision is explicit.
+# `system_mode` stays red, from any add-on (Thomas' decision, 2026-12-10). ga_manager
+# does not write it, so keeping it loses nothing, and the match is by field, so the
+# frost-floor carve-out is not affected. Do not drop it to "simplify" the pattern.
 #
 # What was inspected is stated per add-on (lines, write lines, writes). Not silent:
 #   * ga_hmvapp_addon / ga_default_addon absent = PASS saying so (ADR-0021 allows the

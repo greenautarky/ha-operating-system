@@ -35,8 +35,8 @@ z2m / mosquitto / add-on container logs.
   `occupied_heating_setpoint`, `current_heating_setpoint` or `system_mode`.
   Green on `frost_protection_temperature` alone — the one field ADR-0021's
   amendment of 2026-12-08 (ADR-0053 §13.11.1) lets ga_manager write; the field is
-  the licence, not the sender. `system_mode` stays red: ga_manager does not write
-  it, and the relayed decision does not say it is given up (see the PR text).
+  the licence, not the sender. `system_mode` stays red for every add-on
+  (Thomas' decision, 2026-12-10): ga_manager does not write it, so nothing is lost.
   Reported per add-on: lines, write lines, writes. Absent hmvapp/default_addon =
   PASS saying so; absent `ga_manager`, an unreadable log, or nothing inspected =
   FAIL (cannot inspect is not clean).
@@ -87,5 +87,19 @@ STATEFUL Core (`GA_HEAT_LIVE`: service calls change what the next read returns,
 a valve write turns an `auto` room manual, `late-echo` re-manuals it once after a
 restore, `hvac-refused` makes `set_hvac_mode` fail), and the selftest checks
 where the rooms END plus three mutations of `room_modes.sh` (no restore, hard
-`auto`, one-shot without re-check), each of which must turn HEAT-12 red. CI runs it on every PR (lint.yml, step
+`auto`, one-shot without re-check), each of which must turn HEAT-12 red.
+
+HEAT-05's carve-out is proven the same way, since a check that only ever goes
+green proves nothing: a plan setpoint, a current setpoint or `system_mode`
+written by ga_manager must be RED, the frost floor alone from the same sender
+GREEN, and the original hmvapp setpoint case stays RED. Every fixture also
+asserts the coverage line, so a green over zero inspected write lines cannot
+pass for a carve-out. Mutations of `test.sh` back them: dropping the matched
+keys, dropping `ga_manager` from the inspected slugs, or removing the ga_manager
+write-line shape must turn a must-fail fixture GREEN; putting
+`frost_protection_temperature` back among the matched keys must turn the
+frost-floor fixture RED. (Wording taken over from ha-operating-system#1264,
+Ahmad.)
+
+CI runs it on every PR (lint.yml, step
 "Heating suite selftest", next to provisioning/selftest.sh).
