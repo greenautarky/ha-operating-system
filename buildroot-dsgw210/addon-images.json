@@ -18,9 +18,9 @@
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.284.2",
+      "version": "0.285.0",
       "store_ahead": {
-        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.285.0 = 0.284.2 plus the GA frontend theme as desired state (ga_manager #449, ADR-0057: green bar #406C4D, a modes block so dark mode stays dark, white active tab; one Core restart on the first sweep; off switch theme.enabled=false; the tab fill needs ga-frontend-bundle >= 1.30.0 and is inert without it). PREVIOUS 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
         "until": "2026-12-18"
       }
     },
