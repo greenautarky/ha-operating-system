@@ -910,6 +910,11 @@ jobs:
       - name: pstore/ramoops region + built-in driver + hang panic + collector (both boards)
         run: bash tests/gates/pstore_ramoops/selftest.sh
 
+      # The DSGW-210 power button is a UI confirmation key (Odoo #1138): right pin, and a
+      # key code systemd-logind does not act on. 7 cases on the live device tree, 5 mutants.
+      - name: DSGW-210 power button - readable, never powers the device off
+        run: bash tests/gates/dsgw_power_button/selftest.sh
+
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
       # Odoo #1720). Scans the LIVE device-side tree (rootfs overlays + installed package
