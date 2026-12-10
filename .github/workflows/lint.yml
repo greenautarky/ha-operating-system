@@ -253,14 +253,41 @@ jobs:
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ota_resume/test.sh
 
       - name: ota_resume selftest — every guard goes red on its own defect
-        # Ten mutants of the LIVE installer (fallback on any error, no resume,
+        # Mutants of the LIVE installer (fallback on any error, no resume,
         # no sha256 check, request not persisted, a renamed status key, no
         # stall detection, no supersede, a stale partial kept after a refused
-        # resume, no per-run deadline, attempts reset per run); each must turn
+        # resume, no per-run deadline, attempts reset per run, no heartbeat,
+        # and for the delta path: no full bundle after a failed delta, the
+        # refusal not remembered or tied to the name, the probe retried, its
+        # partial or its decision lost, the prod slot's delta); each must turn
         # exactly the named check red. A mutation
         # target no longer in the script fails the step (rule 51).
         timeout-minutes: 20
         run: sh tests/ga_tests/ota_resume/selftest.sh
+
+      - name: ota_delta - OS delta bundle generator + install hook (ADR-0056)
+        # Real rauc (signed verity bundles), unsquashfs, xdelta3; the hook runs
+        # with the RAUC slot-hook environment on file "devices". Covers: a
+        # byte-exact apply, a wrong source, a corrupted/truncated patch, the
+        # memory cap, running-slot detection, dispatch to the target's own hook,
+        # the generator's refusals, the static armv7 decoder under qemu-user
+        # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
+        # it is missing), a page cache that cannot be dropped, and seven mutants of the live hook that must each turn
+        # the named case red. The installer side (delta first, full fallback)
+        # is OTAR-D01..D15 in ota_resume above.
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update -qq
+          # ubuntu-latest (26.04) has no qemu-user-static candidate any more: qemu-user carries the
+          # armv7 emulator. The test looks for the qemu-arm-static NAME, so provide it if the package
+          # only ships qemu-arm; then fail loudly if neither exists (no silent SKIP of OTD-11).
+          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user openssl
+          if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
+          fi
+          command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
+          scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
+          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 bash tests/ga_tests/ota_delta/test.sh
 
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and

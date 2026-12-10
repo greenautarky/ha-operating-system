@@ -1,0 +1,138 @@
+#!/bin/sh
+# rauc-hook-delta — the `hook` of a GA OS DELTA bundle (ADR-0056).
+#
+# The bundle's rootfs and kernel images are xdelta3 patches against the RUNNING
+# slots. For those two slot classes RAUC runs this script as the `install` hook
+# (RAUC writes nothing itself); everything else - install-check (vccio5 pin),
+# boot, spl - is handed unchanged to `hook-full`, the very hook of the full
+# bundle of the same release, shipped next to this file.
+#
+# Per image, in this order, and every step is a hard gate:
+#   1. find the running slot of this class (system.conf + rauc.slot= on the
+#      kernel command line); refuse if it is the target itself
+#   2. sha256 over the first <from_size> bytes of it == the manifest's from_sha256
+#      (the partition is larger than the image: never hash the partition)
+#   3. xdelta3 -d under a memory cap, output written to the target slot
+#   4. flush, drop caches, read back <to_size> bytes of the target,
+#      sha256 == the manifest's to_sha256. Caches that cannot be dropped refuse:
+#      the hash would then prove the page cache, not the medium. Checked before
+#      the write, so that refusal leaves the target as it was.
+# The decoder's exit code is logged, never the verdict: only the read-back hash is.
+#
+# Any failure: the reason code goes to $GA_DELTA_REASON_FILE (read by
+# ga-rauc-install, which then installs the FULL bundle), the human-readable cause
+# is the LAST line on stderr (RAUC prints it), exit 12. Once writing has begun the
+# target's first 4 KiB are zeroed (no erofs magic / kernel header) - on top of
+# RAUC, which marked the kernel slot non-bootable before any slot was touched and
+# marks it bootable only after every image installed (rauc 1.13 install.c
+# launch_and_wait_default_handler; a failed hook leaves it bad).
+#
+# Reason codes: manifest_invalid no_decoder no_memcap base_unknown base_mismatch
+#               no_cache_drop decode_failed target_mismatch write_failed
+#
+# GA_DELTA_* variables relocate files / tune limits (host tests only).
+
+DIR="$(dirname "$0")"
+FULL_HOOK="${GA_DELTA_FULL_HOOK:-$DIR/hook-full}"
+REASON_FILE="${GA_DELTA_REASON_FILE:-/run/ga-ota-delta/reason}"
+SYSTEM_CONF="${GA_DELTA_SYSTEM_CONF:-/etc/rauc/system.conf}"
+CMDLINE="${GA_DELTA_CMDLINE:-/proc/cmdline}"
+MEM_KB="${GA_DELTA_MEM_KB:-262144}"          # ulimit -v for the decoder (address space)
+WINDOW="${GA_DELTA_WINDOW:-16777216}"        # xdelta3 -B: must equal the encoder's
+BS="${GA_DELTA_BS:-1048576}"
+DROP_CACHES="${GA_DELTA_DROP_CACHES:-/proc/sys/vm/drop_caches}"
+
+refuse() {  # <reason> <message>
+    mkdir -p "$(dirname "$REASON_FILE")" 2>/dev/null
+    printf '%s\n' "$1" > "$REASON_FILE" 2>/dev/null
+    echo "GA delta: ${RAUC_SLOT_CLASS:-?}: REFUSED ($1)" >&2
+    echo "GA delta refused ($1): $2" >&2
+    exit 12
+}
+
+# mf_get <key> — a value from [meta.ga-delta] of the bundle's signed manifest
+mf_get() {
+    awk -v k="$1" '
+        /^\[/ { in_g = ($0 == "[meta.ga-delta]"); next }
+        in_g { i = index($0, "="); if (i && substr($0, 1, i - 1) == k) { print substr($0, i + 1); exit } }
+    ' "$MANIFEST" | tr -d '\r'
+}
+is_num() { case "$1" in "" | *[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+is_sha() { printf '%s' "$1" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'; }
+
+# slot_hash <device> <bytes> — sha256 of the first <bytes> bytes
+slot_hash() { head -c "$2" "$1" 2>/dev/null | sha256sum | awk '{ print $1 }'; }
+
+# running_device <class> — the device of the slot of <class> that is booted
+running_device() {
+    _booted="$(tr ' ' '\n' < "$CMDLINE" 2>/dev/null | sed -n 's/^rauc\.slot=//p' | tail -n 1)"
+    [ -n "$_booted" ] || return 1
+    awk -v cls="$1" -v booted="$_booted" '
+        function flush() { if (name != "") { dev[name] = d; bn[name] = b; par[name] = p } }
+        /^\[slot\./ { flush(); name = $0; sub(/^\[slot\./, "", name); sub(/\].*$/, "", name); d = ""; b = ""; p = ""; next }
+        /^\[/ { flush(); name = ""; next }
+        name != "" { i = index($0, "="); if (!i) next; k = substr($0, 1, i - 1); v = substr($0, i + 1)
+                     gsub(/[ \t\r]/, "", v); gsub(/[ \t]/, "", k)
+                     if (k == "device") d = v; else if (k == "bootname") b = v; else if (k == "parent") p = v }
+        END { flush()
+              for (n in dev) { split(n, a, "."); if (a[1] != cls) continue
+                  x = bn[n]; if (x == "" && par[n] != "") x = bn[par[n]]
+                  if (x == booted) { print dev[n]; found++ } }
+              exit (found == 1 ? 0 : 1) }
+    ' "$SYSTEM_CONF"
+}
+
+delta_install() {
+    cls="$RAUC_SLOT_CLASS"; patch="$RAUC_IMAGE_NAME"; dev="$RAUC_SLOT_DEVICE"
+    MANIFEST="${GA_DELTA_MANIFEST:-$(dirname "$patch")/manifest.raucm}"
+    [ -r "$MANIFEST" ] && [ -f "$patch" ] && [ -n "$dev" ] || refuse manifest_invalid "no manifest/patch/target for class '$cls'"
+    from_size="$(mf_get "${cls}_from_size")";   to_size="$(mf_get "${cls}_to_size")"
+    from_sha="$(mf_get "${cls}_from_sha256")";  to_sha="$(mf_get "${cls}_to_sha256")"
+    is_num "$from_size" && is_num "$to_size" && is_sha "$from_sha" && is_sha "$to_sha" \
+        || refuse manifest_invalid "[meta.ga-delta] ${cls}_* keys missing or malformed"
+
+    DECODER="${GA_DELTA_DECODER:-$DIR/xdelta3}"
+    if [ ! -x "$DECODER" ] && command -v xdelta3 >/dev/null 2>&1; then DECODER="$(command -v xdelta3)"; fi
+    [ -x "$DECODER" ] || refuse no_decoder "no xdelta3 in the bundle or on the host"
+
+    # shellcheck disable=SC3045  # ulimit -v: busybox ash and dash have it
+    ( ulimit -v "$MEM_KB" ) 2>/dev/null || refuse no_memcap "cannot enforce the decoder memory cap (ulimit -v $MEM_KB)"
+    [ -w "$DROP_CACHES" ] || refuse no_cache_drop "$DROP_CACHES is not writable: the read-back would not prove the medium"
+    src="$(running_device "$cls")" || refuse base_unknown "cannot tell the running $cls slot (system.conf / rauc.slot=)"
+    [ "$src" != "$dev" ] || refuse base_unknown "running $cls slot is the install target ($dev)"
+    have="$(slot_hash "$src" "$from_size")"
+    [ "$have" = "$from_sha" ] || refuse base_mismatch "running $cls slot $src: sha256 over $from_size bytes is ${have:-unreadable}, expected $from_sha"
+    echo "GA delta: $cls base verified ($from_size bytes of $src)"
+
+    rcf="$(mktemp "${TMPDIR:-/tmp}/ga-delta-rc.XXXXXX")" || refuse write_failed "no temp file"
+    # the decoder runs under a hard address-space cap; its status goes to $rcf
+    # shellcheck disable=SC3045
+    ( ulimit -v "$MEM_KB"
+      "$DECODER" -d -c -B "$WINDOW" -s "$src" "$patch"; echo $? > "$rcf" ) \
+      | dd of="$dev" bs="$BS" conv=fsync,notrunc 2>/dev/null
+    dd_rc=$?
+    dec_rc="$(cat "$rcf" 2>/dev/null)"; rm -f "$rcf"
+    echo "GA delta: $cls decoder exit ${dec_rc:-?}, dd exit $dd_rc (logged, not the verdict)"
+    sync
+    cache_rc=0
+    { echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_rc=1
+    got="$(slot_hash "$dev" "$to_size")"
+    if [ "$got" != "$to_sha" ] || [ "$cache_rc" != 0 ]; then
+        dd if=/dev/zero of="$dev" bs=4096 count=1 conv=fsync 2>/dev/null
+        if [ "${dec_rc:-1}" != 0 ]; then refuse decode_failed "xdelta3 exit ${dec_rc:-?}, target not written correctly"
+        elif [ "$dd_rc" != 0 ]; then refuse write_failed "dd exit $dd_rc writing $dev"
+        elif [ "$got" = "$to_sha" ]; then refuse no_cache_drop "writing $DROP_CACHES failed: the read-back of $dev does not prove the medium"
+        else refuse target_mismatch "read-back sha256 over $to_size bytes of $dev is ${got:-unreadable}, expected $to_sha"; fi
+    fi
+    echo "GA delta: $cls target verified ($to_size bytes of $dev, sha256 $to_sha)"
+    rm -f "$REASON_FILE"
+}
+
+case "$1" in
+    slot-install)
+        case "${RAUC_SLOT_CLASS:-}" in
+            rootfs|kernel) delta_install; exit 0 ;;
+        esac ;;
+esac
+[ -f "$FULL_HOOK" ] || { echo "GA delta: hook-full missing next to the hook" >&2; exit 13; }
+exec /bin/sh "$FULL_HOOK" "$@"

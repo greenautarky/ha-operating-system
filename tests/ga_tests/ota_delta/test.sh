@@ -1,0 +1,332 @@
+#!/bin/bash
+# ota_delta — the OS delta bundle (ADR-0056): generator + the device-side hook.
+#
+# REAL parts: rauc (bundle + info + signature check against a throw-away CA),
+# unsquashfs, xdelta3, the real generator and the real hook. The "devices" are
+# regular files; the RAUC environment variables are set the way rauc 1.13 sets
+# them for a slot hook (update_handler.c run_slot_hook_extra_env). Not stubbed:
+# anything under test. A real `rauc install` needs the rauc service and a
+# bootloader and is the K49 plan (docs: K49 delta test plan), not this suite.
+#
+#   OTD-01  generator: a signed bundle that verifies; the signed manifest holds
+#           from/to size+sha256; rootfs+kernel are patches; boot/spl full; the
+#           full bundle is copied with a basename sidecar; delta << full
+#   OTD-02  hook: delta applies, target slot byte-exact (both classes)
+#   OTD-03  hook: partition larger than the image - the hash covers the manifest
+#           size, junk behind it does not matter
+#   OTD-04  hook: wrong source (one byte) refused, base_mismatch, target untouched
+#   OTD-05  hook: corrupted patch (flip / truncation) refused, target magic zeroed,
+#           reason decode_failed or target_mismatch
+#   OTD-06  hook: memory cap holds - a cap below the decoder's need refuses
+#           (decode_failed), a sufficient cap applies
+#   OTD-07  hook: running slot unknown / equal to the target -> base_unknown
+#   OTD-08  hook: manifest without the delta keys -> manifest_invalid
+#   OTD-09  hook: install-check / boot / spl go to hook-full unchanged; rootfs and
+#           kernel slot-install never do
+#   OTD-12  hook: the read-back must come from the medium - a page cache that
+#           cannot be dropped refuses (no_cache_drop), before the write if known
+#   OTD-13  nothing in this repo builds deltas for publishing until the hook
+#           refuses a wrong base in install-check (slots still untouched)
+#   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
+#           input that does not verify against the keyring
+#   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
+#           byte-exact; peak RSS reported (needs GA_OTD_ARM_ROOT, else SKIPPED
+#           loudly and counted)
+#   OTD-R*  red proofs: each guard is mutated out of a COPY of the hook and the
+#           named case must go red (and only that case)
+set -u
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+GEN="$ROOT/scripts/ota-delta/make-delta-bundle.sh"
+HOOK_SRC="${GA_OTD_HOOK:-$ROOT/scripts/ota-delta/rauc-hook-delta}"
+export GA_RAUC="${GA_RAUC:-rauc}"
+pass=0; fail=0; skip=0; FAILED=""
+PASS() { echo "  PASS  $1"; pass=$((pass+1)); }
+FAIL() { echo "  FAIL  $1${2:+ ($2)}"; fail=$((fail+1)); FAILED="$FAILED ${1%% *}"; }
+SKIP() { echo "  SKIP  $1"; skip=$((skip+1)); }
+ok() { if eval "$2"; then PASS "$1"; else FAIL "$1" "${3:-}"; fi; }
+for t in "$GA_RAUC" xdelta3 unsquashfs mksquashfs openssl sha256sum python3; do
+  command -v "$t" >/dev/null 2>&1 || { echo "FATAL: $t missing - this suite must not pass without running" >&2; exit 1; }
+done
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ota-delta-XXXXXX")"; [ -d "$WORK" ] || { echo "FATAL: no work dir" >&2; exit 1; }; trap 'rm -rf "$WORK"' EXIT
+sha() { sha256sum "$1" | awk '{ print $1 }'; }
+shn() { head -c "$2" "$1" | sha256sum | awk '{ print $1 }'; }   # sha over <n> bytes
+
+# ── throw-away CA + signer, a second CA nobody trusts ───────────────────────
+mkca() {  # <dir> <cn>
+  mkdir -p "$1"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$2" -keyout "$1/ca.key" -out "$1/ca.pem" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$2-signer" -keyout "$1/key.pem" -out "$1/c.csr" >/dev/null 2>&1
+  printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\n' > "$1/ext"
+  openssl x509 -req -in "$1/c.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -days 2 -extfile "$1/ext" -out "$1/cert.pem" >/dev/null 2>&1
+}
+mkca "$WORK/ca" good; mkca "$WORK/evil" evil
+[ -s "$WORK/ca/cert.pem" ] || { echo "FATAL: cannot make the test CA" >&2; exit 1; }
+
+# ── synthetic images: random base, a few changed blocks, a grown tail ───────
+MIB=1048576
+python3 -I - "$WORK/img" <<'PY'
+import os, sys, random
+d = sys.argv[1]; os.makedirs(d)
+r = random.Random(56)
+def blob(n): return bytes(r.getrandbits(8) for _ in range(n))
+def mut(b, extra):
+    b = bytearray(b)
+    for off in (4096, 1 * 1024 * 1024 + 77, len(b) - 9000):
+        b[off:off + 3000] = blob(3000)
+    return bytes(b) + blob(extra)
+# compressible-ish, like erofs: repeat a 64 KiB random pattern with local noise
+def base(n):
+    p = blob(65536); out = bytearray()
+    while len(out) < n: out += p
+    for _ in range(300):
+        o = r.randrange(n - 64); out[o:o + 32] = blob(32)
+    return bytes(out[:n])
+for cls, n in (("rootfs", 6 * 1024 * 1024), ("kernel", 1024 * 1024)):
+    a = base(n); b = mut(a, 100_000 if cls == "rootfs" else 5000)
+    open(f"{d}/{cls}.N", "wb").write(a); open(f"{d}/{cls}.N1", "wb").write(b)
+open(f"{d}/boot.N1", "wb").write(blob(300_000))
+PY
+# the target's own hook: records what it is asked, and exits 0
+cat > "$WORK/hook-target" <<'EOF'
+#!/bin/sh
+echo "$1 class=${RAUC_SLOT_CLASS:-}" >> "${GA_OTD_LOG:-/dev/null}"
+exit 0
+EOF
+mkfull() {  # <N|N1> <release> <outfile>
+  b="$WORK/full-$1"; rm -rf "$b"; mkdir -p "$b"
+  cp "$WORK/img/rootfs.$1" "$b/rootfs.img"; cp "$WORK/img/kernel.$1" "$b/kernel.img"
+  cp "$WORK/img/boot.N1" "$b/boot.vfat"; cp "$WORK/hook-target" "$b/hook"
+  cat > "$b/manifest.raucm" <<EOM
+[update]
+compatible=haos-ihost
+version=18.4.1.$([ "$1" = N ] && echo 5 || echo 6)
+
+[meta.ga]
+release=$2
+
+[bundle]
+format=verity
+
+[hooks]
+filename=hook
+hooks=install-check;
+
+[image.boot]
+filename=boot.vfat
+hooks=install;
+
+[image.kernel]
+filename=kernel.img
+
+[image.rootfs]
+filename=rootfs.img
+EOM
+  "$GA_RAUC" bundle --cert "$WORK/ca/cert.pem" --key "$WORK/ca/key.pem" --keyring "$WORK/ca/ca.pem" "$b" "$3" >"$WORK/mkfull.log" 2>&1
+}
+mkdir -p "$WORK/in"
+mkfull N BOSv1.6.3 "$WORK/in/haos_ihost-18.4.1.5.raucb"
+mkfull N1 BOSv1.6.4 "$WORK/in/haos_ihost-18.4.1.6.raucb"
+[ -s "$WORK/in/haos_ihost-18.4.1.6.raucb" ] || { echo "FATAL: cannot build the input bundles with rauc"; cat "$WORK/mkfull.log"; exit 1; }
+
+# a stand-in decoder that is an ARM ELF header (the generator checks the
+# machine; the host tests run the hook with the host's xdelta3 instead)
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\050\000' > "$WORK/arm-fake"; chmod +x "$WORK/arm-fake"
+
+echo "== generator"
+OUT="$WORK/out"
+"$GEN" --from "$WORK/in/haos_ihost-18.4.1.5.raucb" --to "$WORK/in/haos_ihost-18.4.1.6.raucb" \
+  --decoder "$WORK/arm-fake" --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" \
+  --out "$OUT" > "$WORK/gen.log" 2>&1; GRC=$?
+DB="$OUT/haos_ihost-18.4.1.6.delta-from-BOSv1.6.3.raucb"
+ok "OTD-01 generator ran" "[ $GRC = 0 ] && [ -s '$DB' ]" "rc=$GRC $(tail -n 2 "$WORK/gen.log" | tr '\n' ' ')"
+ok "OTD-01 delta bundle verifies against the keyring" "'$GA_RAUC' info --keyring '$WORK/ca/ca.pem' '$DB' >/dev/null 2>&1"
+ok "OTD-01 delta bundle does NOT verify against another CA" "! '$GA_RAUC' info --keyring '$WORK/evil/ca.pem' '$DB' >/dev/null 2>&1"
+mkdir -p "$WORK/x"; unsquashfs -no-progress -f -d "$WORK/x" "$DB" >/dev/null 2>&1
+M="$WORK/x/manifest.raucm"
+ok "OTD-01 manifest: rootfs+kernel are patches with the install hook" "grep -q 'filename=rootfs.xdelta3' '$M' && grep -q 'filename=kernel.xdelta3' '$M' && [ \$(grep -c 'hooks=install;' '$M') = 3 ]" "$(grep -n 'filename\|hooks' "$M" | tr '\n' ' ')"
+ok "OTD-01 manifest: pinned from/to hashes (rootfs)" "grep -q '^rootfs_from_sha256=$(sha "$WORK/img/rootfs.N")' '$M' && grep -q '^rootfs_to_sha256=$(sha "$WORK/img/rootfs.N1")' '$M' && grep -q '^rootfs_from_size=$(stat -c %s "$WORK/img/rootfs.N")' '$M'"
+ok "OTD-01 manifest: release is the target's, from_release the source's" "grep -q '^release=BOSv1.6.4' '$M' && grep -q '^from_release=BOSv1.6.3' '$M'"
+ok "OTD-01 boot carried in full, hook-full is the target's hook, decoder shipped" "cmp -s '$WORK/x/boot.vfat' '$WORK/img/boot.N1' && cmp -s '$WORK/x/hook-full' '$WORK/hook-target' && [ -x '$WORK/x/xdelta3' ]"
+ok "OTD-01 full bundle copied, basename sidecar" "cmp -s '$OUT/haos_ihost-18.4.1.6.raucb' '$WORK/in/haos_ihost-18.4.1.6.raucb' && [ \"\$(awk '{print \$2}' '$OUT/haos_ihost-18.4.1.6.raucb.sha256')\" = haos_ihost-18.4.1.6.raucb ] && [ \"\$(awk '{print \$2}' '$DB.sha256')\" = '$(basename "$DB")' ]"
+ok "OTD-01 delta is smaller than the full bundle" "[ \$(stat -c %s '$DB') -lt \$(( \$(stat -c %s '$OUT/haos_ihost-18.4.1.6.raucb') / 3 )) ]" "delta $(stat -c %s "$DB") full $(stat -c %s "$OUT/haos_ihost-18.4.1.6.raucb")"
+
+# ── the device: files as slots ──────────────────────────────────────────────
+CASEN=0
+newdev() {  # sets D (dir) with src slots, target slots, system.conf, cmdline
+  CASEN=$((CASEN+1)); D="$WORK/dev$CASEN"; rm -rf "$D"; mkdir -p "$D"
+  for c in rootfs kernel; do
+    { cat "$WORK/img/$c.N"; head -c 300000 /dev/urandom; } > "$D/$c.A"        # running slot, bigger than the image
+    head -c "$(( $(stat -c %s "$WORK/img/$c.N1") + 400000 ))" /dev/urandom > "$D/$c.B"   # target: old junk
+  done
+  cat > "$D/system.conf" <<EOC
+[system]
+compatible=haos-ihost
+[slot.kernel.0]
+device=$D/kernel.A
+type=raw
+bootname=A
+[slot.rootfs.0]
+device=$D/rootfs.A
+type=raw
+parent=kernel.0
+[slot.kernel.1]
+device=$D/kernel.B
+type=raw
+bootname=B
+[slot.rootfs.1]
+device=$D/rootfs.B
+type=raw
+parent=kernel.1
+EOC
+  echo "console=ttyS2 root=/dev/x rauc.slot=A quiet" > "$D/cmdline"; : > "$D/drop_caches"
+  cp -a "$WORK/x" "$D/bundle"
+}
+# runhook <hook> <class> [extra env...] — as rauc runs a slot hook
+runhook() {
+  _h="$1"; _c="$2"; shift 2
+  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" GA_DELTA_DROP_CACHES="$D/drop_caches" \
+    GA_DELTA_DECODER="${DEC:-$(command -v xdelta3)}" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" \
+    RAUC_SLOT_CLASS="$_c" RAUC_SLOT_DEVICE="$D/$_c.B" RAUC_IMAGE_NAME="$D/bundle/$_c.xdelta3" RAUC_SYSTEM_COMPATIBLE=haos-ihost \
+    "$@" /bin/sh "$_h" slot-install > "$D/out" 2>&1
+  echo $? > "$D/rc"
+}
+rc() { cat "$D/rc"; }; reason() { cat "$D/reason" 2>/dev/null; }
+tgt_ok() { [ "$(shn "$D/$1.B" "$(stat -c %s "$WORK/img/$1.N1")")" = "$(sha "$WORK/img/$1.N1")" ]; }
+corrupt() { python3 -I -c 'import sys
+p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[len(b)//2]^=0xFF; open(p,"wb").write(b)' "$1"; }
+HOOK="$WORK/hook-under-test"; cp "$HOOK_SRC" "$HOOK"
+
+# the cases as a function of the hook, so the red proofs can reuse them
+run_cases() {  # <hook> <prefix>
+  H="$1"; P="$2"
+  newdev; runhook "$H" rootfs; runhook "$H" kernel
+  ok "$P-02 rootfs+kernel delta applies byte-exact" "[ \$(rc) = 0 ] && tgt_ok rootfs && tgt_ok kernel && [ -z \"\$(reason)\" ]" "rc=$(rc) $(tail -n 2 "$D/out" | tr '\n' ' ')"
+  newdev; { head -c "$(stat -c %s "$WORK/img/rootfs.N")" "$D/rootfs.A"; head -c 123456 /dev/urandom; } > "$D/rootfs.A2"; mv "$D/rootfs.A2" "$D/rootfs.A"
+  runhook "$H" rootfs
+  ok "$P-03 hash covers the manifest size, not the partition" "[ \$(rc) = 0 ] && tgt_ok rootfs" "rc=$(rc)"
+  newdev; printf '\377' | dd of="$D/rootfs.A" bs=1 seek=1000000 conv=notrunc 2>/dev/null; cp "$D/rootfs.B" "$D/before"
+  runhook "$H" rootfs
+  ok "$P-04 wrong source refused: exit 12, base_mismatch, target untouched" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = base_mismatch ] && cmp -s '$D/before' '$D/rootfs.B'" "rc=$(rc) reason=$(reason)"
+  ok "$P-04 the refusal is the last stderr line" "tail -n 1 '$D/out' | grep -q 'GA delta refused (base_mismatch)'"
+  newdev; corrupt "$D/bundle/rootfs.xdelta3"
+  runhook "$H" rootfs
+  ok "$P-05 corrupted patch refused (decode_failed|target_mismatch)" "[ \$(rc) = 12 ] && case \"\$(reason)\" in decode_failed|target_mismatch) true;; *) false;; esac" "rc=$(rc) reason=$(reason)"
+  ok "$P-05 half-written slot not left looking valid (first 4 KiB zero)" "[ \"\$(head -c 4096 '$D/rootfs.B' | tr -d '\\000' | wc -c)\" = 0 ]"
+  newdev; head -c 60000 "$D/bundle/rootfs.xdelta3" > "$D/t"; mv "$D/t" "$D/bundle/rootfs.xdelta3"
+  runhook "$H" rootfs
+  ok "$P-05 truncated patch refused" "[ \$(rc) = 12 ] && [ -n \"\$(reason)\" ]" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs GA_DELTA_MEM_KB=20000
+  ok "$P-06 a cap below the decoder's need refuses (decode_failed)" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = decode_failed ]" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs GA_DELTA_MEM_KB=262144
+  ok "$P-06 the default cap is enough" "[ \$(rc) = 0 ] && tgt_ok rootfs" "rc=$(rc) reason=$(reason)"
+  newdev; echo "console=ttyS2 quiet" > "$D/cmdline"; runhook "$H" rootfs
+  ok "$P-07 no rauc.slot= -> base_unknown" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = base_unknown ]" "rc=$(rc) reason=$(reason)"
+  newdev; echo "rauc.slot=B" > "$D/cmdline"; runhook "$H" rootfs
+  ok "$P-07 running slot would be the target -> base_unknown" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = base_unknown ]" "rc=$(rc) reason=$(reason)"
+  newdev; grep -v '^rootfs_to_sha256' "$D/bundle/manifest.raucm" > "$D/m"; mv "$D/m" "$D/bundle/manifest.raucm"; runhook "$H" rootfs
+  ok "$P-08 manifest without the target hash -> manifest_invalid" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs
+  ok "$P-12 the page cache is dropped before the read-back" "[ \$(rc) = 0 ] && [ \"\$(cat '$D/drop_caches')\" = 3 ]" "rc=$(rc) drop=$(cat "$D/drop_caches")"
+  newdev; cp "$D/rootfs.B" "$D/before"; runhook "$H" rootfs GA_DELTA_DROP_CACHES="$D/nodir/drop_caches"
+  ok "$P-12a cache cannot be dropped: refused (no_cache_drop) with the target untouched" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && cmp -s '$D/before' '$D/rootfs.B'" "rc=$(rc) reason=$(reason)"
+  newdev; runhook "$H" rootfs GA_DELTA_DROP_CACHES=/dev/full
+  ok "$P-12b dropping the cache FAILS after the write: refused, target not left looking valid" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && [ \"\$(head -c 4096 '$D/rootfs.B' | tr -d '\\000' | wc -c)\" = 0 ]" "rc=$(rc) reason=$(reason)"
+  # 09: the bundle's own `hook` file is the hook under test; hook-full is the target's recorder
+  newdev; : > "$D/hooklog"; cp "$H" "$D/bundle/hook"
+  env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" RAUC_SLOT_CLASS=boot /bin/sh "$D/bundle/hook" slot-install >/dev/null 2>&1
+  env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" /bin/sh "$D/bundle/hook" install-check >/dev/null 2>&1
+  ok "$P-09 install-check and boot slot-install reach hook-full" "grep -q '^slot-install class=boot' '$D/hooklog' && grep -q '^install-check' '$D/hooklog'"
+  : > "$D/hooklog"; runhook "$D/bundle/hook" rootfs; runhook "$D/bundle/hook" kernel
+  ok "$P-09 rootfs and kernel slot-install do NOT reach hook-full" "! grep -q 'class=rootfs\|class=kernel' '$D/hooklog' && [ \$(rc) = 0 ]" "log: $(tr '\n' ' ' < "$D/hooklog")"
+}
+echo "== hook (real)"
+run_cases "$HOOK" OTD
+
+echo "== generator refusals"
+"$GEN" --from "$WORK/in/haos_ihost-18.4.1.5.raucb" --to "$WORK/in/haos_ihost-18.4.1.6.raucb" --decoder "$(command -v xdelta3)" \
+  --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" --out "$WORK/out2" > "$WORK/g2.log" 2>&1; g2=$?
+ok "OTD-10 a host (x86) decoder is refused" "[ $g2 != 0 ] && grep -q 'not an ARM' '$WORK/g2.log' && [ ! -e '$WORK/out2' ]" "rc=$g2"
+"$GEN" --from "$WORK/in/haos_ihost-18.4.1.5.raucb" --to "$WORK/in/haos_ihost-18.4.1.6.raucb" --decoder "$WORK/arm-fake" \
+  --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/evil/ca.pem" --out "$WORK/out3" > "$WORK/g3.log" 2>&1; g3=$?
+ok "OTD-10 inputs that do not verify against the keyring are refused" "[ $g3 != 0 ] && grep -q 'does not verify' '$WORK/g3.log'" "rc=$g3"
+
+echo "== armv7 (qemu-user)"
+if command -v qemu-arm-static >/dev/null 2>&1 && { [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ] || [ -x "${GA_OTD_ARM_ROOT:-/nonexistent}/usr/bin/xdelta3" ]; }; then
+  # the static decoder the bundle ships (build-xdelta3-armv7.sh), else a Debian armhf root (Phase A)
+  if [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ]; then
+    printf '#!/bin/sh\nexec qemu-arm-static "%s" "$@"\n' "$GA_OTD_ARM_STATIC" > "$WORK/arm-xdelta3"
+  else
+    printf '#!/bin/sh\nexec qemu-arm-static -L "%s" "%s/usr/bin/xdelta3" "$@"\n' "$GA_OTD_ARM_ROOT" "$GA_OTD_ARM_ROOT" > "$WORK/arm-xdelta3"
+  fi
+  chmod +x "$WORK/arm-xdelta3"
+  newdev; DEC="$WORK/arm-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-11 armv7 decoder applies the generator's patch byte-exact (rootfs)" "[ \$(rc) = 0 ] && tgt_ok rootfs" "rc=$(rc) $(tail -n 3 "$D/out" | tr '\n' ' ')"
+  DEC="$WORK/arm-xdelta3" runhook "$HOOK" kernel GA_DELTA_MEM_KB=unlimited
+  ok "OTD-11 armv7 decoder applies (kernel)" "[ \$(rc) = 0 ] && tgt_ok kernel"
+  newdev; corrupt "$D/bundle/rootfs.xdelta3"
+  DEC="$WORK/arm-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-11 armv7: corrupted patch refused" "[ \$(rc) = 12 ] && [ -n \"\$(reason)\" ]"
+  RSS="$(python3 -I -c 'import subprocess,resource,sys
+subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
+  ok "OTD-11 armv7 peak RSS of the apply (qemu-user incl. emulator) ${RSS} kB is below 64 MiB" "[ '${RSS:-999999}' -lt 65536 ]"
+else
+  SKIP "OTD-11 armv7 under qemu: set GA_OTD_ARM_ROOT to a Debian armhf root with usr/bin/xdelta3 (+ qemu-arm-static), or GA_OTD_ARM_STATIC=<static armv7 xdelta3>"
+  [ -z "${GA_OTD_REQUIRE_ARM:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_ARM set but no armv7 root" >&2; fail=$((fail+1)); }
+fi
+
+# ── condition before the first published delta (review B1) ───────────────────
+# RAUC marks the target bad and rewrites the shared boot files BEFORE the slot
+# hook runs, so a delta refused there costs the device its second slot for the
+# whole full download. Until the hook refuses a wrong base in install-check -
+# before anything is touched - no workflow or script may build delta bundles.
+# (Seen here: this repo. A publisher in another repo is not.)
+echo "== condition before the first published delta"
+early_refusal() {  # <hook> — true when a wrong base is refused in install-check
+  newdev; printf '\377' | dd of="$D/rootfs.A" bs=1 seek=1000000 conv=notrunc 2>/dev/null; cp "$1" "$D/bundle/hook"
+  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" \
+    GA_DELTA_DROP_CACHES="$D/drop_caches" GA_DELTA_DECODER="$(command -v xdelta3)" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" \
+    RAUC_SYSTEM_COMPATIBLE=haos-ihost /bin/sh "$D/bundle/hook" install-check > "$D/out" 2>&1 && return 1
+  [ "$(reason)" = base_mismatch ]
+}
+publish_ok() {  # <hook> <tree> — false when <tree> builds deltas with a hook that refuses too late
+  early_refusal "$1" && return 0
+  [ -d "$2/.github/workflows" ] || { echo "no workflows in $2" >&2; return 1; }
+  [ -z "$(callers "$2")" ]
+}
+callers() { grep -rl 'make-delta-bundle' "$1/.github/workflows" "$1/scripts" 2>/dev/null | grep -v '/scripts/ota-delta/'; }
+ok "OTD-13 no workflow or script builds deltas while the base is only checked after the slot was marked bad" "publish_ok '$HOOK' '$ROOT'" "callers: $(callers "$ROOT" | tr '\n' ' ')"
+mkdir -p "$WORK/pub/.github/workflows" "$WORK/pub/scripts"
+echo '      - run: scripts/ota-delta/make-delta-bundle.sh --from a --to b' > "$WORK/pub/.github/workflows/release.yml"
+printf '#!/bin/sh\necho base_mismatch > "$GA_DELTA_REASON_FILE"\nexit 12\n' > "$WORK/hook-early"
+early_refusal "$HOOK" && EARLY=1 || EARLY=0
+ok "OTD-13a must flag: a publishing workflow with a hook that does not refuse early" "! publish_ok '$WORK/hook-target' '$WORK/pub'"
+ok "OTD-13b must not flag: the same workflow once install-check refuses a wrong base" "publish_ok '$WORK/hook-early' '$WORK/pub'"
+echo "  INFO  the hook refuses a wrong base in install-check: $([ "$EARLY" = 1 ] && echo yes || echo 'not yet')"
+
+# ── red proofs: remove ONE guard from a copy of the hook; THAT case must fail ─
+echo "== red proofs (mutants)"
+mutant() {  # <name> <expected case id> <old> <new>
+  m="$WORK/mut-$1"
+  python3 -I -c 'import sys
+s=open(sys.argv[1]).read()
+assert sys.argv[2] in s, "mutation target not found"
+open(sys.argv[4],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$HOOK_SRC" "$3" "$4" "$m" || { FAIL "OTD-R $1: mutation target not found in the hook"; return; }
+  b_pass=$pass; b_fail=$fail; b_failed="$FAILED"; FAILED=""
+  run_cases "$m" "MUT" >/dev/null
+  got="$FAILED"; pass=$b_pass; fail=$b_fail; FAILED="$b_failed"
+  if printf '%s' "$got" | tr ' ' '\n' | grep -qx "$2"; then PASS "OTD-R $1: removing the guard turns $2 red (all red: ${got# })"; else FAIL "OTD-R $1: guard removed but $2 stayed green" "failed: ${got:-none}"; fi
+}
+mutant base-check   MUT-04 '[ "$have" = "$from_sha" ] ||' 'true ||'
+mutant target-check MUT-05 '[ "$got" != "$to_sha" ]' 'false'
+mutant memcap       MUT-06 'ulimit -v "$MEM_KB"
+      "$DECODER"' 'true
+      "$DECODER"'
+mutant running-slot MUT-07 '[ "$src" != "$dev" ] ||' 'true ||'
+mutant cache-pre    MUT-12a '[ -w "$DROP_CACHES" ] ||' 'true ||'
+mutant cache-post   MUT-12b '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_rc=1' '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null'
+mutant dispatch     MUT-09 'rootfs|kernel) delta_install; exit 0 ;;' 'rootfs) delta_install; exit 0 ;;'
+
+echo
+echo "ota_delta: $pass passed, $fail failed, $skip skipped"
+[ "$fail" = 0 ]

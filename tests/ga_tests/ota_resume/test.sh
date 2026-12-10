@@ -39,6 +39,12 @@
 #   OTAR-17  the attempt count is persisted: a resumed run continues it
 #   OTAR-18  a long backoff pause keeps the status fresh (heartbeat)
 #   OTAR-19  a long rauc install keeps the status fresh; the writer stops after
+#   OTAR-D01..D10  the delta payload (ADR-0056) and its fallbacks
+#   OTAR-D11 the delta probe gets one try, then the full bundle (no backoff)
+#   OTAR-D12 a killed delta download resumes; a failed probe keeps its partial
+#   OTAR-D13 full and delta attempts are counted apart and survive a reboot
+#   OTAR-D14 a delta is only taken from the slot of the requested release
+#   OTAR-D15 a corrected delta under the same name is tried again
 #
 # GA_OTAR_INSTALLER replaces the installer under test (red proof against an
 # older version). GA_T_SHELL runs it with another shell ("busybox sh" = the
@@ -100,8 +106,13 @@ STUBS="$WORK/stubs"; mkdir -p "$STUBS"
 cat > "$STUBS/rauc" <<'EOF'
 #!/bin/sh
 case "$1" in
-  info) exit 0 ;;
-  install) echo "rauc install $2 $(sha256sum "$2" | cut -d' ' -f1)" >> "$OTAR_CASE/calls"; sleep "${OTAR_RAUC_SLEEP:-0}"; exit 0 ;;
+  info) case "$2" in *.delta.raucb) [ ! -e "$OTAR_CASE/delta_info_fail" ] || exit 1 ;; esac; exit 0 ;;
+  install) echo "rauc install $2 $(sha256sum "$2" | cut -d' ' -f1)" >> "$OTAR_CASE/calls"; sleep "${OTAR_RAUC_SLEEP:-0}"
+           # a delta bundle the hook refuses: its reason code, as rauc-hook-delta writes it
+           case "$2" in *.delta.raucb) if [ -e "$OTAR_CASE/delta_hook_reason" ]; then
+               mkdir -p "$(dirname "$GA_DELTA_REASON_FILE")"; cp "$OTAR_CASE/delta_hook_reason" "$GA_DELTA_REASON_FILE"; exit 1; fi ;; esac
+           [ ! -e "$OTAR_CASE/full_install_fails" ] || case "$2" in *.delta.raucb) ;; *) exit 1 ;; esac
+           exit 0 ;;
 esac
 exit 1
 EOF
@@ -161,6 +172,7 @@ run() {  # [installer args...] — runs in the case's namespace
       GA_OS_RELEASE="$OTAR_CASE/os-release" GA_OTA_IDENT_DIR="$OTAR_CASE/run" \
       GA_JOURNAL_DUMP_BIN=/nonexistent \
       GA_OTA_BACKOFF_S=1 GA_OTA_BACKOFF_MAX_S=1 GA_OTA_STALL_S=2 GA_OTA_LOW_SPEED=1024 \
+      GA_RELEASE_FILE="$OTAR_CASE/ga-release" GA_DELTA_REASON_FILE="$OTAR_CASE/run/delta-reason" \
       GA_OTA_STATUS_EVERY_S=1 GA_OTA_MAX_ATTEMPTS=6 '"$INSTENV"' \
       $OTAR_SH "$OTAR_INSTALLER" "$@" > "$OTAR_CASE/out" 2>&1
     echo $? > "$OTAR_CASE/rc"
@@ -427,9 +439,156 @@ ok "OTAR-13 ga-rauc-install.service has no fixed start timeout" \
 ok "OTAR-13b the boot re-arm unit starts the ONE install unit when a request is accepted" \
    "grep -qx 'ConditionPathExists=/mnt/data/ga-ota/request' '$UNITS/ga-rauc-install-resume.service' && grep -qx 'ExecStart=/usr/bin/systemctl start --no-block ga-rauc-install.service' '$UNITS/ga-rauc-install-resume.service' && [ \"\$(readlink '$UNITS/multi-user.target.wants/ga-rauc-install-resume.service')\" = ../ga-rauc-install-resume.service ]"
 
+echo "--- delta payload (ADR-0056) ---"
+RUNREL=BOSv1.6.1
+DRC_PATH="releases/$V1/$RC/haos_ihost-$V1.delta-from-$RUNREL.raucb"
+mkdir -p "$WORK/store0/$(dirname "$DRC_PATH")"
+head -c $((SIZE / 8)) /dev/urandom > "$WORK/store0/$DRC_PATH"
+printf '%s  %s\n' "$(sha "$WORK/store0/$DRC_PATH")" "haos_ihost-$V1.delta-from-$RUNREL.raucb" > "$WORK/store0/$DRC_PATH.sha256"
+DRC_SHA=$(sha "$WORK/store0/$DRC_PATH")
+dfresh() { fresh "$@"; printf '%s\n' "$RUNREL" > "$C/ga-release"; cp -a "$WORK/store0/$(dirname "$DRC_PATH")/." "$WORK/store/$(dirname "$DRC_PATH")/"; }
+djson() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["payload"], d["fallback_reason"], d["running_release"])' "$C/gm/ga-rauc-install.delta.json" 2>&1; }
+
+dfresh d01
+run "$V1" "$RC"
+ok "OTAR-D01 delta staged for the running release: only the delta is installed (rc 0, one install)" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(djson)\" = 'delta  $RUNREL' ] && [ -z \"\$(reqs $RC_PATH)\" ]" "rc=$(rc) inst=$(installed) json=$(djson) out: $(out)"
+ok "OTAR-D01b ... the wire carried the delta, not the full bundle" "[ \"\$(wire $DRC_PATH)\" -le $((SIZE / 8 + 65536)) ] && [ -z \"\$(wire $RC_PATH)\" -o \"\$(wire $RC_PATH)\" = 0 ]" "delta=$(wire $DRC_PATH) full=$(wire $RC_PATH)"
+
+fresh d02; rm -f "$WORK/store/$DRC_PATH" "$WORK/store/$DRC_PATH.sha256"; printf '%s\n' "$RUNREL" > "$C/ga-release"
+run "$V1" "$RC"
+ok "OTAR-D02 no delta staged (404): the FULL bundle is installed at once, reason no_delta" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(djson)\" = 'full no_delta $RUNREL' ]" "rc=$(rc) json=$(djson) out: $(out)"
+
+dfresh d03; printf 'base_mismatch\n' > "$C/delta_hook_reason"
+run "$V1" "$RC"
+ok "OTAR-D03 the hook refuses the delta (base_mismatch): FULL bundle installed in the same run, loudly" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 2 ] && [ \"\$(installed | sed -n 1p)\" = '$DRC_SHA' ] && [ \"\$(installed | sed -n 2p)\" = '$RC_SHA' ] && [ \"\$(djson)\" = 'full base_mismatch $RUNREL' ] && grep -q 'WARNING: DELTA FALLBACK (base_mismatch)' '$C/out'" "rc=$(rc) inst=$(installed | tr '\n' ' ') json=$(djson) out: $(out)"
+ok "OTAR-D03b ... the refusal is remembered; the delta bundle file is removed from staging" \
+   "[ -f '$C/state/delta-failed.$V1.$RC.$RUNREL' ] && [ ! -e '$C/stage/ga-rauc-install-$V1.delta.raucb' ]" "state: $(ls "$C/state" | tr '\n' ' ')"
+rm -f "$C/delta_hook_reason"; : > "$C/calls"; : > "$C/log"
+run "$V1" "$RC"
+ok "OTAR-D04 the same (version, release) again: the refused delta is NOT tried again, full installed" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ -z \"\$(reqs $DRC_PATH)\" ] && [ \"\$(djson | cut -d' ' -f1)\" = full ] && grep -q previously_failed '$C/gm/ga-rauc-install.delta.json'" "rc=$(rc) json=$(djson) out: $(out)"
+
+python3 -I -c 'import json,sys
+ref=json.load(open(sys.argv[1])); got=json.load(open(sys.argv[2]))
+ok=set(ref)==set(got) and all(type(ref[k])==type(got[k]) for k in ref) and got["schema"]==1
+print("keys", sorted(set(ref)^set(got))); sys.exit(0 if ok else 1)' "$HERE/fixtures/delta-info-fallback.json" "$C/gm/ga-rauc-install.delta.json" > "$WORK/dj.check" 2>&1
+ok "OTAR-D10 delta.json has exactly the fixture's keys and types (the seam to ga_manager)" "[ $? = 0 ]" "$(cat "$WORK/dj.check")"
+
+dfresh d05
+printf '%s  %s\n' "$PROD_SHA" "haos_ihost-$V1.delta-from-$RUNREL.raucb" > "$WORK/store/$DRC_PATH.sha256"
+INSTENV="GA_OTA_DELTA_ATTEMPTS=2"
+run "$V1" "$RC"
+INSTENV=""
+ok "OTAR-D05 a delta whose bytes do not match its sidecar is never installed; FULL follows (fetch_failed)" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(djson)\" = 'full fetch_failed $RUNREL' ] && grep -q 'sha256 mismatch' '$C/out'" "rc=$(rc) json=$(djson) out: $(out)"
+
+dfresh d06; : > "$C/delta_info_fail"
+run "$V1" "$RC"
+ok "OTAR-D06 rauc refuses the delta bundle (signature/format): FULL follows (delta_bundle_refused)" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(djson)\" = 'full delta_bundle_refused $RUNREL' ]" "rc=$(rc) json=$(djson) out: $(out)"
+
+dfresh d07
+INSTENV="GA_OTA_DELTA=0"
+run "$V1" "$RC"
+INSTENV=""
+ok "OTAR-D07 GA_OTA_DELTA=0: the delta is never requested" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ -z \"\$(reqs $DRC_PATH)\" ] && [ \"\$(djson | cut -d' ' -f1-2)\" = 'full disabled' ]" "rc=$(rc) json=$(djson)"
+
+fresh d08
+run "$V1" "$RC"
+ok "OTAR-D08 no readable running release: no delta (running_release_unknown), full installed" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(djson | cut -d' ' -f1-2)\" = 'full running_release_unknown' ]" "rc=$(rc) json=$(djson)"
+
+dfresh d09; printf 'target_mismatch\n' > "$C/delta_hook_reason"; : > "$C/full_install_fails"
+run "$V1" "$RC"
+ok "OTAR-D09 delta refused AND the full install fails: rc 5, failed status, no loop (2 installs at most)" \
+   "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 2 ] && grep -q '\"phase\":\"failed\"' '$C/gm/ga-rauc-install.status'" "rc=$(rc) inst=$(n_installs) out: $(out)"
+
+# ── the review findings of 2026-12-10 (S1-S3) ───────────────────────────────
+DSC="delta-from-$RUNREL.raucb.sha256"
+ok "OTAR-D02b no delta staged is the NORMAL case: no WARNING, no 'delta fallback' in the reboot reason" \
+   "grep -q 'REBOOT REASON' '$WORK/case/d02/out' && ! grep -qi 'delta fallback\|WARNING.*delta' '$WORK/case/d02/out'" "$(grep -i 'delta fallback\|WARNING.*delta' "$WORK/case/d02/out" | tr '\n' ';')"
+
+# S1: the probe (the delta's sidecar) gets ONE try for anything but a clean answer
+for _f in "d11 {\"error\":[[503,\"$DSC\"]]}" "d11r {\"refuse\":[\"$DSC\"]}"; do
+  dfresh "${_f%% *}" "${_f#* }"
+  run "$V1" "$RC"
+  ok "OTAR-D11 transient error on the delta probe (${_f%% *}): one try, then FULL without a pause" \
+     "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(reqs $DSC | wc -l)\" = 1 ] && ! grep -q 'retrying in' '$C/out' && [ \"\$(djson)\" = 'full probe_failed $RUNREL' ]" "rc=$(rc) probes=$(reqs "$DSC" | wc -l) json=$(djson) out: $(out)"
+done
+
+# S2a: a delta download cut by a reboot resumes
+dfresh d12 '{"stall_after": 262144, "stall_s": 60, "stall_count": 1}'
+INSTENV="GA_OTA_STALL_S=50"; KILL_AFTER=4
+run "$V1" "$RC"
+INSTENV=""; KILL_AFTER=""
+D_PART=$(stat -c %s "$C/stage/ga-rauc-install-$V1.delta.raucb.part" 2>/dev/null || echo 0)
+printf '{}\n' > "$C/control.json"; : > "$C/log"
+run
+ok "OTAR-D12 a killed delta download resumes from its partial ($D_PART bytes) in the next run" \
+   "[ \"\$(rc)\" = 0 ] && [ '$D_PART' -ge 200000 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && reqs $DRC_PATH | grep -q '^206 bytes=$D_PART-' && [ \"\$(wire $DRC_PATH)\" -le $((SIZE / 8 - D_PART + 65536)) ]" "rc=$(rc) part=$D_PART reqs=$(reqs "$DRC_PATH" | tr '\n' ';') out: $(out)"
+# ... also when the first probe after the boot finds no network yet
+dfresh d12b '{"stall_after": 262144, "stall_s": 60, "stall_count": 1}'
+INSTENV="GA_OTA_STALL_S=50"; KILL_AFTER=4
+run "$V1" "$RC"
+INSTENV=""; KILL_AFTER=""
+printf '{"refuse":["%s"]}\n' "$DSC" > "$C/control.json"; : > "$C/log"
+( sleep 2; printf '{}\n' > "$C/control.json" ) &
+run
+wait
+ok "OTAR-D12b ... a failed probe does not throw a delta partial away" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && grep -q 'retrying in' '$C/out' && reqs $DRC_PATH | grep -q '^206 '" "rc=$(rc) inst=$(installed) reqs=$(reqs "$DRC_PATH" | tr '\n' ';') out: $(out)"
+
+# S2b: the fallback must not re-arm the attempt limit of the full bundle
+dfresh d13 '{"error":[[503,"haos_ihost-18.4.1.6.raucb.sha256"]],"missing":["delta-from"]}'
+printf '%s\n%s\n%s\n' "$V1" "$RC" 5 > "$C/state/request"
+run
+ok "OTAR-D13 5 full attempts used before the reboot + 1 = the limit of 6, also with a delta probe first" \
+   "[ \"\$(rc)\" = 3 ] && grep -q 'after 6 attempt' '$C/out' && [ \"\$(reqs haos_ihost-$V1.raucb.sha256 | wc -l)\" = 1 ]" "rc=$(rc) full probes=$(reqs haos_ihost-$V1.raucb.sha256 | wc -l) out: $(out)"
+dfresh d13b '{"stall_after": 1048576, "stall_s": 60, "stall_count": 1, "missing":["delta-from"]}'
+INSTENV="GA_OTA_STALL_S=50"; KILL_AFTER=4
+run "$V1" "$RC"
+INSTENV=""; KILL_AFTER=""
+D13S="$(tr '\n' '|' < "$C/state/request" 2>/dev/null)"
+printf '{}\n' > "$C/control.json"; : > "$C/log"
+run
+ok "OTAR-D13b a reboot during the FULL download: the decision against the delta is kept, the full partial resumes" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ -z \"\$(reqs $DSC)\" ] && reqs $RC_PATH | grep -q '^206 ' && [ \"\$(djson)\" = 'full no_delta $RUNREL' ]" "rc=$(rc) state=$D13S json=$(djson) delta probes=$(reqs "$DSC" | wc -l) out: $(out)"
+dfresh d13c '{"cut_after": 65536, "cut_count": 1}'
+printf '%s\n%s\n%s\n%s\n' "$V1" "$RC" 0 5 > "$C/state/request"
+run
+ok "OTAR-D13c the delta attempts carry across reboots: 5 used + 1 = its limit of 6, then FULL" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(reqs $DRC_PATH | wc -l)\" = 1 ] && [ \"\$(djson)\" = 'full fetch_failed $RUNREL' ]" "rc=$(rc) delta reqs=$(reqs "$DRC_PATH" | wc -l) json=$(djson) out: $(out)"
+
+# S2c: a delta in the PROD slot is another release than the requested one
+dfresh d14
+DPROD_PATH="releases/$V1/haos_ihost-$V1.delta-from-$RUNREL.raucb"
+mv "$WORK/store/$DRC_PATH" "$WORK/store/$DPROD_PATH"; mv "$WORK/store/$DRC_PATH.sha256" "$WORK/store/$DPROD_PATH.sha256"
+run "$V1" "$RC"
+ok "OTAR-D14 per-rc slot without a delta, prod slot with one: the REQUESTED release's full bundle is installed" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ \"\$(djson)\" = 'full no_delta $RUNREL' ] && [ -z \"\$(reqs $DPROD_PATH)\$(reqs $DPROD_PATH.sha256)\" ]" "rc=$(rc) inst=$(installed) (delta: $DRC_SHA) json=$(djson)"
+dfresh d14b
+mv "$WORK/store/$DRC_PATH" "$WORK/store/$DPROD_PATH"; mv "$WORK/store/$DRC_PATH.sha256" "$WORK/store/$DPROD_PATH.sha256"
+run "$V1"
+ok "OTAR-D14b ... a request for the prod release itself still uses the prod slot's delta" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$DRC_SHA' ]" "rc=$(rc) inst=$(installed) json=$(djson) out: $(out)"
+
+# S3: the refusal belongs to the refused FILE, not to its name
+dfresh d15; printf 'base_mismatch\n' > "$C/delta_hook_reason"; : > "$C/state/delta-failed.18.4.1.2.prod.BOSv1.6.0"
+run "$V1" "$RC"
+rm -f "$C/delta_hook_reason"; : > "$C/calls"; : > "$C/log"
+head -c $((SIZE / 8)) /dev/urandom > "$WORK/store/$DRC_PATH"; FIX_SHA=$(sha "$WORK/store/$DRC_PATH")
+printf '%s  %s\n' "$FIX_SHA" "$(basename "$DRC_PATH")" > "$WORK/store/$DRC_PATH.sha256"
+run "$V1" "$RC"
+ok "OTAR-D15 a corrected delta under the same name IS tried, and the markers are gone afterwards" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(installed)\" = '$FIX_SHA' ] && [ \"\$(djson)\" = 'delta  $RUNREL' ] && ! ls '$C/state' | grep -q delta-failed" "rc=$(rc) inst=$(installed) state=$(ls "$C/state" | tr '\n' ' ') json=$(djson) out: $(out)"
+
 # coverage (rule 9): every case must have actually run the installer
 ran=0; for d in "$WORK"/case/*; do [ -s "$d/out" ] && ran=$((ran+1)); done
-ok "OTAR-99 all 19 cases ran the installer" "[ $ran = 19 ]" "ran=$ran"
+ok "OTAR-99 all 37 cases ran the installer" "[ $ran = 37 ]" "ran=$ran"
 
 echo "--- ota_resume: $pass passed, $fail failed ---"
 [ "$fail" = 0 ]
