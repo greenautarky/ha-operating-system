@@ -27,8 +27,19 @@ z2m / mosquitto / add-on container logs.
   device still carrying ga_heating < 0.4.0.
 - HEAT-04 `.storage/ga_heating` `room_modes[<room>]` == live state (the
   2026-08-27 "mode never reached the state machine" class, ga-heating #27).
-- HEAT-05 no `/set` publish carrying `occupied_heating_setpoint`/`system_mode`
-  in the hmvapp/default_addon logs; hmvapp absent is a PASS (rework may remove it).
+- HEAT-05 no add-on writes a plan setpoint or a mode to a valve, across the
+  `ga_hmvapp_addon`, `ga_default_addon` and `ga_manager` logs of the last 10 min.
+  A write line is a `zigbee2mqtt/0x<ieee>/set` publish (hmvapp, default_addon) or
+  ga_manager's own `profile-apply: <valve> <- {<field>: <value>}` line (0.284.0;
+  it does not log the topic). Red when a write line carries
+  `occupied_heating_setpoint`, `current_heating_setpoint` or `system_mode`.
+  Green on `frost_protection_temperature` alone — the one field ADR-0021's
+  amendment of 2026-12-08 (ADR-0053 §13.11.1) lets ga_manager write; the field is
+  the licence, not the sender. `system_mode` stays red for every add-on
+  (Thomas' decision, 2026-12-10): ga_manager does not write it, so nothing is lost.
+  Reported per add-on: lines, write lines, writes. Absent hmvapp/default_addon =
+  PASS saying so; absent `ga_manager`, an unreadable log, or nothing inspected =
+  FAIL (cannot inspect is not clean).
 - HEAT-06 for every valve in a room with a dedicated sensor,
   `sensor.hm_<ieee>_desired_offset` exists with a numeric state, `contract == 1`
   and `valid_until` in the future. ISO-8601 UTC stamps are compared as strings
@@ -76,5 +87,19 @@ STATEFUL Core (`GA_HEAT_LIVE`: service calls change what the next read returns,
 a valve write turns an `auto` room manual, `late-echo` re-manuals it once after a
 restore, `hvac-refused` makes `set_hvac_mode` fail), and the selftest checks
 where the rooms END plus three mutations of `room_modes.sh` (no restore, hard
-`auto`, one-shot without re-check), each of which must turn HEAT-12 red. CI runs it on every PR (lint.yml, step
+`auto`, one-shot without re-check), each of which must turn HEAT-12 red.
+
+HEAT-05's carve-out is proven the same way, since a check that only ever goes
+green proves nothing: a plan setpoint, a current setpoint or `system_mode`
+written by ga_manager must be RED, the frost floor alone from the same sender
+GREEN, and the original hmvapp setpoint case stays RED. Every fixture also
+asserts the coverage line, so a green over zero inspected write lines cannot
+pass for a carve-out. Mutations of `test.sh` back them: dropping the matched
+keys, dropping `ga_manager` from the inspected slugs, or removing the ga_manager
+write-line shape must turn a must-fail fixture GREEN; putting
+`frost_protection_temperature` back among the matched keys must turn the
+frost-floor fixture RED. (Wording taken over from ha-operating-system#1264,
+Ahmad.)
+
+CI runs it on every PR (lint.yml, step
 "Heating suite selftest", next to provisioning/selftest.sh).
