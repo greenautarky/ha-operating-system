@@ -224,7 +224,7 @@ world_env() {   # the environment the ladder runs with (every path moved into $W
     GA_NMCLI="$W/stubs/nmcli" GA_IP="$W/stubs/ip" PATH="$W/stubs:$PATH" W="$W" \
     GA_NETBIRD="$W/stubs/netbird" GA_SYSTEMCTL="$W/stubs/systemctl" GA_JQ="${GA_JQ:-jq}" \
     GA_UPLINK_PATH_PROBE="$W/stubs/path-probe" GA_UPLINK_PATHS_DIR="$W/run/paths" \
-    GA_LADDER_STATE="$W/run/state" GA_LADDER_BOOT_MARK="$W/run/booted" GA_LADDER_PARK_DIR="${SIM_PARK_DIR:-$W/run/parked}" \
+    GA_LADDER_STATE="$W/run/state" GA_LADDER_BOOT_MARK="$W/run/booted" GA_LADDER_PARK_DIR="$W/run/parked" \
     GA_LADDER_TRIED_DIR="$W/run/tried" GA_LADDER_STATUS="$W/status.json" GA_SHARE_PUBLISH="$PUBLISH_BIN" \
     GA_SHARE_STAGE_DIR="$W/stage" GA_UPLINK_HIST_DIR="$W/hist" GA_LADDER_SYS_NET="$W/sys" \
     GA_BOARD_CONF="$W/no-board.conf" GA_LADDER_RESCAN_WAIT_S=0 GA_UPLINK_STRIKE_GAP_S=0 \
@@ -247,6 +247,7 @@ sim_tick() {   # one timer period: time passes, NM does its thing, the ladder ru
 world_env_pairs() {   # world_env as KEY=VALUE words (no spaces in any value: the workdir is a mktemp path)
     world_env env | grep -E '^(GA_|PATH=|W=)' | grep -v '^PATH=' | tr '\n' ' '
     printf 'W=%s ' "$W"
+    [ -z "${SIM_KEEP_VOLATILE:-}" ] || printf 'GA_LADDER_PARK_KEEP_DIR=%s/run/keep ' "$W"
 }
 sim_ticks() { _i=0; while [ "$_i" -lt "$1" ]; do sim_tick; _i=$((_i+1)); done; }
 sim_now() { cat "$W/now"; }
@@ -281,7 +282,7 @@ w_nb()     { echo "$2" > "$W/nb_$1"; }                        # w_nb relays 0 | 
 o_conn()   { ( . "$W/lib.sh"; default_conn ); }               # what carries the default route
 verdict_of_conn_w() { ( . "$W/lib.sh"; verdict_of_conn "$1" ); }
 o_switches() { grep -c ' SWITCH seq=' "$W/journal" 2>/dev/null || true; }
-o_parked() { ls "${SIM_PARK_DIR:-$W/run/parked}" 2>/dev/null | tr '\n' ' '; }
+o_parked() { ls "$W/run/parked" 2>/dev/null | tr '\n' ' '; }
 o_journal_has() { grep -q -- "$1" "$W/journal"; }
 o_autoconnect() { ( . "$W/lib.sh"; prof_field "$1" 4 ); }
 

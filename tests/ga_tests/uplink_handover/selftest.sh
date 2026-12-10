@@ -18,8 +18,7 @@
 #   B  the check library: empty input, a mesh without relays, a partial DNS answer, a double
 #      switch line are red; "fm not asked" is SKIP and never PASS
 #   C  the harness: SKIP is never counted as PASS; a run that inspects nothing fails
-#   D  the green proof for the known gap KG-03: with the park records on persistent storage the
-#      three reboot checks PASS (so they CAN pass); on the live ladder they are reported as open gaps
+#   D  reboot checks (KG-03, closed by #1275): green on the live ladder; red when the record lives only in /run
 #   E  the device fault injector (fault_selftest.sh)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -103,11 +102,11 @@ ok "C1 a SKIP is reported as SKIP and not counted as a pass" 'grep -q "^  SKIP  
 ho 'NO-SUCH-SCENARIO'
 ok "C2 a run that inspects nothing FAILS (exit non-zero)" '[ $RC -ne 0 ]' "rc=$RC"
 
-echo "--- D: green proof of the reboot checks (KG-03) ---"
-ho 'HO-S7' SIM_PARK_PERSIST=1
-ok "D1 with the park records on persistent storage HO-S7b/d/e PASS" 'green HO-S7b && green HO-S7d && green HO-S7e && [ $RC -eq 0 ]' "$(grep 'HO-S7' "$T/out" | head -6)"
+echo "--- D: the reboot checks (KG-03, fixed by #1275) ---"
 ho 'HO-S7'
-ok "D2 on the live ladder the same three are reported as OPEN gaps, not as passes" 'grep -q "^  GAP   HO-S7b" "$T/out" && grep -q "^  GAP   HO-S7d" "$T/out" && grep -q "^  GAP   HO-S7e" "$T/out" && ! green HO-S7b && [ $RC -eq 0 ]'
+ok "D1 on the live ladder HO-S7a-e all PASS" 'green HO-S7a && green HO-S7b && green HO-S7d && green HO-S7e && [ $RC -eq 0 ]' "$(grep 'HO-S7' "$T/out" | head -6)"
+ho 'HO-S7' SIM_KEEP_VOLATILE=1
+ok "D2 mutant: the park record only in /run (as before #1275): HO-S7b, d and e go RED, S7a stays green" 'red HO-S7b && red HO-S7d && red HO-S7e && green HO-S7a' "$(grep 'HO-S7' "$T/out" | head -6)"
 
 echo "--- F: the device half, without a device ---"
 DEVT="$ROOT/tests/ga_tests/uplink_handover_device/test.sh"

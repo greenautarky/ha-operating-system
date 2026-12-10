@@ -196,36 +196,29 @@ fi
 # ---------------------------------------------------------------- S7
 if want HO-S7; then
 echo "--- HO-S7: reboot in the middle of a failover ---"
-# The ladder keeps its park records in /run (gone after a reboot) while `autoconnect no` sits in
-# NetworkManager's keyfile (survives it): unpark_all_on_boot() walks an EMPTY directory and a rung
-# parked before the reboot stays disabled. SIM_PARK_PERSIST=1 puts the records where they survive
-# (the proposed fix) - that is how selftest.sh proves these checks can pass.
-[ "${SIM_PARK_PERSIST:-0}" = 1 ] && SIM_PARK_DIR="$TOP/persist-parked" || SIM_PARK_DIR=""
-export SIM_PARK_DIR
-s7gap() { if [ "${SIM_PARK_PERSIST:-0}" = 1 ]; then ok "$1" "$2" "$3" "$4"; else gap "$1" "$2" "$3" "$4"; fi; }
-GAP3="parked record lives in /run, the 'autoconnect no' in the keyfile: after a reboot unpark_all_on_boot() finds nothing to lift (KG-03)"
+# Since #1275 the ladder keeps a persistent park record (hist/parked) next to the one in /run, so a rung parked
+# before a reboot is lifted after it. SIM_KEEP_VOLATILE=1 puts that record in /run again (selftest mutant).
 # (a) the reboot hits right after the park + switch tick, before the verification tick
-rm -rf "$TOP/persist-parked"; fresh s7a wifiB; echo 1 > "$W/fm_seen"; sim_ticks 2; w_net NetA limited
+fresh s7a wifiB; echo 1 > "$W/fm_seen"; sim_ticks 2; w_net NetA limited
 sim_until 'o_journal_has "parked .wifiA"' "$GA_HANDOVER_FAILOVER_LIMIT_S"
 sim_reboot
 ok HO-S7a "reboot mid-failover: NM comes up on a working rung (the parked one stays off)" '[ -n "$(o_conn)" ] && [ "$(verdict_of_conn_w "$(o_conn)")" = full ] && [ "$(o_conn)" != wifiA ]' "on '$(o_conn)'"
 sim_until '[ "$(o_autoconnect wifiA)" = yes ]' "$GA_HANDOVER_BOOT_LIMIT_S"; _rc=$?
-s7gap HO-S7b "the first ladder tick after the boot lifts the park within ${GA_HANDOVER_BOOT_LIMIT_S}s (took ${ELAPSED}s)" '[ $_rc -eq 0 ]' "wifiA autoconnect=$(o_autoconnect wifiA) $GAP3"
+ok HO-S7b "the first ladder tick after the boot lifts the park within ${GA_HANDOVER_BOOT_LIMIT_S}s (took ${ELAPSED}s)" '[ $_rc -eq 0 ]' "wifiA autoconnect=$(o_autoconnect wifiA) "
 ok HO-S7c "and the device is still on a working rung" '[ "$(verdict_of_conn_w "$(o_conn)")" = full ]' "on '$(o_conn)'"
 # (b) the reboot hits, the Wi-Fi has healed meanwhile and the spare is gone at boot
-rm -rf "$TOP/persist-parked"; fresh s7b wifiB; echo 1 > "$W/fm_seen"; sim_ticks 2; w_net NetA limited
+fresh s7b wifiB; echo 1 > "$W/fm_seen"; sim_ticks 2; w_net NetA limited
 sim_until 'o_journal_has "parked .wifiA"' "$GA_HANDOVER_FAILOVER_LIMIT_S"
 w_net NetA full; w_air NetB 0; w_air GA-0000 0
 sim_reboot
 sim_until '[ "$(o_conn)" = wifiA ] && [ "$(verdict_of_conn_w wifiA)" = full ]' "$GA_HANDOVER_BOOT_LIMIT_S"; _rc=$?
-s7gap HO-S7d "reboot, spare gone, parked Wi-Fi healed: back on it within ${GA_HANDOVER_BOOT_LIMIT_S}s of the boot (took ${ELAPSED}s)" '[ $_rc -eq 0 ]' "on '$(o_conn)' autoconnect=$(o_autoconnect wifiA) $GAP3"
+ok HO-S7d "reboot, spare gone, parked Wi-Fi healed: back on it within ${GA_HANDOVER_BOOT_LIMIT_S}s of the boot (took ${ELAPSED}s)" '[ $_rc -eq 0 ]' "on '$(o_conn)' autoconnect=$(o_autoconnect wifiA) "
 # (c) the reboot hits and nothing but the parked Wi-Fi exists: the device must not stay offline
-rm -rf "$TOP/persist-parked"; fresh s7c wifiB; sim_ticks 2; w_net NetA limited
+fresh s7c wifiB; sim_ticks 2; w_net NetA limited
 sim_until 'o_journal_has "parked .wifiA"' "$GA_HANDOVER_FAILOVER_LIMIT_S"
 w_air NetB 0; w_air GA-0000 0
 sim_reboot; sim_ticks 6
-s7gap HO-S7e "reboot with nothing else left: the parked Wi-Fi is joined again, the device is not offline for good" '[ "$(o_conn)" = wifiA ]' "on '$(o_conn)' autoconnect=$(o_autoconnect wifiA) $GAP3"
-SIM_PARK_DIR=""; export SIM_PARK_DIR
+ok HO-S7e "reboot with nothing else left: the parked Wi-Fi is joined again, the device is not offline for good" '[ "$(o_conn)" = wifiA ]' "on '$(o_conn)' autoconnect=$(o_autoconnect wifiA) "
 fi
 
 # ---------------------------------------------------------------- counter-tests

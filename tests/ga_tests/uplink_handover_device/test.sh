@@ -173,7 +173,7 @@ if want S7; then
             show_verdict S7-up "after the reboot the device stands on a working rung within ${GA_HANDOVER_BOOT_LIMIT_S}s" "$([ -n "$(conn_now)" ] && echo 0 || echo 1)" "on '$(conn_now)'"
             run_test S7-net "...and has internet (NM full)" "[ \"\$(nmcli -t -f CONNECTIVITY general status)\" = full ]"
             disarm
-            wait_conn "$PA" "$GA_HANDOVER_RETURN_LIMIT_S"; show_verdict S7-back "after the revert the parked profile is lifted and the device is back on '$PA' within ${GA_HANDOVER_RETURN_LIMIT_S}s" "$?" "on '$(conn_now)' - a reboot between park and unpark leaves the profile off (host gap KG-03)"
+            wait_conn "$PA" "$GA_HANDOVER_RETURN_LIMIT_S"; show_verdict S7-back "after the revert the parked profile is lifted and the device is back on '$PA' within ${GA_HANDOVER_RETURN_LIMIT_S}s" "$?" "on '$(conn_now)' (KG-03, fixed by #1275)"
         else
             arm ap-gone "$PA" --keep-over-reboot; _t0=$(date +%s)
             until ladder_log "$_t0" | grep -q "parked '$PA'"; do [ $(( $(date +%s) - _t0 )) -ge "$GA_HANDOVER_FAILOVER_LIMIT_S" ] && break; sleep "$POLL_S"; done
