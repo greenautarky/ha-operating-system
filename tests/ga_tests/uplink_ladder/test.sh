@@ -85,7 +85,7 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     GA_BOARD_CONF="$WORK/no-board.conf" GA_LTE_APN_FILE="${GA_LTE_APN_FILE:-$WORK/no-apn-file}" \
     NM_PRIO="${NM_PRIO:-}" NM_SCAN="${NM_SCAN:-$WORK/scan-two}" NM_IFACE="${NM_IFACE:-eth0}" NM_SCAN_AFTER="${NM_SCAN_AFTER:-}" \
     GA_LADDER_RESCAN_WAIT_S=0 GA_LADDER_TRIED_DIR="$WORK/tried" \
-    GA_NMCLI="$WORK/nmcli" GA_IP="$WORK/ip" GA_LADDER_SYS_NET="$WORK/sys" \
+    GA_NMCLI="${GA_NMCLI_OVERRIDE:-$WORK/nmcli}" GA_IP="$WORK/ip" GA_LADDER_SYS_NET="$WORK/sys" \
     GA_LADDER_STATE="$WORK/state" GA_LADDER_BOOT_MARK="$WORK/booted" \
     GA_LADDER_PARK_DIR="$WORK/parked" GA_LADDER_STATUS="$WORK/status.json" \
     GA_SHARE_PUBLISH="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-share-publish" \
@@ -702,6 +702,123 @@ printf 'openstick-auto:wlan0\n' > "$WORK/active"
 NM_PRIO="$WORK/ret-prio" run full full "$WORK/ret-rungs" $((S+240+30))
 [ -f "$WORK/state.switch" ] && PASS "RET-STATE-04 a full tick inside the settle window does not clear the switch record yet" || FAIL "RET-STATE-04" "record cleared before SETTLE_S"
 printf 'site-wifi:wlan0\n' > "$WORK/active"
+
+
+# ── PARK-PERSIST: the park record must survive a reboot (Odoo #2228, K0 2026-12-10) ──
+# park() writes `autoconnect no` into NetworkManager's keyfile (persistent) and the record that
+# undoes it used to live in /run. A reboot inside the cooldown lost the record: the customer
+# Wi-Fi stayed off for good. These cases use a STATEFUL nmcli (profiles + autoconnect kept in a
+# file, `modify` really changes it) and a real "reboot" = /run (state, booted, parked, tried)
+# gone while the persistent dir (hist/) stays.
+echo ""
+echo "--- PARK-PERSIST: a reboot inside the cooldown must not leave the Wi-Fi off ---"
+mkdir -p "$WORK/pp"
+cat > "$WORK/nmcli-pp" <<'STUB'
+#!/bin/sh
+# stateful layer over the base stub: $PP_STATE = name|uuid|autoconnect|type
+case "$*" in
+  "-g connection.uuid connection show uuid "*)
+      awk -F'|' -v u="$6" '$2==u {f=1; print $2} END{exit !f}' "$PP_STATE"; exit $? ;;
+  "-g connection.uuid connection show "*)
+      for _a in "$@"; do :; done
+      awk -F'|' -v n="$_a" '$1==n {f=1; print $2} END{exit !f}' "$PP_STATE"; exit $? ;;
+  "-g connection.autoconnect connection show "*)
+      for _a in "$@"; do :; done
+      awk -F'|' -v n="$_a" '$1==n {f=1; print $3} END{exit !f}' "$PP_STATE"; exit $? ;;
+  "connection modify uuid "*" connection.autoconnect "*)
+      [ -s "$PP_NMDOWN" ] && exit 8
+      awk -F'|' -v OFS='|' -v u="$4" -v v="$6" '$2==u {$3=v; f=1} {print} END{exit !f}' "$PP_STATE" > "$PP_STATE.n" || { rm -f "$PP_STATE.n"; exit 10; }
+      mv "$PP_STATE.n" "$PP_STATE"; exit 0 ;;
+  "connection modify "*" connection.autoconnect "*)
+      [ -s "$PP_NMDOWN" ] && exit 8
+      _v=$(printf '%s' "$*" | awk '{print $NF}'); _n=${*#connection modify }; _n=${_n% connection.autoconnect *}
+      awk -F'|' -v OFS='|' -v n="$_n" -v v="$_v" '$1==n {$3=v; f=1} {print} END{exit !f}' "$PP_STATE" > "$PP_STATE.n" || { rm -f "$PP_STATE.n"; exit 10; }
+      mv "$PP_STATE.n" "$PP_STATE"; exit 0 ;;
+esac
+exec "$NM_BASE" "$@"
+STUB
+chmod +x "$WORK/nmcli-pp"
+pp_state() { printf '%s\n' "$@" > "$WORK/pp/state"; : > "$WORK/pp/nmdown"; }
+pp_ac() { awk -F'|' -v n="$1" '$1==n {print $3}' "$WORK/pp/state"; }
+pp_run() {   # pp_run <cached> <forced> [now]  - profile list is derived from the state file
+    if [ -s "$WORK/pp/nmdown" ]; then : > "$WORK/pp/list"; else awk -F'|' '{print $1 ":" $4 ":" $3}' "$WORK/pp/state" > "$WORK/pp/list"; fi
+    PP_STATE="$WORK/pp/state" PP_NMDOWN="$WORK/pp/nmdown" NM_BASE="$WORK/nmcli" GA_NMCLI_OVERRIDE="$WORK/nmcli-pp" \
+        run "$1" "$2" "$WORK/pp/list" "${3:-1000000}"
+}
+pp_reboot() { rm -rf "$WORK/state" "$WORK/parked" "$WORK/booted" "$WORK/tried"; }   # /run is gone, /mnt/data (hist) stays
+pp_keys() { ls "$WORK/hist/parked" 2>/dev/null | grep -vc '\.tmp$' | tr -d ' '; }
+pp_key() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+pp_clean() { rm -rf "$WORK/state" "$WORK/parked" "$WORK/booted" "$WORK/tried" "$WORK/hist/parked"; }
+export PP_STATE="$WORK/pp/state" PP_NMDOWN="$WORK/pp/nmdown" NM_BASE="$WORK/nmcli"
+WIFI='home wifi'
+PROF_W="$WIFI|uuid-w|yes|802-11-wireless"; PROF_S='openstick-auto|uuid-s|yes|802-11-wireless'
+PROF_E='Wired connection 1|uuid-e|no|802-3-ethernet'
+printf '%s:wlan0\n' "$WIFI" > "$WORK/active"
+strike3() { pp_run limited limited 1000000; pp_run limited limited 1000000; pp_run limited limited 1000000; }
+
+echo "--- PP-01 reboot during the cooldown: the Wi-Fi is switched back on, the record is gone"
+pp_clean; pp_state "$PROF_W" "$PROF_S" "$PROF_E"; strike3
+[ "$(pp_ac "$WIFI")" = no ] && [ "$(pp_keys)" = 1 ] && PASS "PP-01 precondition: parked (autoconnect no) and a persistent record exists" || FAIL "PP-01 precondition" "ac=$(pp_ac "$WIFI") records=$(pp_keys)"
+pp_reboot; pp_run full full 1000100      # 100 s into a 900 s cooldown
+[ "$(pp_ac "$WIFI")" = yes ] && PASS "PP-01 after the reboot the customer Wi-Fi has autoconnect yes again (profile name with a space)" || FAIL "PP-01 Wi-Fi stays off after a reboot (the #2228 K0 defect)" "autoconnect=$(pp_ac "$WIFI")"
+[ "$(pp_keys)" = 0 ] && PASS "PP-01 the record is removed after the restore" || FAIL "PP-01 record removed" "records=$(pp_keys)"
+
+echo "--- PP-02 counter: Ethernet that was switched off ON PURPOSE is never switched on"
+[ "$(pp_ac 'Wired connection 1')" = no ] && PASS "PP-02 Ethernet default-off stays off through park + reboot + restore" || FAIL "PP-02 Ethernet switched on" "autoconnect=$(pp_ac 'Wired connection 1')"
+pp_clean; pp_state "$PROF_W" "$PROF_S" "$PROF_E"; pp_reboot; pp_run full full 1000100
+[ "$(pp_ac 'Wired connection 1')" = no ] && PASS "PP-02 a boot with no record at all leaves the off Ethernet off" || FAIL "PP-02b" "autoconnect=$(pp_ac 'Wired connection 1')"
+
+echo "--- PP-03 counter: normal cooldown expiry (no reboot) still unparks, and drops the record"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; strike3
+pp_run full full 1000300
+[ "$(pp_ac "$WIFI")" = no ] && PASS "PP-03 still parked 300 s in" || FAIL "PP-03 held" "autoconnect=$(pp_ac "$WIFI")"
+pp_run full full 1001000
+[ "$(pp_ac "$WIFI")" = yes ] && [ "$(pp_keys)" = 0 ] && PASS "PP-03 cooldown expired: autoconnect yes and the persistent record is removed" || FAIL "PP-03 expiry" "ac=$(pp_ac "$WIFI") records=$(pp_keys)"
+
+echo "--- PP-04 power loss between the two steps"
+pp_clean; pp_state "$PROF_W" "$PROF_S"
+mkdir -p "$WORK/hist/parked"; printf '%s\nuuid-w\n' "$WIFI" > "$WORK/hist/parked/$(pp_key "$WIFI")"   # record written, autoconnect not yet changed
+pp_reboot; pp_run full full 1000100
+[ "$(pp_ac "$WIFI")" = yes ] && [ "$(pp_keys)" = 0 ] && PASS "PP-04a record on disk, autoconnect still yes: restore is a harmless no-op, record removed" || FAIL "PP-04a" "ac=$(pp_ac "$WIFI") records=$(pp_keys)"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; strike3
+pp_reboot; pp_run full full 1000100
+[ "$(pp_ac "$WIFI")" = yes ] && PASS "PP-04b record + autoconnect no on disk (the other side of the gap): restored" || FAIL "PP-04b" "ac=$(pp_ac "$WIFI")"
+
+echo "--- PP-05 /mnt/data not writable: autoconnect is NOT changed"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; : > "$WORK/notadir"
+export GA_LADDER_PARK_KEEP_DIR="$WORK/notadir/parked"
+strike3
+unset GA_LADDER_PARK_KEEP_DIR
+[ "$(pp_ac "$WIFI")" = yes ] && PASS "PP-05 no record possible -> the profile keeps autoconnect yes (nothing to lose in a reboot)" || FAIL "PP-05 autoconnect changed without a record" "autoconnect=$(pp_ac "$WIFI")"
+grep -q 'connection down home wifi' "$WORK/nm.log" && PASS "PP-05 the rung is still taken down for the cooldown" || FAIL "PP-05 down" "$(tr '\n' ';' < "$WORK/nm.log")"
+rm -f "$WORK/notadir"
+
+echo "--- PP-06 profile deleted meanwhile"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; strike3
+pp_reboot; pp_state "$PROF_S" "$PROF_E"     # the Wi-Fi profile is gone; the others unchanged
+pp_run full full 1000100
+[ "$(pp_keys)" = 0 ] && [ "$(pp_ac openstick-auto)" = yes ] && [ "$(pp_ac 'Wired connection 1')" = no ] \
+    && PASS "PP-06 deleted profile: record dropped, no other profile touched" || FAIL "PP-06" "records=$(pp_keys) s=$(pp_ac openstick-auto) e=$(pp_ac 'Wired connection 1')"
+echo "--- PP-07 profile renamed meanwhile (found by uuid)"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; strike3
+pp_reboot; pp_state "new name|uuid-w|no|802-11-wireless" "$PROF_S"
+pp_run full full 1000100
+[ "$(pp_ac 'new name')" = yes ] && [ "$(pp_keys)" = 0 ] && PASS "PP-07 renamed profile is restored by uuid" || FAIL "PP-07" "ac=$(pp_ac 'new name') records=$(pp_keys)"
+echo "--- PP-08 NetworkManager not answering at the first tick: record kept, retried"
+pp_clean; pp_state "$PROF_W" "$PROF_S"; strike3
+pp_reboot; echo down > "$WORK/pp/nmdown"; pp_run full full 1000100
+[ "$(pp_keys)" = 1 ] && [ "$(pp_ac "$WIFI")" = no ] && PASS "PP-08 NM down: record kept, nothing guessed" || FAIL "PP-08" "records=$(pp_keys) ac=$(pp_ac "$WIFI")"
+: > "$WORK/pp/nmdown"; pp_run full full 1000200
+[ "$(pp_ac "$WIFI")" = yes ] && [ "$(pp_keys)" = 0 ] && PASS "PP-08 next tick with NM up: restored" || FAIL "PP-08 retry" "ac=$(pp_ac "$WIFI") records=$(pp_keys)"
+echo "--- PP-09 special characters in the profile name"
+SPEC='Café "Gast" #1 $x'
+pp_clean; pp_state "$SPEC|uuid-c|yes|802-11-wireless" "$PROF_S"; printf '%s:wlan0\n' "$SPEC" > "$WORK/active"; strike3
+pp_reboot; pp_run full full 1000100
+[ "$(pp_ac "$SPEC")" = yes ] && [ "$(pp_keys)" = 0 ] && PASS "PP-09 quotes, UTF-8, # and \$ in the name survive the record" || FAIL "PP-09" "ac=$(pp_ac "$SPEC") records=$(pp_keys)"
+echo "--- PP-10 must-not-flag: a Wi-Fi at autoconnect no WITHOUT a record is left alone (not told apart from a person's choice)"
+pp_clean; pp_state "$WIFI|uuid-w|no|802-11-wireless" "$PROF_S"; printf '%s:wlan0\n' "$WIFI" > "$WORK/active"; pp_reboot; pp_run full full 1000100
+[ "$(pp_ac "$WIFI")" = no ] && PASS "PP-10 no record, no guess" || FAIL "PP-10" "autoconnect=$(pp_ac "$WIFI")"
+printf 'home-wifi:wlan0\n' > "$WORK/active"
 
 echo ""
 echo "Results: $pass passed, $fail failed"
