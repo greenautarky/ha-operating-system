@@ -10,17 +10,17 @@
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
-      "version": "2.12.1-12"
+      "version": "2.12.1-13",
+      "store_ahead": {
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
+        "until": "2026-12-18"
+      }
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.277.14",
+      "version": "0.284.1",
       "store_ahead": {
-        "reason": "DUT2 proves 0.277.14 (Odoo #1877 MQTT identity binding, influx_freshness) before any store sync; the field store stays at 0.277.11 (Manager 2026-11-25, BOSv1.6.2-dev18). Seed from the bench store.",
-        "until": "2026-12-18"
-      },
-      "hold": {
-        "reason": "dev18 proves 0.277.14 alone (Odoo #1877, influx_freshness); 0.278.0 (#415) and 0.279.0 (#414) come after it, one proof at a time (Manager 2026-11-25).",
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182); iHost pin PR #1266. 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
         "until": "2026-12-18"
       }
     },
