@@ -253,10 +253,13 @@ jobs:
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ota_resume/test.sh
 
       - name: ota_resume selftest — every guard goes red on its own defect
-        # Ten mutants of the LIVE installer (fallback on any error, no resume,
+        # Mutants of the LIVE installer (fallback on any error, no resume,
         # no sha256 check, request not persisted, a renamed status key, no
         # stall detection, no supersede, a stale partial kept after a refused
-        # resume, no per-run deadline, attempts reset per run); each must turn
+        # resume, no per-run deadline, attempts reset per run, no heartbeat,
+        # and for the delta path: no full bundle after a failed delta, the
+        # refusal not remembered or tied to the name, the probe retried, its
+        # partial or its decision lost, the prod slot's delta); each must turn
         # exactly the named check red. A mutation
         # target no longer in the script fails the step (rule 51).
         timeout-minutes: 20
