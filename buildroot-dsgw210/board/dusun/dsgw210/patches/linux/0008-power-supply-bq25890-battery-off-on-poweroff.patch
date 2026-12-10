@@ -65,8 +65,8 @@ Signed-off-by: GreenAutarky OS <noreply@greenautarky.invalid>
 +		return NOTIFY_DONE;
 +
 +	/*
-+	 * On battery: the power is gone now. Still running means that input power
-+	 * came back at this very moment, or that the switch did not work.
++	 * On battery: the power is gone now. Reaching the loop means that input
++	 * power came back at this very moment, or that the switch did not work.
 +	 */
 +	for (waited = 0; waited < BQ25890_BATFET_WAIT_MS; waited += BQ25890_BATFET_POLL_MS) {
 +		msleep(BQ25890_BATFET_POLL_MS);
