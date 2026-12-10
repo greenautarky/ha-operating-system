@@ -18,8 +18,8 @@ StartLimitBurst=10
 [Service]
 Type=simple
 
-# /run/fluent-bit: scratch dir kept across restarts within a boot. The systemd-input
-# cursor DB moved to /mnt/data/fluent-bit/db (persistent journal, see fluent-bit.conf).
+# /run/fluent-bit holds the systemd-input cursor DB (see fluent-bit.conf). Kept
+# across restarts within a boot, gone after a reboot.
 RuntimeDirectory=fluent-bit
 RuntimeDirectoryPreserve=yes
 

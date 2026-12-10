@@ -1,0 +1,9 @@
+		ramoops@30000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x30000000 0x0 0x100000>;
+			console-size = <0x80000>;
+			record-size = <0x20000>;
+			ftrace-size = <0x0>;
+			pmsg-size = <0x0>;
+			ecc-size = <16>;
+		};

@@ -730,7 +730,7 @@ if ! rauc info "$BUNDLE" >/dev/null 2>&1; then
     exit 4
 fi
 
-# Persist a bounded failure trail (second line next to the persistent journal)
+# The journal is RAM-only (Storage=volatile): persist a bounded failure trail
 # BEFORE the install, so a failed or rolled-back update leaves evidence on the
 # data partition. Never blocks or fails the install (the script exits 0).
 JOURNAL_DUMP_BIN="${GA_JOURNAL_DUMP_BIN:-/usr/libexec/ga-journal-dump}"
@@ -766,7 +766,9 @@ fi
 
 stop_heartbeat
 write_delta_info
-echo "[ga-rauc-install] install OK ($PAYLOAD payload${DELTA_REASON:+, delta fallback: $DELTA_REASON}) — scheduling reboot in 5s"
+# WARNING level on purpose (Odoo #2230): this is the REBOOT REASON of an update, and the
+# host/kernel trail keeps only priority <= warning.
+echo "<4>[ga-rauc-install] REBOOT REASON: RAUC install OK ($PAYLOAD payload${DELTA_REASON:+, delta fallback: $DELTA_REASON}) - scheduling reboot in 5s"
 rm -f "$BUNDLE"
 write_status rebooting
 clear_state

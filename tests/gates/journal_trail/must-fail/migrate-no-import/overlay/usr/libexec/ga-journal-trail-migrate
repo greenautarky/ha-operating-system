@@ -1,0 +1,7 @@
+#!/bin/sh
+: <<'FIXTURE_STUB'
+# fixture stub
+        [ "$rc" = 0 ] && salvaged=1
+    if [ "$salvaged" = 0 ]; then
+        loud "salvage failed - KEPT"
+FIXTURE_STUB

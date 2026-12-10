@@ -1,0 +1,106 @@
+#!/bin/sh
+# ga-journal-trail-migrate - upgrade path from BOSv1.6.2 (persistent journal) to the
+# volatile journal + host/kernel trail (BOSv1.6.3, Odoo #2230).
+#
+# BOSv1.6.2 ran Storage=persistent: up to 64 MiB of journal files sit in
+# /var/log/journal (bind mount of /mnt/data/logs on the data partition), plus a
+# fluent-bit cursor DB that pointed into them. With Storage=volatile nothing writes
+# or reads them any more: they would occupy SD space for good, and `journalctl`
+# would keep merging the stale boots into every query. So, once per upgrade:
+#
+#   1. SALVAGE: the host/kernel warnings of the old journal go into the trail
+#      (`ga-journal-trail import-journal`: the same selection as every flush, bounded
+#      to one flush).
+#   2. CLEAN: the old journal files and the old cursor DB are deleted - but only when
+#      the salvage succeeded, or when it already failed once on an earlier boot (the
+#      files are then discarded, loudly: a corrupt old journal must not stay for ever).
+#
+# Never fails the boot (always exit 0). Every degraded path is LOUD: a "<4>" line
+# (journald priority warning, reaches the log shipper), never a silent skip:
+#   - journald holds files open under the directory (Storage= is NOT volatile, a board
+#     drop-in flipped it back): nothing is touched, the warning names the cause
+#   - the salvage failed: files kept (first time) / discarded (second time)
+#   - files remain after the delete (read-only mount, busy): count reported
+# Idempotent and silent on a device that has nothing to migrate (fresh flash, or
+# already migrated): reads one directory, writes nothing.
+#
+# Test hooks (host tests only): GA_JM_JOURNAL, GA_JM_FLUENT_DB, GA_JM_TRAIL, GA_JM_PROC,
+# GA_JM_PIDS, GA_JM_STATE.
+
+JDIR="${GA_JM_JOURNAL:-/var/log/journal}"
+FDB="${GA_JM_FLUENT_DB:-/mnt/data/fluent-bit/db}"
+TRAILBIN="${GA_JM_TRAIL:-/usr/libexec/ga-journal-trail}"
+PROC="${GA_JM_PROC:-/proc}"
+STATE="${GA_JM_STATE:-/mnt/data/journal-trail/.legacy-salvage-failed}"
+
+loud() { echo "<4>ga-journal-trail-migrate: WARNING: $*"; }
+
+list_legacy() { # journal files at depth <= 2 (machine-id dir / flat)
+    find "$JDIR" -maxdepth 2 -type f \( -name '*.journal' -o -name '*.journal~' \) 2>/dev/null
+}
+
+legacy="$(list_legacy)"
+fdb_left="$(ls -1 "$FDB"/tier1-systemd.db* 2>/dev/null)"
+if [ -z "$legacy" ] && [ -z "$fdb_left" ]; then
+    echo "<6>ga-journal-trail-migrate: nothing to migrate (no legacy journal under $JDIR)"
+    exit 0
+fi
+
+n_files="$(printf '%s\n' "$legacy" | grep -c .)"
+
+# 0. refuse when journald is writing there: Storage= is not volatile, deleting would
+#    pull files out from under a live writer, and the trail is the wrong fix.
+for p in ${GA_JM_PIDS:-$(pidof systemd-journald 2>/dev/null)}; do
+    for f in "$PROC/$p"/fd/*; do
+        case "$(readlink "$f" 2>/dev/null)" in
+            "$JDIR"/*.journal*|"$JDIR"/*/*.journal*)
+                loud "systemd-journald has a journal file open under $JDIR - Storage= is NOT volatile on this device (a drop-in sets it back?). Legacy journal NOT migrated, NOT deleted."
+                exit 0 ;;
+        esac
+    done
+done
+
+# 1. salvage
+salvaged=0
+if [ -n "$legacy" ]; then
+    if [ -x "$TRAILBIN" ]; then
+        "$TRAILBIN" import-journal "$JDIR"
+        rc=$?
+        [ "$rc" = 0 ] && salvaged=1
+    else
+        rc=127
+        loud "$TRAILBIN missing - cannot salvage the legacy journal"
+    fi
+    if [ "$salvaged" = 0 ]; then
+        if [ -e "$STATE" ]; then
+            loud "salvage of the legacy journal failed again (rc=$rc) - DISCARDING $n_files file(s) under $JDIR (second failed attempt, a corrupt old journal must not stay for ever)"
+        else
+            mkdir -p "$(dirname "$STATE")" 2>/dev/null
+            : > "$STATE" 2>/dev/null
+            loud "salvage of the legacy journal failed (rc=$rc) - $n_files file(s) under $JDIR KEPT, retried on the next boot, discarded if it fails again"
+            exit 0
+        fi
+    fi
+fi
+
+# 2. clean
+if [ -n "$legacy" ]; then
+    printf '%s\n' "$legacy" | while read -r f; do rm -f "$f" 2>/dev/null; done
+    find "$JDIR" -mindepth 1 -maxdepth 1 -type d -empty -exec rmdir {} + 2>/dev/null
+    left="$(list_legacy | grep -c .)"
+    if [ "$left" != 0 ]; then
+        loud "$left legacy journal file(s) under $JDIR could NOT be deleted (read-only or busy) - they keep occupying the data partition"
+    else
+        echo "<5>ga-journal-trail-migrate: legacy persistent journal ($n_files file(s)) $( [ "$salvaged" = 1 ] && echo "salvaged into the trail and" ) deleted from $JDIR"
+        rm -f "$STATE"
+    fi
+fi
+if [ -n "$fdb_left" ]; then
+    rm -f "$FDB"/tier1-systemd.db* 2>/dev/null
+    if ls "$FDB"/tier1-systemd.db* >/dev/null 2>&1; then
+        loud "the BOSv1.6.2 fluent-bit cursor DB under $FDB could not be deleted"
+    else
+        echo "<5>ga-journal-trail-migrate: old fluent-bit tier-1 cursor DB removed from $FDB"
+    fi
+fi
+exit 0
