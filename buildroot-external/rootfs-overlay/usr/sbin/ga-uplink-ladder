@@ -206,6 +206,10 @@ SWITCH_LOG="$STATE.lastswitch"    # last_switch JSON object (kept for compatibil
 # reboot, so a reader that missed polls (A->B->A between two) still sees both.
 HIST_DIR="${GA_UPLINK_HIST_DIR:-/mnt/data/ga-uplink.d}"
 SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}"
+# The park records that UNDO a persistent change (Odoo #2228): `autoconnect no` is written to
+# NetworkManager's keyfile and survives a reboot, so the record that lifts it must too. PARK_DIR
+# (/run) only says WHEN the cooldown ends; this directory says WHAT we switched off.
+PARK_KEEP_DIR="${GA_LADDER_PARK_KEEP_DIR:-$HIST_DIR/parked}"
 LAST_SWITCH_JSON=null
 RESCAN_REC="$STATE.rescan"
 # NetBird after a link change (Odoo #2228): see mesh_after_switch()
@@ -460,11 +464,80 @@ pick_spare() {
     return 0
 }
 
+# --- persistent park records -------------------------------------------------
+# One file per parked profile, named by the hex of the profile name (any character is safe):
+# line 1 = name, line 2 = connection uuid (survives a rename; may be empty).
+park_key() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+
+# Write + sync the record. rc 0 only when it is on disk and reads back. Called BEFORE
+# `autoconnect no`: a power loss in between leaves a record for a profile that is still on
+# (the restore is then a no-op), never a profile that is off without a record.
+park_record_write() {
+    _k=$(park_key "$1"); [ -n "$_k" ] || return 1
+    _u=$($NMCLI -g connection.uuid connection show "$1" 2>/dev/null | sed -n 1p)
+    mkdir -p "$PARK_KEEP_DIR" 2>/dev/null || return 1
+    { printf '%s\n' "$1"; printf '%s\n' "$_u"; } > "$PARK_KEEP_DIR/$_k.tmp" 2>/dev/null \
+        && mv -f "$PARK_KEEP_DIR/$_k.tmp" "$PARK_KEEP_DIR/$_k" 2>/dev/null \
+        && sync 2>/dev/null \
+        && [ "$(sed -n 1p "$PARK_KEEP_DIR/$_k" 2>/dev/null)" = "$1" ] && return 0
+    rm -f "$PARK_KEEP_DIR/$_k.tmp" "$PARK_KEEP_DIR/$_k" 2>/dev/null
+    return 1
+}
+
+# Give autoconnect back to what a record names, then drop the record. rc 0 = record gone
+# (restored, or the profile no longer exists); rc 1 = kept, it is retried on the next tick
+# (NetworkManager not ready yet). Only profiles WE parked have a record, so a profile that
+# was switched off on purpose (Ethernet default-off) is never touched.
+park_restore_file() {
+    _rf="$1"; _rn=$(sed -n 1p "$_rf" 2>/dev/null); _ru=$(sed -n 2p "$_rf" 2>/dev/null)
+    if [ -z "$_rn" ]; then rm -f "$_rf"; return 0; fi
+    if [ -n "$_ru" ]; then
+        if $NMCLI -g connection.uuid connection show uuid "$_ru" >/dev/null 2>&1; then
+            $NMCLI connection modify uuid "$_ru" connection.autoconnect yes >/dev/null 2>&1 || return 1
+            _rt="$_rn"
+        else _rt=""; fi
+    elif $NMCLI -g connection.uuid connection show "$_rn" >/dev/null 2>&1; then
+        $NMCLI connection modify "$_rn" connection.autoconnect yes >/dev/null 2>&1 || return 1
+        _rt="$_rn"
+    else _rt=""; fi
+    if [ -z "$_rt" ]; then
+        # gone: only believe that when NetworkManager answers at all
+        [ -n "$($NMCLI -t -f NAME connection show 2>/dev/null)" ] || return 1
+        log notice "parked profile '$_rn' no longer exists - its park record is dropped"
+    fi
+    rm -f "$_rf"
+    return 0
+}
+
+# Records with no cooldown in /run are leftovers of an earlier boot (or a failed restore):
+# lift them now. This is what makes a reboot during the cooldown harmless.
+park_restore_orphans() {
+    [ -d "$PARK_KEEP_DIR" ] || return 0
+    for _of in "$PARK_KEEP_DIR"/*; do
+        [ -f "$_of" ] || continue
+        case "$_of" in *.tmp) rm -f "$_of"; continue ;; esac
+        _on=$(sed -n 1p "$_of" 2>/dev/null)
+        [ -n "$_on" ] && [ -f "$PARK_DIR/$_on" ] && continue
+        if park_restore_file "$_of"; then
+            log notice "restored autoconnect on '${_on:-?}' - it was parked before a reboot, its record outlived the cooldown"
+        else
+            log warning "could not restore autoconnect on '${_on:-?}' yet - the record is kept and retried"
+        fi
+    done
+}
+
 park() {
     _c="$1"; _why="$2"; _cd="${3:-$COOLDOWN_S}"
     mkdir -p "$PARK_DIR"
     echo $((NOW + _cd)) > "$PARK_DIR/$_c"
-    $NMCLI connection modify "$_c" connection.autoconnect no >/dev/null 2>&1
+    _pa=$($NMCLI -g connection.autoconnect connection show "$_c" 2>/dev/null | sed -n 1p)
+    if [ "$_pa" = no ]; then
+        : # already off (not by us): there is nothing of ours to undo, and nothing to record
+    elif park_record_write "$_c"; then
+        $NMCLI connection modify "$_c" connection.autoconnect no >/dev/null 2>&1
+    else
+        log warning "cannot persist the park record for '$_c' (/mnt/data read-only or full) - autoconnect is NOT changed, the rung is only taken down for now"
+    fi
     $NMCLI connection down "$_c" >/dev/null 2>&1
     log warning "parked '$_c' for ${_cd}s — $_why. Falling to the next uplink."
 }
@@ -472,12 +545,18 @@ park() {
 unpark() {
     _c="$1"
     rm -f "$PARK_DIR/$_c"
-    $NMCLI connection modify "$_c" connection.autoconnect yes >/dev/null 2>&1
+    _pf="$PARK_KEEP_DIR/$(park_key "$_c")"
+    if [ -f "$_pf" ]; then
+        park_restore_file "$_pf" || log warning "could not restore autoconnect on '$_c' yet - the record is kept and retried"
+    else
+        $NMCLI connection modify "$_c" connection.autoconnect yes >/dev/null 2>&1
+    fi
     log notice "unparked '$_c' — its cooldown expired, it may compete again"
 }
 
 # A reboot is a fresh start: let every rung try before we judge any of them.
-# Parking persists in the keyfile (autoconnect=no), so without this a device
+# Parking persists in the keyfile (autoconnect=no); the persistent record under
+# PARK_KEEP_DIR is lifted by park_restore_orphans on the same tick. Without this a device
 # could come up with a rung disabled by a decision taken before the reboot.
 unpark_all_on_boot() {
     [ -f "$BOOT_MARK" ] && return 0
@@ -803,6 +882,7 @@ main() {
 
 main_body() {
     unpark_all_on_boot
+    park_restore_orphans
     _ACTIVE_NOW=$(active_connection)
     # A switch recorded by an EARLIER tick is verified on this one (built-in modem
     # boards; see the full branch below). Taken before release_expired, which may
