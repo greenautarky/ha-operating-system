@@ -15,7 +15,7 @@
 #   IOD-03  PMUGRF 0x144 (retention) == pinned 0xFFFF
 #   IOD-04  GRF 0x70 bit6 set, bit4 clear (RMII interface select)
 #   IOD-05  regulator_summary: io-domains-vccio5 under vcc_1v8, vccio3/4/6 under vcc_3v3
-#   IOD-06  pinconf: gpio2 pins 83/84/86 = 12 mA, pin 82 = 2 mA (both modes, REAL captures)
+#   IOD-06  pinconf: gpio2 pins 83/84/86 = 12 mA (both modes, REAL captures); pin 82 not judged (#2007)
 #   IOD-07  kernel log of the WHOLE boot (journal; captured before IOD-06) free of io-domain errors
 #           Known limit (Odoo #1961): run it after a FRESH boot. On a long uptime with a
 #           volatile journal, vacuuming can drop the boot lines; IOD-07 then FAILS loudly
@@ -32,9 +32,16 @@ suite_start "iHost I/O-domain voltages (PMUGRF 0x140)"
 iod_set_mode "$(iod_mode "$IOD_BOOTCFG")"
 echo "  mode: $IOD_MODE (from $IOD_BOOTCFG; expect 0x140=$IOD_EXPECT_HEX, vccio5 -> $IOD_V5_SUPPLY)"
 
-if ! iod_is_ihost "$IOD_DTBASE/compatible"; then
-  skip_test "IOD-01" "PMUGRF 0x140 == $IOD_EXPECT_HEX" "not a Sonoff iHost ($(tr '\0' ' ' < "$IOD_DTBASE/compatible" 2>/dev/null))"
-  skip_test "IOD-02" "vccio5-supply is $IOD_V5_SUPPLY" "not a Sonoff iHost"
+# The board the IMAGE was built for decides whether the suite applies, not the device tree it judges: an
+# iHost image whose running tree does not say iHost is RED (it used to be a silent skip).
+_board="$(ga_board)"; _dt="$(tr '\0' ' ' < "$IOD_DTBASE/compatible" 2>/dev/null)"
+if iod_is_ihost "$IOD_DTBASE/compatible"; then _is=1; else _is=0; fi
+if [ "$_is" = 0 ] && [ "$_board" = dsgw210 ]; then
+  # not applicable here: asserted absent, then every check counted as not applicable
+  run_test "IOD-09" "dsgw210: the RV1126 power-domain register map is absent (the suite does not apply)" "[ ! -e '$IOD_REGMAP' ]"
+  for _n in 00 01 02 03 04 05 06 07 08; do skip_test "IOD-$_n" "iHost I/O-domain check" "not applicable on dsgw210 (RV1126 only; running tree: $_dt)"; done
+elif [ "$_is" = 0 ]; then
+  show_verdict "IOD-09" "the running device tree is the board's (image board: ${_board:-unknown})" 1 "compatible is '$_dt', not itead,sonoff-ihost - the voltages were NOT checked"
 else
   _ld=$(iod_loaded "${IOD_CMDLINE:-/proc/cmdline}")
   _msg=$(iod_loaded_verdict "$IOD_MODE" "$_ld"); _rc=$?
@@ -73,7 +80,7 @@ else
   _pc="$IOD_PINCONF"
   [ -n "$_pc" ] || _pc=$(ls /sys/kernel/debug/pinctrl/*/pinconf-pins 2>/dev/null | head -n1)
   _msg=$(iod_pinconf_verdict "${_pc:-/nonexistent}"); _rc=$?
-  show_verdict "IOD-06" "pinconf: pins 83/84/86 = 12 mA, pin 82 = 2 mA" "$_rc" "$_msg"
+  show_verdict "IOD-06" "pinconf: pins 83/84/86 = 12 mA (pin 82 not judged, #2007)" "$_rc" "$_msg"
 
   _msg=$(iod_dmesg_verdict "$_dm"); _rc=$?; rm -f "$_dm"
   show_verdict "IOD-07" "kernel log ($_dmsrc) reaches back to the boot and has no io-domain error strings" "$_rc" "$_msg"

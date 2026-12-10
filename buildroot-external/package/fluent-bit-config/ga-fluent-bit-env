@@ -22,8 +22,15 @@
 #   2. Rewrite the env file in full on every start. Never append, never guard on
 #      "the key is already present" — a wrong value must be able to heal.
 #
-# Exit status is always 0: a missing or incomplete credential must degrade to
-# the pre-ADR-0003-Step-3 anonymous behaviour, never take the log stream down.
+# Two modes:
+#   ga-fluent-bit-env          write the env file (ExecStartPre). Exit 0.
+#   ga-fluent-bit-env --check  exit 0 only when a COMPLETE per-device Loki
+#                              credential is present (ExecCondition). Without
+#                              one, fluent-bit does not start: logs are never
+#                              sent without a credential. ga-fluent-bit-cred.timer
+#                              starts the units once the credential arrives; the
+#                              journal keeps what happened before.
+MODE="${1:-write}"
 
 set -u
 
@@ -52,8 +59,26 @@ SHARE_PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
 IDENTITY_NAME=ga-identity.json
 UUID_FILE=/mnt/data/supervisor/homeassistant/.storage/core.uuid
 CRED_NAME=ga-fleet-loki.yaml
+# Once-per-boot marker for the "no credential" warning (/run is gone after reboot).
+NOCRED_MARK="${GA_FLB_NOCRED_MARK:-/run/ga-fluent-bit-nocred}"
 
 log() { echo "ga-fluent-bit-env: $*"; }
+# Loud: stderr + journal at warning level (a refused value must not hide in INFO).
+warn() {
+    echo "ga-fluent-bit-env: WARNING: $*" >&2
+    logger -t ga-fluent-bit-env -p daemon.warning "$*" 2>/dev/null || true
+}
+
+# The ga_manager add-on private data dir. PINNED: the slug is the fixed repository
+# hash + name. A glob over *_ga_manager would also match any other add-on whose
+# slug ends the same way, and this script runs as root and trusts what it reads.
+GM_SLUG=99f1cad4_ga_manager
+gm_dir() {
+    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED
+    printf '%s/%s' "$_gr" "$GM_SLUG"
+}
+# clean <value> — true when the value holds no control character (CR, LF, TAB, ...).
+clean() { [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ]; }
 
 mkdir -p "$FB_DIR/storage" "$FB_DIR/db"
 
@@ -85,13 +110,16 @@ LABEL=$(cat "$LABEL_FILE" 2>/dev/null)
 # devices, 2026-07-15). The addon cannot write /mnt/data/ga-device-label (no
 # mount), so the host-side env-builder heals it here instead.
 if [ -z "$LABEL" ]; then
-    _root=$(ga_data_root) || _root=$GA_DATA_ROOT_UNRESOLVED   # loud on stderr when unresolved
-    for _idf in "$_root"/*_ga_manager/$IDENTITY_NAME; do
-        [ -r "$_idf" ] || continue
+    _idf="$(gm_dir)/$IDENTITY_NAME"
+    if [ -f "$_idf" ] && [ ! -L "$_idf" ]; then
         LABEL=$(sed -n 's/.*"device_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
                 "$_idf" 2>/dev/null | head -1)
-        [ -n "$LABEL" ] && { log "DEVICE_LABEL derived from ga-identity.json: $LABEL"; break; }
-    done
+        if [ -n "$LABEL" ] && ! clean "$LABEL"; then
+            warn "device_id in $_idf contains a control character — refused, label stays unknown"
+            LABEL=""
+        fi
+        [ -n "$LABEL" ] && log "DEVICE_LABEL derived from ga-identity.json: $LABEL"
+    fi
 fi
 
 # ── per-device Loki credential (ADR-0003 Step 3) ─────────────────────────────
@@ -104,10 +132,9 @@ fi
 # telegraf.service): only wait when the addon data root exists but the cred does
 # not, so a device that will never have a cred does not pay 30s every boot.
 find_cred() {
-    _root=$(ga_data_root 2>/dev/null) || return 1
-    for c in "$_root"/*_ga_manager/$CRED_NAME; do
-        [ -f "$c" ] && { printf '%s' "$c"; return 0; }
-    done
+    ga_data_root >/dev/null 2>&1 || return 1
+    c="$(gm_dir)/$CRED_NAME"
+    [ -f "$c" ] && [ ! -L "$c" ] && { printf '%s' "$c"; return 0; }
     return 1
 }
 
@@ -130,23 +157,50 @@ if [ -n "$CRED" ]; then
     L_USER=$(sed -n 's/^username: *//p' "$CRED" | head -1)
     L_PASS=$(sed -n 's/^password: *//p' "$CRED" | head -1)
     L_TENANT=$(sed -n 's/^tenant: *//p' "$CRED" | head -1)
+    # Every value lands in the env file and is read by fluent-bit as KEY=VALUE:
+    # a control character would let one value forge another line. Refused values
+    # make the credential absent (--check fails, nothing is sent).
+    _bad=0
+    for _v in "$L_HOST" "$L_PORT" "$L_USER" "$L_PASS" "$L_TENANT"; do
+        clean "$_v" || _bad=1
+    done
+    [ -z "$L_HOST" ] || printf '%s' "$L_HOST" | grep -Eq '^[A-Za-z0-9._-]+$' || _bad=1
+    [ -z "$L_PORT" ] || printf '%s' "$L_PORT" | grep -Eq '^[0-9]+$' || _bad=1
+    if [ "$_bad" = 1 ]; then
+        warn "loki cred $CRED holds an invalid value (control character, or host/port not matching) — credential treated as absent, logs are not sent"
+        L_HOST=""; L_PORT=""; L_USER=""; L_PASS=""; L_TENANT=""
+    fi
 fi
 
-# Anonymous-safe fallback. Loki in single-tenant mode ignores both the
-# Authorization header and X-Scope-OrgID, so these sentinels are wire-inert.
+# No complete credential: nothing is sent. --check says so (fluent-bit does not
+# start); a write still produces a file, with an endpoint that cannot be reached
+# (loopback, discard port), so even a start that slips past the check sends nothing.
 if [ -z "$L_HOST" ] || [ -z "$L_PORT" ] || [ -z "$L_USER" ] || \
    [ -z "$L_PASS" ] || [ -z "$L_TENANT" ]; then
+    # LOUD (Odoo #2126): a device without a credential ships NO logs. That must
+    # not hide at INFO — it is a journal WARNING, once per boot (the credential
+    # timer re-runs this every 2 minutes; the marker keeps it from flooding).
     if [ -n "$CRED" ]; then
-        log "loki cred $CRED incomplete — anonymous defaults"
+        _why="loki cred $CRED incomplete"
     else
-        log "no per-device loki cred — anonymous defaults"
+        _why="no per-device loki cred"
     fi
-    L_HOST=loki.greenautarky.com
-    L_PORT=3100
-    L_USER=anonymous
-    L_PASS=anonymous
-    L_TENANT=anonymous
+    if [ ! -e "$NOCRED_MARK" ]; then
+        warn "$_why — this device sends NO logs to Loki (no anonymous fallback) until a complete per-device credential arrives"
+        # Subshell: in dash a failed redirection on the special builtin ':' kills the
+        # whole script, and the marker is a nicety — the env file must still be written.
+        ( mkdir -p "$(dirname "$NOCRED_MARK")" && : > "$NOCRED_MARK" ) 2>/dev/null || true
+    fi
+    log "$_why — logs are not sent until it arrives"
+    [ "$MODE" = --check ] && exit 1
+    L_HOST=127.0.0.1
+    L_PORT=9
+    L_USER=none
+    L_PASS=none
+    L_TENANT=none
 else
+    rm -f "$NOCRED_MARK" 2>/dev/null
+    [ "$MODE" = --check ] && exit 0
     log "per-device loki cred loaded (user=$L_USER tenant=$L_TENANT endpoint=$L_HOST:$L_PORT)"
 fi
 

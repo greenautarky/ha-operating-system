@@ -1,0 +1,2 @@
+[Service]
+ExecStop=/usr/libexec/ga-journal-dump shutdown

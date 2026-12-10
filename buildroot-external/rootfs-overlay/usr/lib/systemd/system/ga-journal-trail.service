@@ -1,0 +1,15 @@
+[Unit]
+Description=GreenAutarky journal trail: persist host and kernel warnings from the RAM journal (bounded, Odoo #2230)
+Documentation=man:journald.conf(5)
+After=systemd-journald.service mnt-data.mount
+RequiresMountsFor=/mnt/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-journal-trail flush
+TimeoutStartSec=120s
+Nice=10
+# Runs every 2 min: at the default level every run would put PID 1's "Starting" /
+# "Finished" lines into the journal (Odoo #1225). The script speaks only at warning
+# (a degraded path), which notice lets through.
+LogLevelMax=notice

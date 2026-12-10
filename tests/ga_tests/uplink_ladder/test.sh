@@ -44,7 +44,11 @@ case "$*" in
   *"-f 802-11-wireless.ssid connection show "*)
       # the ssid of the profile named last on the command line
       for _a in $*; do :; done; echo "802-11-wireless.ssid:${_a}" ;;
+  *"-f connection.autoconnect-priority connection show "*)
+      for _a in "$@"; do :; done
+      awk -F: -v n="$_a" '$1==n {print "connection.autoconnect-priority:" $2; f=1} END{if(!f) print "connection.autoconnect-priority:0"}' "${NM_PRIO:-/dev/null}" ;;
   *"-f SSID device wifi list")          cat "${NM_SCAN:-/dev/null}" ;;
+  *"-f GENERAL.CONNECTION device show "*) echo "GENERAL.CONNECTION:${NM_CONN:-home-wifi}" ;;
   "device wifi rescan")                 # a rescan refreshes the scan cache
       [ -n "${NM_SCAN_AFTER:-}" ] && cp "$NM_SCAN_AFTER" "$NM_SCAN" ;;
   *) : ;;
@@ -52,7 +56,10 @@ esac
 STUB
 cat > "$WORK/ip" <<'STUB'
 #!/bin/sh
-cat "$IP_ROUTE"
+# `ip -4 route show default [dev X]`: filtered by dev when one is named
+d=""; while [ $# -gt 0 ]; do [ "$1" = dev ] && d="$2"; shift; done
+if [ -n "$d" ]; then grep " dev $d\( \|$\)" "$IP_ROUTE"; else cat "$IP_ROUTE"; fi
+exit 0
 STUB
 cat > "$WORK/mmcli" <<'STUB'
 #!/bin/sh
@@ -60,7 +67,13 @@ echo "mmcli $*" >> "$NM_LOG"
 [ -s "$MM_OUT" ] || exit 1
 cat "$MM_OUT"
 STUB
-chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli"
+# the per-path probe (D2) is its own helper with its own selftest
+# (tests/ga_tests/uplink_path_probe); here it is a stub that records the call
+cat > "$WORK/path-probe" <<'STUB'
+#!/bin/sh
+for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); printf '{"iface":"%s","verdict":"%s","ok":0,"of":3,"ms_median":null,"reason":"stub"}\n' "$i" "$v"; done
+STUB
+chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
 run() {   # run <cached> <forced> <profiles-file> [now]
     : > "$WORK/nm.log"
@@ -70,13 +83,15 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     NM_ACTIVE="$WORK/active" NM_PROFILES="$3" IP_ROUTE="$WORK/route" \
     NM_DEVICES="${NM_DEVICES:-}" NM_APN="${NM_APN:-}" GA_MMCLI="$WORK/mmcli" MM_OUT="${MM_OUT:-$WORK/mm-none}" \
     GA_BOARD_CONF="$WORK/no-board.conf" GA_LTE_APN_FILE="${GA_LTE_APN_FILE:-$WORK/no-apn-file}" \
-    NM_SCAN="${NM_SCAN:-$WORK/scan-two}" NM_IFACE="${NM_IFACE:-eth0}" NM_SCAN_AFTER="${NM_SCAN_AFTER:-}" \
+    NM_PRIO="${NM_PRIO:-}" NM_SCAN="${NM_SCAN:-$WORK/scan-two}" NM_IFACE="${NM_IFACE:-eth0}" NM_SCAN_AFTER="${NM_SCAN_AFTER:-}" \
     GA_LADDER_RESCAN_WAIT_S=0 GA_LADDER_TRIED_DIR="$WORK/tried" \
     GA_NMCLI="$WORK/nmcli" GA_IP="$WORK/ip" GA_LADDER_SYS_NET="$WORK/sys" \
     GA_LADDER_STATE="$WORK/state" GA_LADDER_BOOT_MARK="$WORK/booted" \
     GA_LADDER_PARK_DIR="$WORK/parked" GA_LADDER_STATUS="$WORK/status.json" \
     GA_SHARE_PUBLISH="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-share-publish" \
     GA_SHARE_STAGE_DIR="$WORK/stage" \
+    GA_UPLINK_PATH_PROBE="$WORK/path-probe" GA_UPLINK_PATHS_DIR="$WORK/paths" NM_CONN="${NM_CONN:-}" \
+    PROBE_VERDICT="${PROBE_VERDICT:-clean}" PROBE_LOG="$WORK/probe.log" GA_UPLINK_STRIKE_GAP_S=0 PROBE_DIR="$WORK" GA_UPLINK_FAILOVER="${GA_UPLINK_FAILOVER:-1}" GA_UPLINK_HIST_DIR="$WORK/hist" GA_UPLINK_SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}" \
     GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 \
       sh "$LADDER" >/dev/null 2>&1
 }
@@ -393,7 +408,8 @@ echo "--- iHost: a gsm profile is still a rung, nothing modem-related runs (must
 reset_state; dsgw_off
 printf 'Wired connection 1:eth0\n' > "$WORK/active"; printf 'default dev eth0 scope link\n' > "$WORK/route"
 printf '1\n' > "$WORK/sys/eth0/carrier"
-for t in 1000120 1000240 1000360; do NM_DEVICES="$WORK/dev-no-modem" MM_OUT="$WORK/mm-reg" tick limited "$WORK/dsgw-profiles" $t; done
+# eth0 is the only path with a default route, its probe is dead too (D1+D3 hands over to the rung logic)
+for t in 1000120 1000240 1000360; do PROBE_VERDICT=dead NM_DEVICES="$WORK/dev-no-modem" MM_OUT="$WORK/mm-reg" tick limited "$WORK/dsgw-profiles" $t; done
 [ -f "$WORK/parked/Wired connection 1" ] && [ "$(parkfile 'Wired connection 1')" = "1001260" ] && grep -q "connection up $LTE" "$WORK/nm.all" \
     && PASS "iHost: the gsm profile is a spare as before, the park uses the normal 900 s cooldown" || FAIL "iHost unchanged" "parked=$(ls "$WORK/parked" 2>/dev/null) until=$(parkfile 'Wired connection 1')"
 ! grep -q "^mmcli" "$WORK/nm.all" && ! grep -qE "gsm.apn|DEVICE,TYPE,STATE" "$WORK/nm.all" && ! grep -q '"modem"' "$WORK/status.json" \
@@ -444,6 +460,248 @@ export GA_MODEM_RESET_PORT="$WORK/at-port"; rm -f "$WORK/state.simmissing"; dsgw
 stick 2020000; stick 2020200; ! wrote && [ ! -e "$WORK/state.simmissing" ] && PASS "iHost (no built-in modem): never resets" || FAIL "iHost inert" "$(cat "$WORK/at-port" 2>&1)"
 unset GA_MODEM_RESET_PORT GA_LADDER_SIM_GRACE_S GA_LADDER_SIM_RESET_EVERY_S GA_LADDER_SIM_RESET_MAX
 grep -q 'GA_MODEM_RESET_PORT:=/dev/lte-ppp' "$BCONF" && PASS "the DSGW board file names the reset port (/dev/lte-ppp = USB interface 03)" || FAIL "board reset port" "missing in $BCONF"
+
+
+# ── D2 per-path probe (Odoo #2201): REPORT ONLY ─────────────────────────────
+rm -rf "$WORK/paths" "$WORK/parked" "$WORK/state"*; : > "$WORK/probe.log"
+printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf 'home-wifi:wlan0\n' > "$WORK/active"
+PROBE_VERDICT=dead run full full "$WORK/two-rungs" 1000000
+if grep -q '"paths":\[{"iface":"wlan0","verdict":"dead"' "$WORK/status.json"; then PASS "D2: ga-uplink.json carries the per-path result (paths[])"; else FAIL "D2 paths in status" "$(cat "$WORK/status.json")"; fi
+if [ "$(parked_count)" = 0 ] && ! grep -q "connection up\|connection down\|autoconnect no" "$WORK/nm.log"; then PASS "D2 is report-only: a dead path probe with NM 'full' parks and switches NOTHING"; else FAIL "D2 report-only" "$(cat "$WORK/nm.log")"; fi
+[ "$(probed)" = 0 ] && PASS "D2 does not add an NM connectivity probe on a healthy device" || FAIL "D2 extra NM probe" "$(probed)"
+: > "$WORK/probe.log"; run full full "$WORK/two-rungs" 1000300
+[ ! -s "$WORK/probe.log" ] && PASS "D2: not due again 300 s later (every 600 s)" || FAIL "D2 cadence" "$(cat "$WORK/probe.log")"
+run full full "$WORK/two-rungs" 1000600
+grep -qx wlan0 "$WORK/probe.log" && PASS "D2: probed again after 600 s" || FAIL "D2 re-probe" "$(cat "$WORK/probe.log")"
+# metered: the SIM dongle's Wi-Fi (connection named GA-<digits>) only every 1800 s
+rm -rf "$WORK/paths"; : > "$WORK/probe.log"
+NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2000000
+NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2000600
+NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001200
+[ "$(grep -c . "$WORK/probe.log")" = 1 ] && PASS "D2: the SIM dongle path is probed once in 1200 s (not every 600 s)" || FAIL "D2 metered cadence" "$(grep -c . "$WORK/probe.log") probes"
+NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001800
+[ "$(grep -c . "$WORK/probe.log")" = 2 ] && PASS "D2: ...and again after 1800 s" || FAIL "D2 metered re-probe" "$(grep -c . "$WORK/probe.log") probes"
+grep -q '"connection":"GA-4392"' "$WORK/status.json" && PASS "D2: each path names its connection" || FAIL "D2 connection name" "$(cat "$WORK/status.json")"
+
+
+# ── D1+D3 failover eth0 > Wi-Fi by path probe, route metric only (Odoo #2201) ─
+echo "--- failover: Ethernet + dongle Wi-Fi both up (K181 layout) ---"
+fo_reset() { rm -rf "$WORK/paths" "$WORK/parked" "$WORK"/state* "$WORK"/pv.* "$WORK/hist"; : > "$WORK/nm.all"
+  printf 'default via 192.0.2.1 dev eth0 proto dhcp metric 100\ndefault via 192.0.2.65 dev wlan0 proto dhcp metric 600\n' > "$WORK/route"
+  printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; printf '1\n' > "$WORK/sys/eth0/carrier"
+  printf 'Wired connection 1:802-3-ethernet:yes\nGA-4392:802-11-wireless:yes\n' > "$WORK/fo-profiles"; }
+fotick() { tick full "$WORK/fo-profiles" "$1"; }
+pv() { echo "$2" > "$WORK/pv.$1"; }
+demoted() { grep -q "device modify eth0 ipv4.route-metric 20000" "$WORK/nm.all"; }
+restored() { grep -q "device reapply eth0" "$WORK/nm.all"; }
+nodown() { ! grep -q "connection down\|autoconnect no" "$WORK/nm.all"; }
+
+fo_reset; pv eth0 clean; pv wlan0 clean
+for t in 1000000 1000120 1000240 1000360 1000480 1000600; do fotick $t; done
+! demoted && ! restored && nodown && PASS "FO-01 two healthy paths, 6 ticks: no switch, nothing down (green)" || FAIL "FO-01" "$(tr '\n' ';' < "$WORK/nm.all")"
+
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+demoted && nodown && PASS "FO-02 eth0 link up + internet dead, Wi-Fi clean: eth0 DEMOTED by metric (2 strikes), never taken down" || FAIL "FO-02" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q '"last_switch":{"seq":[0-9]*,"from":"eth0","to":"wlan0"' "$WORK/status.json" && grep -q '"eth_demoted":true' "$WORK/status.json" \
+  && PASS "FO-03 the switch is published (last_switch from/to/reason/probes, eth_demoted)" || FAIL "FO-03" "$(cat "$WORK/status.json")"
+
+fo_reset; pv eth0 dead; pv wlan0 dead; fotick 1000000
+! demoted && PASS "FO-04 eth0 dead and Wi-Fi dead too: stay on eth0 (never switch to a path that is not clean)" || FAIL "FO-04" "$(tr '\n' ';' < "$WORK/nm.all")"
+fo_reset; pv eth0 unclean; pv wlan0 clean; fotick 1000000
+demoted && PASS "FO-05 'unclean' (loss/slow/portal) counts like dead: switch to the clean path" || FAIL "FO-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+
+echo "--- failover: return to eth0 with hysteresis, no ping-pong ---"
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+pv eth0 clean; fotick 1000120
+! restored && PASS "FO-06 one clean eth0 probe: NOT yet back (hysteresis)" || FAIL "FO-06" "restored after 1 probe"
+fotick 1000240
+! restored && PASS "FO-07 two clean probes but only 240 s on the fallback (< 600 s dwell): NOT yet back" || FAIL "FO-07" "restored before dwell"
+pv eth0 dead; fotick 1000360; pv eth0 clean; fotick 1000480; pv eth0 dead; fotick 1000600; pv eth0 clean; fotick 1000720
+! restored && PASS "FO-08 flapping eth0 (clean/dead alternating) never returns: clean count resets on every miss" || FAIL "FO-08" "ping-pong"
+fotick 1000840
+restored && grep -q '"last_switch":{"seq":[0-9]*,"from":"wlan0","to":"eth0"' "$WORK/status.json" && PASS "FO-09 two clean in a row after >= 600 s: back to eth0 (device reapply), switch published" || FAIL "FO-09" "$(tr '\n' ';' < "$WORK/nm.all")"
+
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+pv wlan0 dead; printf '{"iface":"wlan0","verdict":"dead"}\n' > "$WORK/paths/wlan0.json"; pv eth0 clean; fotick 1000120
+restored && PASS "FO-10 fallback goes bad while eth0 is clean again: back at once (never stay on the worse path)" || FAIL "FO-10" "$(tr '\n' ';' < "$WORK/nm.all")"
+
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000; printf '0\n' > "$WORK/sys/eth0/carrier"
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\n' > "$WORK/route"; fotick 1000120
+[ ! -f "$WORK/state.failover" ] && PASS "FO-11 cable pulled while demoted: the demotion is forgotten (NM ranks the rest)" || FAIL "FO-11" "demotion kept"
+printf '1\n' > "$WORK/sys/eth0/carrier"
+
+fo_reset; pv eth0 dead; pv wlan0 clean; GA_UPLINK_FAILOVER=0 fotick 1000000
+! demoted && PASS "FO-12 GA_UPLINK_FAILOVER=0: no metric switch (kill switch)" || FAIL "FO-12" "demoted with failover off"
+
+echo "--- one radio: customer Wi-Fi and dongle Wi-Fi share wlan0 (reconnect, never a metric change) ---"
+fo_reset; printf '0\n' > "$WORK/sys/eth0/carrier"
+printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf 'home-wifi:wlan0\n' > "$WORK/active"; pv wlan0 dead
+for t in 1000120 1000240 1000360; do tick limited "$WORK/two-rungs" $t; done
+! grep -q "device modify" "$WORK/nm.all" && grep -q "connection up openstick-auto" "$WORK/nm.all" && [ -f "$WORK/parked/home-wifi" ] \
+  && PASS "FO-13 one radio: customer Wi-Fi dead -> parked + reconnect to the dongle, no metric change" || FAIL "FO-13" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q '"switches":\[{"seq":1,"from":"home-wifi","to":"openstick-auto","reason":"reconnect:' "$WORK/status.json" \
+  && PASS "SW-02 the one-radio reconnect is a recorded switch too (switches[], seq 1)" || FAIL "SW-02" "$(cat "$WORK/status.json")"
+# NetworkManager moves the route on its own between two ticks (no switch by us)
+fo_reset; printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"; pv wlan0 clean; tick full "$WORK/two-rungs" 1000000
+printf 'home-wifi:wlan0\n' > "$WORK/active"; tick full "$WORK/two-rungs" 1000120
+grep -q '"switches":\[{"seq":1,"from":"openstick-auto","to":"home-wifi","reason":"observed:' "$WORK/status.json" \
+  && PASS "SW-04 a switch NetworkManager made between ticks is recorded as observed" || FAIL "SW-04" "$(cat "$WORK/status.json")"
+tick full "$WORK/two-rungs" 1000240
+[ "$(grep -c . "$WORK/hist/switches")" = 1 ] && PASS "SW-04b no change -> no new record" || FAIL "SW-04b" "$(cat "$WORK/hist/switches")"
+
+echo "--- switch history (gm #433 reads switches[]) ---"
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+pv wlan0 dead; printf '{"iface":"wlan0","verdict":"dead"}\n' > "$WORK/paths/wlan0.json"; pv eth0 clean; fotick 1000120
+n=$(grep -o '"seq":[0-9]*' "$WORK/hist/switches" | wc -l | tr -d ' ')
+grep -q '"switches":\[{"seq":1,"from":"eth0","to":"wlan0".*{"seq":2,"from":"wlan0","to":"eth0"' "$WORK/status.json" && [ "$n" = 2 ] \
+  && PASS "SW-01 A->B->A between two polls: BOTH switches in switches[] with growing seq (last_switch alone loses one)" || FAIL "SW-01" "$(cat "$WORK/status.json")"
+grep -q '"last_switch":{"seq":2' "$WORK/status.json" && PASS "SW-01b last_switch kept for compatibility (= newest)" || FAIL "SW-01b" "$(cat "$WORK/status.json")"
+fo_reset; t=1000000
+for i in 1 2 3; do pv eth0 dead; pv wlan0 clean
+  printf 'default via 192.0.2.1 dev eth0 proto dhcp metric 100\ndefault via 192.0.2.65 dev wlan0 proto dhcp metric 600\n' > "$WORK/route"; GA_UPLINK_SWITCH_KEEP=3 fotick $t; t=$((t+120))
+  printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+  pv wlan0 dead; printf '{"iface":"wlan0","verdict":"dead"}\n' > "$WORK/paths/wlan0.json"; pv eth0 clean; GA_UPLINK_SWITCH_KEEP=3 fotick $t; t=$((t+120)); done
+seqs=$(grep -o '"seq":[0-9]*' "$WORK/hist/switches" | cut -d: -f2 | tr '\n' ' ')
+[ "$seqs" = "4 5 6 " ] && PASS "SW-03 history bounded (keep 3 of 6), seq never reused (4 5 6)" || FAIL "SW-03" "seqs=[$seqs]"
+
+echo "--- DSGW: modem dropped by ModemManager (invalid) while the hardware is there -> MM restart ---"
+cat > "$WORK/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >> "$SC_LOG"
+STUB
+chmod +x "$WORK/systemctl"
+reset_state; rm -f "$WORK/state.modemgone" "$WORK/sc.log"; dsgw_env; : > "$WORK/hw"
+export GA_MODEM_HW="$WORK/hw" GA_SYSTEMCTL="$WORK/systemctl" SC_LOG="$WORK/sc.log" GA_LADDER_MODEM_GONE_GRACE_S=120 GA_LADDER_MODEM_GONE_EVERY_S=600 GA_LADDER_MODEM_GONE_MAX=2
+gtick() { : > "$WORK/sc.log"; MM_OUT="${2:-$WORK/mm-none}" NM_DEVICES="$WORK/dev-no-modem" tick full "$WORK/dsgw-profiles" "$1"; }
+rs() { grep -q 'restart ModemManager' "$WORK/sc.log" 2>/dev/null; }
+gtick 3000000; ! rs && [ -s "$WORK/state.modemgone" ] && PASS "modem gone inside the grace period: no restart, first sighting recorded" || FAIL "gone grace" "$(cat "$WORK/sc.log" "$WORK/state.modemgone" 2>&1)"
+gtick 3000130; rs && PASS "modem gone past the grace period: ModemManager restarted" || FAIL "gone restart" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3000300; ! rs && PASS "no second restart inside MODEM_GONE_EVERY_S" || FAIL "gone rate limit" "restarted again"
+gtick 3000800; rs && PASS "second restart after MODEM_GONE_EVERY_S" || FAIL "gone second" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3001500; ! rs && grep -q giveup "$WORK/state.modemgone" && PASS "cap reached: no third restart, give-up recorded" || FAIL "gone cap" "$(cat "$WORK/state.modemgone" 2>&1)"
+gtick 3001600 "$WORK/mm-reg"; [ ! -e "$WORK/state.modemgone" ] && ! rs && PASS "modem back in ModemManager: record cleared, no restart" || FAIL "gone clear" "$(cat "$WORK/state.modemgone" 2>&1)"
+rm -f "$WORK/hw"; gtick 3002000; gtick 3002200; ! rs && [ ! -e "$WORK/state.modemgone" ] && PASS "no modem hardware at all: never restarts ModemManager" || FAIL "no hw inert" "$(cat "$WORK/sc.log" 2>&1)"
+: > "$WORK/hw"; dsgw_off; gtick 3003000; gtick 3003200; ! rs && PASS "iHost (no built-in modem): never restarts ModemManager" || FAIL "iHost gone inert" "$(cat "$WORK/sc.log")"
+unset GA_MODEM_HW GA_SYSTEMCTL SC_LOG GA_LADDER_MODEM_GONE_GRACE_S GA_LADDER_MODEM_GONE_EVERY_S GA_LADDER_MODEM_GONE_MAX
+
+# ── RETURN to a recovered higher-ranked Wi-Fi (Odoo #2228 F5, rc2 gate 2026-12-08) ──
+# K31 failed over to the dongle, the customer Wi-Fi recovered, and the ladder
+# never looked again (NM keeps an active Wi-Fi association; the dongle was full).
+echo ""
+echo "--- RET: return from the dongle to the recovered Wi-Fi ---"
+printf 'site-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/ret-rungs"
+printf 'site-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+printf 'site-wifi\n' > "$WORK/scan-site"; printf 'other\n' > "$WORK/scan-nosite"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+ret_reset() { rm -rf "$WORK/state"* "$WORK/parked" "$WORK/tried" "$WORK/hist" "$WORK/booted"; : > "$WORK/nm.all"; }
+rtick() { NM_PRIO="$WORK/ret-prio" NM_SCAN="${RSCAN:-$WORK/scan-site}" run full full "$WORK/ret-rungs" "$1"; cat "$WORK/nm.log" >> "$WORK/nm.all"; }
+ret_ups() { grep -c "connection up site-wifi" "$WORK/nm.all"; }
+ret_reset
+T=2000000
+rtick $T; rtick $((T+120)); rtick $((T+240))
+[ "$(ret_ups)" = 0 ] && PASS "RET-01 in range for 3 ticks but only 240 s on the dongle: not yet (dwell)" || FAIL "RET-01" "switched early"
+rtick $((T+600))
+[ "$(ret_ups)" = 1 ] && PASS "RET-02 stable 4 ticks + dwell 600 s: the ladder brings the customer Wi-Fi back up" || FAIL "RET-02 no return (the F5 defect)" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q "SWITCH seq=1 from=openstick-auto to=site-wifi reason=reconnect: return:" "$WORK/hist/switches" 2>/dev/null \
+  || grep -q '"from":"openstick-auto","to":"site-wifi","reason":"reconnect: return:' "$WORK/hist/switches" \
+  && PASS "RET-03 the return is a recorded switch with its reason" || FAIL "RET-03" "$(cat "$WORK/hist/switches" 2>&1)"
+
+# no flapping on a Wi-Fi that comes and goes: the stability count restarts
+ret_reset
+for k in 0 1 2 3 4 5 6 7; do
+  if [ $((k % 2)) = 0 ]; then RSCAN="$WORK/scan-site"; else RSCAN="$WORK/scan-nosite"; fi
+  rtick $((T+k*400))
+done; RSCAN=
+[ "$(ret_ups)" = 0 ] && PASS "RET-04 a Wi-Fi that is up/down on alternate ticks is never returned to (no flapping)" || FAIL "RET-04" "switched on a flapping Wi-Fi"
+
+# parked rung (cooldown running) is not a candidate
+ret_reset; mkdir -p "$WORK/parked"; : > "$WORK/booted"; echo $((T+99999)) > "$WORK/parked/site-wifi"
+for k in 0 1 2 3 4 5; do rtick $((T+k*200)); done
+[ "$(ret_ups)" = 0 ] && PASS "RET-05 a parked Wi-Fi (cooldown not over) is not returned to" || FAIL "RET-05" "returned to a parked rung"
+
+# already on the best rung: no rescan, no switch
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4 5; do rtick $((T+k*400)); done
+[ "$(ret_ups)" = 0 ] && ! grep -q "wifi rescan" "$WORK/nm.all" && PASS "RET-06 on the highest-ranked Wi-Fi: nothing probed, nothing switched" || FAIL "RET-06" "acted on the best rung"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+
+# a failed return is undone and not repeated inside the gap
+ret_reset
+for k in 0 1 2 3; do rtick $((T+k*200)); done      # return at T+600 (dwell 600)
+[ "$(ret_ups)" = 1 ] || FAIL "RET-07 precondition" "no return attempt"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+NM_PRIO="$WORK/ret-prio" run limited limited "$WORK/ret-rungs" $((T+600+120)); cat "$WORK/nm.log" >> "$WORK/nm.all"
+grep -q "connection up openstick-auto" "$WORK/nm.log" && PASS "RET-07 return target not full: previous rung restored" || FAIL "RET-07" "$(cat "$WORK/nm.log")"
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 1 2 3 4 5 6; do rtick $((T+720+k*200)); done  # still in range, still inside the 1800 s gap / tried cooldown
+[ "$(ret_ups)" = 1 ] && PASS "RET-08 no second attempt inside the gap (a broken-but-in-range Wi-Fi cannot loop)" || FAIL "RET-08" "ups=$(ret_ups)"
+rtick $((T+600+1900)); rtick $((T+600+2100)); rtick $((T+600+2300))
+[ "$(ret_ups)" = 2 ] && PASS "RET-09 after the gap it tries again (bounded, not abandoned)" || FAIL "RET-09" "ups=$(ret_ups)"
+GA_LADDER_RETURN=0 ret_reset
+for k in 0 1 2 3 4; do GA_LADDER_RETURN=0 rtick $((T+k*400)); done
+[ "$(ret_ups)" = 0 ] && PASS "RET-10 GA_LADDER_RETURN=0 switches it off" || FAIL "RET-10" "returned while disabled"
+printf 'home-wifi:wlan0\n' > "$WORK/active"
+
+echo "--- RET-ETH: return to Ethernet (ETH > Wi-Fi > dongle) ---"
+printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+printf 'wired:0\nsite-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+etick() { NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-nosite" run full full "$WORK/eth-rungs" "$1"; cat "$WORK/nm.log" >> "$WORK/nm.all"; }
+eth_ups() { grep -c "connection up wired" "$WORK/nm.all"; }
+mkdir -p "$WORK/sys/eth0"
+for from in openstick-auto site-wifi; do
+  ret_reset; printf '%s:wlan0\n' "$from" > "$WORK/active"
+  printf '1\n' > "$WORK/sys/eth0/carrier"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+  # eth0 has carrier but NO default route yet, so failover_tick leaves it to the rungs
+  for k in 0 1 2 3; do etick $((T+k*200)); done
+  [ "$(eth_ups)" = 1 ] && PASS "RET-ETH $from -> Ethernet: carrier stable + dwell, ladder brings the cable back" || FAIL "RET-ETH $from -> ETH (no return)" "ups=$(eth_ups)"
+done
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf '0\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3 4; do etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH no carrier: never switches to Ethernet" || FAIL "RET-ETH no carrier" "switched"
+ret_reset; printf '1\n' > "$WORK/sys/eth0/carrier"
+printf 'wired:802-3-ethernet:no\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+for k in 0 1 2 3 4; do etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH Ethernet disabled (autoconnect no, the default): never returned to" || FAIL "RET-ETH disabled" "switched to a disabled Ethernet"
+ret_reset; for k in 0 1 2 3 4 5 6 7; do
+  if [ $((k % 2)) = 0 ]; then printf '1\n' > "$WORK/sys/eth0/carrier"; else printf '0\n' > "$WORK/sys/eth0/carrier"; fi
+  printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"; etick $((T+k*400)); done
+[ "$(eth_ups)" = 0 ] && PASS "RET-ETH a flapping cable is not returned to" || FAIL "RET-ETH flap" "switched"
+printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'home-wifi:wlan0\n' > "$WORK/active"
+
+# ── RET-STATE: the device sequence (Odoo #2228, K10 2026-12-09) ─────────────────
+# RET-01..10 start every case from a CLEAN state dir. On a device the return
+# follows a real FAILOVER, and the failover leaves $STATE.switch behind; on an
+# iHost (no built-in modem) nothing cleared it on a healthy tick, so return_check
+# (guarded by "no switch record") never ran: K10 stayed 30 min on the dongle.
+# This case drives the whole sequence statefully, through the real script.
+echo ""
+echo "--- RET-STATE: failover writes the switch record, then the return must still happen ---"
+ret_reset
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+S=3000000
+# 1. customer Wi-Fi goes bad: 3 strikes -> parked, switched to the dongle
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ -f "$WORK/state.switch" ] && PASS "RET-STATE-01 precondition: the failover left its switch record" || FAIL "RET-STATE-01" "no switch record - scenario not reproduced: $(tr '\n' ';' < "$WORK/nm.all")"
+# 2. the dongle carries (full); the Wi-Fi recovers and is in range; its park expires
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4 5 6 7 8 9 10 11; do rtick $((S+300+k*120)); done   # S+300 .. S+1620
+[ "$(ret_ups)" -ge 1 ] && PASS "RET-STATE-02 healthy dongle after a failover, Wi-Fi back in range: automatic return happens" || FAIL "RET-STATE-02 no return after a failover (the #2228 K10 defect)" "$(tr '\n' ';' < "$WORK/nm.all" | tail -c 600)"
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); done
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3 4; do rtick $((S+300+k*120)); done   # only ~600 s since the switch
+[ "$(ret_ups)" = 0 ] && PASS "RET-STATE-03 anti-flap kept: no return before the park cooldown / dwell, even with the record cleared" || FAIL "RET-STATE-03" "returned too early: $(tr '\n' ';' < "$WORK/nm.all")"
+# a blip on a fresh switch must still be verified (record younger than SETTLE_S is kept)
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
+for k in 0 1 2; do NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-two" run limited limited "$WORK/ret-rungs" $((S+k*120)); done
+printf 'openstick-auto:wlan0\n' > "$WORK/active"
+NM_PRIO="$WORK/ret-prio" run full full "$WORK/ret-rungs" $((S+240+30))
+[ -f "$WORK/state.switch" ] && PASS "RET-STATE-04 a full tick inside the settle window does not clear the switch record yet" || FAIL "RET-STATE-04" "record cleared before SETTLE_S"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
 
 echo ""
 echo "Results: $pass passed, $fail failed"

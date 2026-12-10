@@ -1,0 +1,1 @@
+{"checks":[{"name":"ga.valve_mqtt_freshness","state":"ok","value":"2 valves reporting","details":{"valves":2}}]}

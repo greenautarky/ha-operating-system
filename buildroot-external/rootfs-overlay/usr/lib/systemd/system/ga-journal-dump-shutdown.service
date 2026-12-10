@@ -1,5 +1,5 @@
 [Unit]
-Description=GreenAutarky journal dump on clean shutdown (failure trail for the volatile journal)
+Description=GreenAutarky journal dump and trail flush on clean shutdown (failure trail for the volatile journal)
 Documentation=man:journald.conf(5)
 DefaultDependencies=no
 # Stop order is the reverse of start order: ordering After= the data mount and
@@ -12,6 +12,9 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/true
+# First the host/kernel trail (fast, small): its last flush adds the pending
+# reboot/poweroff job as the reason. The leading '-' keeps a failure from stopping the dump.
+ExecStop=-/usr/libexec/ga-journal-trail shutdown
 # Bounded (2 MiB uncompressed, newest 5 kept) and never fails: see the script.
 ExecStop=/usr/libexec/ga-journal-dump shutdown
 TimeoutStopSec=30s

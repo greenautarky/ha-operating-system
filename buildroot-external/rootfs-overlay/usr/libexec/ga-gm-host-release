@@ -45,6 +45,13 @@ TARGET="$GM_DATA_DIR/ga-host-release"
 
 log() { echo "ga-gm-host-release: $*" >&2; }
 
+# The fleet endpoint (private copy of what ga-enroll publishes) goes into the same
+# directory, for the same reason: it must not come from /share. This script runs at
+# boot and when the data directory first appears, so a fresh device gets it as soon as
+# ga_manager is installed. Independent of the release label below: a failure here
+# neither blocks nor is blocked by it.
+"${GA_GM_HOST_FLEET:-/usr/libexec/ga-gm-host-fleet}" || log "WARNING: ga-gm-host-fleet did not publish the fleet endpoint"
+
 if [ -L "$GM_DATA_DIR" ] || [ ! -d "$GM_DATA_DIR" ]; then
     log "no ga_manager data directory at $GM_DATA_DIR (add-on not installed yet) — nothing written"
     exit 0

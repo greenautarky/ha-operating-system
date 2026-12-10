@@ -236,6 +236,32 @@ jobs:
         timeout-minutes: 5
         run: sh tests/ga_tests/ota_bundle_name/test.sh
 
+      - name: ota_resume — ga-rauc-install fetches resumably, installs only a verified bundle (Odoo #2136)
+        # The REAL installer with the REAL curl against a REAL HTTPS fixture
+        # (Range, ETag/If-Range, cuts, stalls, 404, refused connections) on a
+        # mesh address inside a network+PID namespace (--kill-child: the
+        # installer's detached reboot cannot outlive a case). Resume after
+        # cuts at ~1.0x wire bytes, stall detection, slot choice by sidecar
+        # (prod fallback only on an HTTP error, never on a network error),
+        # sha256 before install, the request surviving a killed run, a new
+        # request superseding, the status-file seam to ga_manager. Red-proven
+        # against origin/feat/1.6-haos18: 16 of 26 checks fail. dash and
+        # busybox sh (the device's shell).
+        timeout-minutes: 15
+        run: |
+          sh tests/ga_tests/ota_resume/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/ota_resume/test.sh
+
+      - name: ota_resume selftest — every guard goes red on its own defect
+        # Ten mutants of the LIVE installer (fallback on any error, no resume,
+        # no sha256 check, request not persisted, a renamed status key, no
+        # stall detection, no supersede, a stale partial kept after a refused
+        # resume, no per-run deadline, attempts reset per run); each must turn
+        # exactly the named check red. A mutation
+        # target no longer in the script fails the step (rule 51).
+        timeout-minutes: 20
+        run: sh tests/ga_tests/ota_resume/selftest.sh
+
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
         # then cd'd to the repo root. So it worked from the repo root — how every
@@ -363,6 +389,9 @@ jobs:
         # fails the wiring checks.
         run: sh tests/ga_tests/lib/sample_window_selftest.sh
 
+      - name: idle_perf IDLE-10b judged on the share of time above 5 % over >= 3 health-tick periods (real K31 series)
+        run: sh tests/ga_tests/lib/time_share_selftest.sh
+
       - name: CFG-32..34 judge the HTTP config Core RUNS, not the YAML it ignores
         # Core 2026.8 imports a YAML `http:` block once and then ignores it, so
         # the old YAML greps were green while Core refused every proxied request.
@@ -453,8 +482,14 @@ jobs:
         # reboot-force / Type=notify / enabled, flag default 0. Red-proven by
         # mutants (always ping, flag ignored, no arming, hang counted ok).
         run: sh tests/ga_tests/storage_watchdog/selftest.sh
+      # A pin ahead of the store is baked and never runs; the suite must see that.
+      - name: Versions running (an add-on that does not run its pin must go red)
+        run: |
+          set -eu
+          python3 scripts/gen-running-versions.py --check
+          sh tests/ga_tests/versions_running/selftest.sh
 
-      - name: On-device suites of 2026-11-17 and 2026-11-18 - host-side selftests (ga_manager_guard_device, ga_manager_stop, uplink_device, ota_identity_device, resident_info_device, baked_boot_device, storage_watchdog_device, uplink_lte_builtin_device)
+      - name: On-device suites of 2026-11-17 to 2026-11-19 - host-side selftests (ga_manager_guard_device, ga_manager_stop, uplink_device, ota_identity_device, resident_info_device, baked_boot_device, storage_watchdog_device, uplink_lte_builtin_device, ota_resume_device)
         # The standing rule "every feature gets an on-device test" ships seven suites that run on
         # K31 / DUT2. Their LOGIC is proven here, on every pull request, by driving each LIVE
         # test.sh (and, for the destructive guard cases, the LIVE ga-manager-guard / ga-rauc-install
@@ -463,11 +498,14 @@ jobs:
         # the destructive steps must SKIP without GA_TEST_DESTRUCTIVE, DSGW rows must SKIP with
         # their reason. Both dash and busybox sh (the device's shell).
         run: |
-          for s in ga_manager_guard_device ga_manager_stop uplink_device ota_identity_device resident_info_device baked_boot_device storage_watchdog_device uplink_lte_builtin_device; do
+          for s in ga_manager_guard_device ga_manager_stop uplink_device ota_identity_device resident_info_device baked_boot_device storage_watchdog_device uplink_lte_builtin_device ota_resume_device rauc_slots ota_update onboarding ethernet_force hardware consent_reset_device; do
             echo "=== $s"
             sh tests/ga_tests/$s/selftest.sh || exit 1
             GA_T_SHELL="busybox sh" sh tests/ga_tests/$s/selftest.sh || exit 1
           done
+
+      - name: PING-03 selftest (gateway from the routing table; dash only - busybox ash runs its own ip/ping applets, so the stubs would not be used)
+        run: sh tests/ga_tests/ping/selftest.sh
 
       - name: Supervisor cli-install watchdog (Odoo #1706 — one restart per boot, only on the install-retry signature)
         # Drives the LIVE ga-supervisor-cli-watchdog with a fake docker and
@@ -661,6 +699,19 @@ jobs:
         # Judges nmap -oG output: a real DSGW scan must pass; an extra open port,
         # reject-instead-of-drop, a partial scan and an empty scan must not.
         run: sh tests/ga_tests/firewall_lan_scan/test.sh
+      - name: board components - components_<board> staged on that board only
+        # Runs the live sync-components.sh / ga_build pre-flight / build-test
+        # image check against a fixture repo (Odoo #2187). Needs yq (runner
+        # image); without it the sync rows FAIL here, never skip. Red-proven
+        # against today's sync: a board block is silently ignored (DSGW image
+        # lacks the component, BCI-01) and a shared pin lands in the iHost image
+        # (BCI-02).
+        run: bash tests/ga_tests/board_components/test.sh
+      - name: lte_rat - the BG96 RAT config is read, never written (Odoo #2187)
+        # Live dsgw210-lte-rat.sh against a fake BG96 on a pty that logs every
+        # command; a committed must-fail fixture (the pre-#2187 QCFG writes)
+        # proves the guard can go red.
+        run: sh tests/ga_tests/lte_rat/test.sh
 
       - name: build tests - per-board skips (table held to the live runner)
         # tests/ga_tests/build_board_skips.tsv turns a FAIL into a SKIP with a
@@ -700,6 +751,29 @@ jobs:
         # tests/ga_tests/firewall/test.sh must parse recorded real `nft list` output (FW-25..29b could never
         # pass with the first-brace sed). Red on the pre-change gate and the pre-change suite.
         run: bash tests/gates/fw_forward_dnat/selftest.sh
+
+      - name: mesh audit counters - real traffic, nothing dropped
+        # tests/gates/mesh_audit: the live ga-mesh-audit next to the live firewall gate in network
+        # namespaces; the same flows with and without it, exact counts, and mutants that drop or
+        # miscount. The second script proves mesh_probe.sh (FW-41/FW-43) and FW-60/61.
+        timeout-minutes: 10
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/gates/mesh_audit/selftest.sh
+          python3 -I tests/gates/mesh_audit/probe_selftest.py
+
+      - name: logs leave the device only with a per-device Loki credential
+        # tests/gates/fluent_bit_no_anonymous: the live ga-fluent-bit-env against a fake data root
+        # (no / incomplete / complete credential) and the live units (ExecCondition, no anonymous
+        # default, credential timer). Red on the tree before this change: 14 of 17.
+        run: bash tests/gates/fluent_bit_no_anonymous/selftest.sh
+
+      - name: root-run env builders read only the pinned ga_manager data dir
+        # tests/gates/root_env_trust: no glob over the ga_manager slug in code, and the live
+        # ga-fluent-bit-env / ga-telegraf-env / ga-telemetry-env / ga-uplink-ladder / ga-wifi-watchdog
+        # driven with spoofed dirs, control-character values, symlink/FIFO state, a 0644 env file.
+        # Red on the tree before this change: 29 of 40.
+        run: bash tests/gates/root_env_trust/selftest.sh
 
       - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
         # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
@@ -741,6 +815,18 @@ jobs:
         # pre-change script.
         run: bash tests/gates/check_images_board/selftest.sh
 
+      # NET-11, reboot -08, FW-27, FEAT-02, ETHF-04, hw_iodomain on an iHost- and a DSGW-shaped fixture.
+      - name: Device suites take the network names from the board's pins (both boards)
+        run: ./tests/gates/device_board_pins/selftest.sh
+
+      # Buildroot silently skips a package's patches when a <version>/ directory sits beside them.
+      # legal-info failure/thin archive is FATAL for rc+final bakes, a loud warning for dev bakes (live lib + ga_build.sh wiring).
+      - name: legal-info - rc/final bakes fail on a failed or thin legal-info
+        run: bash tests/gates/legal_info/selftest.sh
+
+      - name: Patch directories - a version directory beside .patch files must go red
+        run: ./tests/gates/patch_version_dirs/selftest.sh
+
       - name: ga-manager-guard (watchdog toggle + revive a dead ga_manager, Odoo #2166)
         # Drives the LIVE script against a stateful stub of `docker exec hassio_cli ha addons`:
         # must-flag = crash -> started, toggle off -> on, the Supervisor's 5-attempt give-up ->
@@ -758,6 +844,15 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: Ethernet withdrawal guard + request bridge (Odoo #2226)
+        # The resident may switch Ethernet off again; the REAL ga-manage-ethernet and
+        # ga-ethernet-request run against stubs of nmcli / ip / the path probe only.
+        # Both polarities (no LTE -> refused, LTE + clean alternative -> allowed), the
+        # rollback when the alternative dies with Ethernet, and the request file as
+        # hostile input. Mutation-proven: each guard has a case that fires without it.
+        run: sh tests/ga_tests/ethernet_withdraw/test.sh
+      - name: Per-path uplink probe (Odoo #2201 D2) - live helper, stub transport, real 50-ga.conf
+        run: sh tests/ga_tests/uplink_path_probe/selftest.sh
 
       - name: Wi-Fi regulatory domain (site file > board default > nothing; DSGW default DE)
         # Drives the real ga-wifi-regdom against a stub iw and the REAL DSGW board
@@ -773,12 +868,12 @@ jobs:
         # Drives the real post-build hook against a fake TARGET_DIR (Odoo #2186).
         run: sh tests/ga_tests/rtw88_blob/test.sh
 
-      - name: openstick autoconnect back-off (no re-join loop on a dongle without internet)
-        # Drives the real ga-openstick-autoconnect against a stub nmcli and a
-        # simulated clock. K31 replay (dongle Wi-Fi up, no WAN): 1 join in 30
-        # min, not 3; the dongle-only, full-dongle and reset-on-full cases must
-        # NOT be barred. Red-proven against the pre-fix script (16 failures).
-        run: sh tests/ga_tests/openstick_backoff/test.sh
+      - name: openstick one owner (the timer never switches the uplink; NetBird after a switch)
+        # Real ga-openstick-autoconnect + real ga-uplink-ladder against a stateful
+        # one-radio fake NM (Odoo #2228). K31 replay: a no-data dongle AP in range
+        # must never take a healthy uplink. Red-proven against the pre-fix timer and
+        # four further mutations (all in the suite).
+        run: sh tests/ga_tests/openstick_one_owner/test.sh
 
       # A timer that fires every few minutes must not write its routine lines
       # into the persistent journal (Odoo #1225): LogLevelMax=notice on its
@@ -798,6 +893,22 @@ jobs:
       # mutant that must breach the bound. Needs the haos/ submodule (above).
       - name: Journal is volatile; failure trail wired to 3 triggers and bounded
         run: ./tests/gates/journald_volatile/selftest.sh
+
+      # The host/kernel trail that replaces the persistent journal (Odoo #2230, option
+      # c1): only priority <= warning of HOST and KERNEL entries (never container
+      # lines), bounded at 1 MiB, fsync only on events, the host events Thomas needs
+      # emitted at warning, and a safe upgrade path from the BOSv1.6.2 persistent
+      # journal. Fixtures must-fail/must-pass + the live scripts over a fake journal
+      # + mutants that must each break their own assertion. Needs jq (runner has it).
+      - name: Journal trail keeps host/kernel warnings only, bounded; upgrade path safe
+        run: ./tests/gates/journal_trail/selftest.sh
+      # pstore/ramoops (Odoo #2101): kernel panic / hang evidence survives a reboot on
+      # BOTH boards. Device-tree region (iHost patch 0006 + DSGW-210 dts), built-in
+      # driver, hung-task / soft-lockup panic, and the collector ga-pstore-collect
+      # (live script, stub dirs, 5 mutants). Needs dtc/fdtget (installed above).
+      # Fixtures: tests/gates/pstore_ramoops/{must-fail,must-pass}.
+      - name: pstore/ramoops region + built-in driver + hang panic + collector (both boards)
+        run: bash tests/gates/pstore_ramoops/selftest.sh
 
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
@@ -903,6 +1014,9 @@ jobs:
       - name: RAUC slot contract (parser + fail-closed)
         run: sh tests/ga_tests/rauc_slots/test.sh
 
+      - name: RAUC second-slot mirror (must-skip / must-run / must-fail + mutants)
+        run: sh tests/ga_tests/rauc_mirror_slot/test.sh
+
       - name: ga-stage-vendored-components (trusted staging root)
         run: sh tests/ga_tests/stage_components/test.sh
 
@@ -988,6 +1102,13 @@ jobs:
       - name: release gate (no release without complete evidence for the exact image sha256)
         run: ./tests/gates/release_evidence/selftest.sh
 
+      # A release label must belong to the line this branch declares (version.yaml
+      # release_line): a 1.6.x label cut from the 1.5 line would skip the 1.6 gate
+      # fields. Reads the LIVE declaration, drives the live gate + create-release.sh,
+      # fails if the declaration is missing.
+      - name: release line guard (a label of another line is refused, --override-gate included)
+        run: ./tests/gates/release_line/selftest.sh
+
       # systemd ignores an After=/Before=/Wants= on a unit that does not exist,
       # and StartLimitIntervalSec= in [Service], without failing anything:
       # nine GA directives named hassio-supervisor.service (the image ships
@@ -1059,6 +1180,11 @@ jobs:
       # green on lockstep. No registry, no network.
       - name: Repin tool (agrees with the lockstep gate; red on drift, green on lockstep)
         run: ./tests/gates/repin_addons/selftest.sh
+      # ONE pin policy (scripts/lib/pin_policy.py): repin-addons.py --check and
+      # check-images.sh must reach the SAME verdict on store_ahead (rc3 bake
+      # 45225913542 was blocked because they did not).
+      - name: pin policy (one definition; repin and check-images agree on store_ahead)
+        run: ./tests/gates/pin_policy/selftest.sh
 
       - name: ssh-posture gate self-test (ADR-0019 — both directions)
         run: ./tests/gates/ssh_posture/selftest.sh
@@ -1261,6 +1387,15 @@ jobs:
       - name: Runtime toolchain gate (a compiler in a baked container must go red)
         run: ./tests/gates/runtime_toolchain/selftest.sh
 
+      # 14 target scripts called `logger` and the image had none. Every external command
+      # our scripts call must be in the rootfs; live scripts of both boards against the
+      # recorded target, red without logger.
+      - name: Rootfs commands (a script that calls an absent command must go red)
+        run: |
+          set -eu
+          git submodule update --init --depth 1 haos
+          ./tests/gates/rootfs_commands/selftest.sh
+
       # BOSv1.6.0-rc4 baked the Core image config without variant v7 (an old skopeo in the
       # download-cache path dropped it); the Supervisor re-pulled the Core on first boot
       # (Odoo #1637). Every baked image must declare the board's os/arch/variant; the real rc4
@@ -1277,6 +1412,14 @@ jobs:
       # (green), the floor is read from the live script. No haos checkout needed.
       - name: Baked snapshots (an empty containerd snapshot store must go red)
         run: ./tests/gates/baked_snapshots/selftest.sh
+
+      # A reused output tree (update/partial/kernel bake) shipped a boot.scr generated before the VCCIO5
+      # change and a legal-info of an earlier bake; a patches/<pkg>/<version>/ directory without a patch makes
+      # Buildroot skip the parent directory's patches. scripts/check-clean-bake.sh compares the text embedded
+      # in boot.scr with uboot-boot.ush and scans the global patch dirs. Fixtures: a boot.scr written by the
+      # real mkimage (pinned pair), the stale pre-optionB script, tree specs for the patch dirs. No haos needed.
+      - name: Clean-bake guards (a stale boot.scr / a shadowing patch dir must go red)
+        run: ./tests/gates/clean_bake/selftest.sh
 
       # The BUILT updater.json (data.ext4) must carry every version + image of version.json; a source grep
       # (SRC-06) passed on rc1 while the real seed was Core-only. Fixtures: the real rc13 Core-only seed,
@@ -1338,12 +1481,21 @@ jobs:
       # proves red AND green here, on every PR, with no hardware.
       - name: Provisioning phase invariants (red + green on fixture device trees)
         run: ./tests/ga_tests/provisioning/selftest.sh
-      # Heating suite (ADR-0021 contract v1: HEAT-03 source, HEAT-06 decision entity,
-      # HEAT-07 liveness row, HEAT-08 one MQTT client, HEAT-12 rooms given back their
-      # pre-suite mode) — fixture variants red AND green, plus mutations of
-      # room_modes.sh, driven through the LIVE test.sh with docker/curl shims.
+      # Heating suite (ADR-0021 contract v1: HEAT-03 source, HEAT-05 no add-on
+      # setpoint/mode write, HEAT-06 decision entity, HEAT-07 liveness row, HEAT-08
+      # one MQTT client, HEAT-12 rooms given back their pre-suite mode) — fixture
+      # variants red AND green, plus mutations of room_modes.sh and of test.sh,
+      # driven through the LIVE test.sh with docker/curl shims. HEAT-05 carries the
+      # ADR-0053 §13.11.1 carve-out (ga_manager writes the TRVZB frost floor and
+      # nothing else): the frost floor green, a plan setpoint or system_mode from
+      # the SAME add-on red. (Comment wording from #1264, Ahmad.)
       - name: "Heating suite selftest (fixtures: must-fail / must-pass / must-skip)"
         run: ./tests/ga_tests/heating/selftest.sh
+
+      # SONOFF TRV-ZBT / SNZB-02UL integration outcomes (Odoo #2225): red AND green
+      # over fixture device trees, driven through the LIVE test.sh.
+      - name: "Zigbee new models suite selftest (fixtures: must-fail / must-pass / must-skip)"
+        run: ./tests/ga_tests/zigbee_new_models/selftest.sh
 
       # HA Core -> ga_homeassistant_db. BOSv1.4.0-rc2 had no Core InfluxDB entry
       # and Core wrote nothing there. Both halves, both directions: the device
@@ -1444,6 +1596,14 @@ jobs:
           git submodule update --init --depth 1 haos
           git -C haos submodule update --init --depth 1 buildroot
           XZ_FLOOR_REQUIRE_LIVE=1 ./tests/gates/xz_floor/selftest.sh
+      # runc 1.4.3 (buildroot pin) is below 1.4.4; runc-floor/ carries HAOS's six device
+      # patches with one hunk rebased. Effective version via make, upstream patches pinned.
+      - name: runc floor (>= 1.4.4, HAOS device patches intact)
+        run: |
+          set -eu
+          git submodule update --init --depth 1 haos
+          git -C haos submodule update --init --depth 1 buildroot
+          RUNC_FLOOR_REQUIRE_LIVE=1 ./tests/gates/runc_floor/selftest.sh
       # The signing certificate must chain to the pinned OTA root. A cert that
       # does not used to be appended to the device keyring as a second anchor
       # and left to the end-of-build audit; patch 0110 now stops the build at

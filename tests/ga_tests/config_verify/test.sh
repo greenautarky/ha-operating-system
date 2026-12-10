@@ -86,9 +86,8 @@ run_test "CFG-22" "fluent-bit.conf storage buffer >= 300M" \
   "grep 'storage.total_limit_size' /etc/fluent-bit/fluent-bit.conf | grep -v '^#' | grep -qE '[3-9][0-9]{2}M|[0-9]{4,}M'"
 
 # --- Fluent-Bit per-device Loki identity wiring (ADR-0003 Step 3) ---
-# The OUTPUT must take endpoint + auth + tenant from the env, and the unit must
-# provide anonymous-compatible defaults + the addon-data sidecar read, so a
-# device WITHOUT a delivered cred behaves exactly like the pre-Step-3 build.
+# The OUTPUT must take endpoint + auth + tenant from the env; the units read the
+# addon-data sidecar and do not start without it (no anonymous push, CFG-39).
 run_test "CFG-36" "fluent-bit.conf Loki OUTPUT http_user from env" \
   "grep -q 'http_user.*LOKI_USER' /etc/fluent-bit/fluent-bit.conf"
 
@@ -98,8 +97,8 @@ run_test "CFG-37" "fluent-bit.conf Loki OUTPUT tenant_id from env" \
 run_test "CFG-38" "fluent-bit.conf Loki OUTPUT host/port from env" \
   "grep -q 'Host.*LOKI_HOST' /etc/fluent-bit/fluent-bit.conf && grep -q 'Port.*LOKI_PORT' /etc/fluent-bit/fluent-bit.conf"
 
-run_test "CFG-39" "fluent-bit.service has anonymous-safe LOKI defaults" \
-  "systemctl cat fluent-bit 2>/dev/null | grep -q 'Environment=.*LOKI_USER=anonymous'"
+run_test "CFG-39" "fluent-bit units start only with a per-device Loki credential (no anonymous default)" \
+  "for u in fluent-bit fluent-bit-tier0; do systemctl cat \$u 2>/dev/null | grep -qx 'ExecCondition=/usr/libexec/ga-fluent-bit-env --check' || exit 1; ! systemctl cat \$u 2>/dev/null | grep -qiE '^Environment=.*(anonymous|LOKI_PORT=3100)' || exit 1; done; systemctl is-enabled ga-fluent-bit-cred.timer >/dev/null 2>&1"
 
 # The sidecar is read by the env-builder the unit runs in ExecStartPre
 # (ga-fluent-bit-env CRED_GLOB), not named in the unit file itself — the old

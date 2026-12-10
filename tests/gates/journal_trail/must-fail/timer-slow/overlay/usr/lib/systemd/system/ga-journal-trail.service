@@ -1,0 +1,4 @@
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-journal-trail flush
+LogLevelMax=notice

@@ -8,6 +8,7 @@ usr/libexec/ga-firewall-gate
 new:usr/libexec/ga-data-root.sh
 package/telegraf/ga-telegraf-env=usr/libexec/ga-telegraf-env
 package/fluent-bit-config/ga-fluent-bit-env=usr/libexec/ga-fluent-bit-env
+new:usr/libexec/ga-gm-host-fleet
 usr/libexec/ga-gm-host-release
 usr/libexec/ga-ssh-principal-label
 usr/sbin/ga-manage-ethernet
@@ -16,3 +17,14 @@ usr/libexec/ga-rauc-slots
 usr/libexec/ga-stage-vendored-components
 etc/systemd/system/ga-ethernet-retire.path
 usr/lib/systemd/system/ga-rauc-install.path
+# Odoo #2230: host/kernel journal trail (JD-B08..B11); fixtures predate it. "link:" = a symlink copied from the live overlay.
+new:usr/libexec/ga-journal-trail
+new:usr/libexec/ga-journal-trail-migrate
+new:usr/lib/systemd/system/ga-journal-trail.service
+new:usr/lib/systemd/system/ga-journal-trail.timer
+new:usr/lib/systemd/system/ga-journal-trail-migrate.service
+link:etc/systemd/system/timers.target.wants/ga-journal-trail.timer
+link:etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service
+usr/lib/systemd/system/ga-journal-dump-shutdown.service
+usr/libexec/ga-boot-check
+usr/sbin/ga-uplink-ladder

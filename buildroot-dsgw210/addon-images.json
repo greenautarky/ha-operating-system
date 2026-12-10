@@ -2,35 +2,43 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.6"
+      "version": "7.2.7"
     },
     "ga_influxdbv1": {
       "image": "ghcr.io/greenautarky/ga_influxdbv1-{arch}",
-      "version": "0.0.23",
-      "store_ahead": {
-        "reason": "CVE-2026-99306 rebuild 0.0.23 (influxDBv1 #38); store sync is vibe_addons #354, merged with this pin on the Manager's rollout decision",
-        "until": "2026-12-10"
-      }
+      "version": "0.0.26"
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
       "version": "2.12.1-12"
     },
-    "sonoff_dongle_flasher": {
-      "image": "ghcr.io/greenautarky/ga_dongle_flasher-{arch}",
-      "version": "1.3.8"
-    },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.277.11"
+      "version": "0.277.14",
+      "store_ahead": {
+        "reason": "DUT2 proves 0.277.14 (Odoo #1877 MQTT identity binding, influx_freshness) before any store sync; the field store stays at 0.277.11 (Manager 2026-11-25, BOSv1.6.2-dev18). Seed from the bench store.",
+        "until": "2026-12-18"
+      },
+      "hold": {
+        "reason": "dev18 proves 0.277.14 alone (Odoo #1877, influx_freshness); 0.278.0 (#415) and 0.279.0 (#414) come after it, one proof at a time (Manager 2026-11-25).",
+        "until": "2026-12-18"
+      }
     },
     "ga_default_addon": {
       "image": "ghcr.io/greenautarky/ga_default_addon-{arch}",
-      "version": "2.3.1"
+      "version": "2.4.0",
+      "store_ahead": {
+        "reason": "2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225), same pin as the iHost line (tests/gates/check_images_board keeps both boards' ga_default_addon in step). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
+        "until": "2026-12-18"
+      }
     },
     "ga_hmvapp_addon": {
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
-      "version": "2.6.3"
+      "version": "2.6.3",
+      "hold": {
+        "reason": "2.6.4 (Odoo #1969: no build toolchain, no unused scikit-learn/joblib) is published but not proven: Nuitka/obfuscation check and runtime-module check #2192 pending, device proof pending. Pin stays 2.6.3 until both (Thomas/Manager 2026-11-23, BOSv1.6.1-rc3).",
+        "until": "2026-12-18"
+      }
     }
   }
 }

@@ -267,6 +267,21 @@ while IFS= read -r SLUG; do
     [ -z "$SLUG" ] && continue
 
     log "priming addon: $SLUG"
+    # State BEFORE the update decides whether a start may follow it (below):
+    # an add-on that is stopped on purpose (boot=manual: install-only add-ons
+    # such as the dongle flasher, which ga_manager keeps at boot=manual +
+    # stopped) must stay stopped. We read Supervisor's own record of it instead
+    # of keeping a second list of install-only add-ons here. grep, not jq: jq is
+    # not part of the OS base.
+    PRE_RUNNING=0
+    PRE_BOOT_MANUAL=0
+    PRE_INFO_OK=0
+    run_ha "$APPS_CMD" info "$SLUG" --raw-json
+    if [ "$RUN_RC" -eq 0 ]; then
+        PRE_INFO_OK=1
+        echo "$RUN_OUT" | grep -qE '"state"[[:space:]]*:[[:space:]]*"started"' && PRE_RUNNING=1
+        echo "$RUN_OUT" | grep -qE '"boot"[[:space:]]*:[[:space:]]*"manual"' && PRE_BOOT_MANUAL=1
+    fi
     update_with_retry "$SLUG"
     UPDATE_RC=$RUN_RC
     # Classify on the real output only: stdout + stderr minus the deprecation
@@ -344,7 +359,17 @@ $RUN_ERR"
     # No-op when the addon is already running. `|| true` because some
     # addons may be intentionally stopped (= protected user override) +
     # we don't want a benign start failure to fail the prime gate.
-    if [ "$PRIMED_OK" -eq 1 ]; then
+    #
+    # Rule: start only if the add-on was running before the update OR is not
+    # boot=manual. A boot=manual add-on that was not running stays stopped.
+    # If the pre-update info could not be read, fall back to the old behaviour
+    # (start) and say so loudly.
+    if [ "$PRIMED_OK" -eq 1 ] && [ "$PRE_INFO_OK" -ne 1 ]; then
+        log "  → $SLUG: WARNING could not read the pre-update state (ha $APPS_CMD info failed) — cannot tell if it is boot=manual, falling back to the defensive start"
+    fi
+    if [ "$PRIMED_OK" -eq 1 ] && [ "$PRE_BOOT_MANUAL" -eq 1 ] && [ "$PRE_RUNNING" -ne 1 ]; then
+        log "  → $SLUG: boot=manual and not running before the update — NOT starting it (stopped on purpose)"
+    elif [ "$PRIMED_OK" -eq 1 ]; then
         run_ha "$APPS_CMD" start "$SLUG"
         START_RC=$RUN_RC
         if [ "$START_RC" -eq 0 ]; then

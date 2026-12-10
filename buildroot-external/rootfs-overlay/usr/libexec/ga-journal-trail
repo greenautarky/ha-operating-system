@@ -1,0 +1,284 @@
+#!/bin/sh
+# ga-journal-trail [flush|shutdown] - persist a bounded trail of HOST and KERNEL
+# events from the RAM journal to the data partition (Odoo #2230, option c1).
+#
+# WHY
+#   journald is Storage=volatile (etc/systemd/journald.conf.d/00-ga.conf): the
+#   persistent journal cost about +6 MB/h of SD writes (ftrace, flusher
+#   writeback), and 79 % of its entries were container chatter whose priority
+#   is meaningless (the Docker journald driver maps stderr to priority 3 and the
+#   Supervisor logs INFO to stderr). What a reboot must not erase is the
+#   evidence of WHY a device went away: this script keeps exactly that, small.
+#
+# WHAT IS KEPT (selected by SOURCE first, then by priority)
+#   - host entries WITHOUT CONTAINER_NAME / CONTAINER_ID at priority <= warning
+#     (PRIORITY 0..4; entries with no PRIORITY, i.e. the audit stream, are not kept)
+#   - kernel entries (_TRANSPORT=kernel) at priority <= warning, or at ANY
+#     priority when the message matches the ga-journal-dump keyword set
+#     (OOM / watchdog / storage / thermal / reset). KW below must stay identical
+#     to the kernel pattern of /usr/libexec/ga-journal-dump (a gate compares them).
+#   Container logs are never kept, at any priority. INFO and DEBUG never reach the SD card.
+#
+# HOW
+#   Every 2 min (ga-journal-trail.timer). A journalctl cursor lives in /run (a
+#   RAM journal is gone after a reboot, so a cursor on the SD card would only
+#   point into nothing - and a cursor write would be an SD write every 2 min
+#   even when nothing qualifies). The cursor advances ONLY after the append
+#   succeeded. Per flush:
+#     - selected events are appended to $DIR/trail.log and fsync'ed (fsync ONLY
+#       when something was appended);
+#     - ONE heartbeat line (uptime, load, MemAvailable, ext4 error count, default
+#       uplink) is written as the LAST line, not fsync'ed. The previous heartbeat is
+#       replaced in place when it is still the last line, so heartbeats bound a hang
+#       to "last seen alive at T" (resolution 2 min plus ext4 writeback <= 35 s)
+#       without 720 lines a day pushing real events out of the file.
+#   Nothing qualifying = no fsync, no cursor write, one tiny heartbeat rewrite.
+#
+# BOUNDS (a gate pins them; not overridable)
+#   2 files x 512 KiB (trail.log + trail.log.1) = 1 MiB hard cap on disk; at most
+#   64 KiB appended per flush (a fault storm cannot exceed this, the start and the
+#   end of the storm are kept and the drop is announced); fails CLOSED (writes nothing,
+#   says so loudly once per boot) when the data partition has < 20 MiB free.
+#
+# SHUTDOWN
+#   `ga-journal-trail shutdown` (ExecStop of ga-journal-dump-shutdown.service):
+#   adds one line naming the pending reboot/poweroff job, then flushes, so a
+#   clean reboot's reason survives the 2-min window.
+#
+# IMPORT (upgrade path from BOSv1.6.2, whose journal was persistent)
+#   `ga-journal-trail import-journal <dir>` runs the same selection over an OLD
+#   journal directory (journalctl --directory, all boots in it, no cursor) and appends
+#   the result like a flush. Used only by ga-journal-trail-migrate; unlike the timer
+#   path it exits 1 when the query failed and 2 when the append failed, so the caller
+#   knows whether the evidence is safe before it deletes the old files.
+#
+# read after reboot:  cat /mnt/data/journal-trail/trail.log.1 /mnt/data/journal-trail/trail.log
+#
+# This script never fails its caller (always exit 0). Every degraded path is LOUD:
+# a "<4>" line on stdout (journald priority warning) and a line in the trail.
+#
+# Test hooks (host tests only; nothing on a device sets them): GA_JT_DIR, GA_JT_RUN,
+# GA_JT_JOURNALCTL, GA_JT_PROC, GA_JT_SYS, GA_JT_MIN_FREE_KB, GA_JT_BOOT_ID, GA_JT_NOW.
+
+MAX_FILE=524288
+MAX_APPEND=65536
+MAX_MSG=400
+KEEP=2
+MIN_FREE_KB_DEFAULT=20480
+
+# Kernel keyword set: IDENTICAL to the grep -iE pattern in ga-journal-dump.
+KW='warn|err|crit|alert|emerg|fail|oom|out of memory|killed process|watchdog|mmc|ext4|i/o error|thermal|overheat|panic|oops|hung task|lockup|reset|brownout|under-?voltage|usb.*(disconnect|error)|link is down|rtw|firmware'
+
+MODE="${1:-flush}"
+IMPORT_DIR="${2:-}"
+[ "$MODE" = import-journal ] && [ -z "$IMPORT_DIR" ] && { echo "usage: ga-journal-trail import-journal <journal dir>" >&2; exit 1; }
+DIR="${GA_JT_DIR:-/mnt/data/journal-trail}"
+RUN="${GA_JT_RUN:-/run/ga-journal-trail}"
+JCTL="${GA_JT_JOURNALCTL:-journalctl}"
+PROC="${GA_JT_PROC:-/proc}"
+SYS="${GA_JT_SYS:-/sys}"
+MIN_FREE_KB="${GA_JT_MIN_FREE_KB:-$MIN_FREE_KB_DEFAULT}"
+TRAIL="$DIR/trail.log"
+OLD="$DIR/trail.log.1"
+
+loud() { echo "<4>ga-journal-trail: WARNING: $*"; }
+note() { LOUD_LINES="${LOUD_LINES:+$LOUD_LINES
+}$*"; }   # a degraded-path line that also goes into the trail itself
+
+mkdir -p "$RUN" 2>/dev/null || { loud "cannot create $RUN - no trail this tick"; exit 0; }
+T=""
+command -v timeout >/dev/null 2>&1 && T="timeout 30"
+
+now_iso() { date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo 0000-00-00T00:00:00Z; }
+NOW="${GA_JT_NOW:-$(now_iso)}"
+
+# --- fail closed on a nearly full data partition ----------------------------
+mkdir -p "$DIR" 2>/dev/null || { [ -e "$RUN/warned-mkdir" ] || { loud "cannot create $DIR - the trail is NOT being written"; : > "$RUN/warned-mkdir"; }; exit 0; }
+free_kb="$(df -Pk "$DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
+case "$free_kb" in ''|*[!0-9]*) free_kb="" ;; esac
+if [ -z "$free_kb" ] || [ "$free_kb" -lt "$MIN_FREE_KB" ]; then
+    if [ ! -e "$RUN/warned-full" ]; then
+        loud "data partition has ${free_kb:-unknown} KB free (< $MIN_FREE_KB) - the trail is NOT written until space returns"
+        : > "$RUN/warned-full"
+    fi
+    exit 0
+fi
+rm -f "$RUN/warned-full"
+
+# --- query the RAM journal since the last cursor ------------------------------
+# Two cheap queries instead of one pass over everything: journalctl's own priority
+# filter for the host (-p warning), and the kernel transport (-k) for the keyword set.
+# Each has its own cursor in /run; both advance only after the append succeeded.
+NEW="$RUN/new.txt"
+: > "$NEW"
+FIRST_THIS_BOOT=0
+[ -e "$RUN/booted" ] || FIRST_THIS_BOOT=1
+QFAIL=""
+
+# (the jq program is written inline in query(): the jq_regex gate pins every program, and
+# this image's jq has no regex builtins - none are used)
+
+query() { # query <name> <journalctl args...>  -> $RUN/q.<name>.tsv ; cursor $RUN/cursor.<name>[.try]
+    qn="$1"; shift
+    cur="$RUN/cursor.$qn"; try="$cur.try"
+    if [ "$MODE" = import-journal ]; then
+        qargs="--directory=$IMPORT_DIR"
+    else
+        qargs="-b --cursor-file=$try"
+        if [ -s "$cur" ]; then cp "$cur" "$try" 2>/dev/null; else rm -f "$try"; fi
+    fi
+    {
+        $T $JCTL --no-pager -o json $qargs "$@" 2>"$RUN/jctl.$qn.err"
+        echo "$?" > "$RUN/rc.$qn"
+    } | jq -r 'select(.CONTAINER_NAME == null and .CONTAINER_ID == null)
+               | [ ((.__REALTIME_TIMESTAMP | tonumber / 1000000 | floor) | strftime("%Y-%m-%dT%H:%M:%SZ")),
+                   (.PRIORITY // "-"),
+                   (._TRANSPORT // "-"),
+                   (.SYSLOG_IDENTIFIER // ._COMM // "-"),
+                   (.MESSAGE | if type == "string" then . elif type == "null" then "" else "[binary message]" end) ]
+               | @tsv' > "$RUN/q.$qn.tsv" 2>>"$RUN/jctl.$qn.err"
+    jrc=$?
+    qrc="$(cat "$RUN/rc.$qn" 2>/dev/null)"; [ -n "$qrc" ] || qrc=1
+    if [ "$qrc" != 0 ] || [ "$jrc" != 0 ]; then
+        why="$(head -c 160 "$RUN/jctl.$qn.err" 2>/dev/null | tr '\n' ' ')"
+        QFAIL="${QFAIL:+$QFAIL; }$qn: journalctl rc=$qrc, jq rc=$jrc: $why"
+        : > "$RUN/q.$qn.tsv"; rm -f "$try"
+        # a cursor into a rotated-away journal can never work again: start over for this boot
+        rm -f "$cur"
+    fi
+}
+T60="$T"; [ "$FIRST_THIS_BOOT" = 1 ] && command -v timeout >/dev/null 2>&1 && T="timeout 90"
+query host -p warning
+query kern -k
+T="$T60"
+
+if [ -n "$QFAIL" ] && [ "$MODE" = import-journal ]; then
+    loud "import of $IMPORT_DIR failed ($QFAIL) - nothing imported"
+    exit 1
+elif [ -n "$QFAIL" ]; then
+    loud "journal query failed ($QFAIL) - cursor dropped, this boot is re-read next tick"
+    if [ ! -e "$RUN/warned-query" ]; then
+        : > "$RUN/warned-query"
+        note "$NOW ga-journal-trail: journal query failed ($QFAIL); cursor dropped, events of the last window may repeat"
+    fi
+else
+    rm -f "$RUN/warned-query"
+fi
+
+# --- select: priority <= warning, or kernel + keyword set ----------------------
+# host query: everything but the kernel transport (the kernel query owns it)
+# kernel query: priority <= warning, or the keyword set at any priority
+{
+  awk -F '\t' '$3 != "kernel"' "$RUN/q.host.tsv"
+  awk -F '\t' '$3 == "kernel"' "$RUN/q.kern.tsv"
+} 2>/dev/null | sort -s -t "$(printf '\t')" -k1,1 | awk -F '\t' -v kw="$KW" -v maxmsg="$MAX_MSG" '
+  {
+    prio = $2; tr = $3; ident = $4; msg = $5
+    keep = 0
+    if (prio ~ /^[0-7]$/ && prio + 0 <= 4) keep = 1
+    else if (tr == "kernel" && tolower(msg) ~ kw) keep = 1
+    if (!keep) next
+    if (length(msg) > maxmsg) msg = substr(msg, 1, maxmsg) "..."
+    p = (prio ~ /^[0-7]$/) ? "p" prio : "p-"
+    printf "%s %s %s: %s\n", $1, p, ident, msg
+  }' 2>/dev/null | tr -d '\000-\010\013-\037' > "$NEW"
+rm -f "$RUN"/q.*.tsv
+
+# --- extra lines: degraded-path notes, boot marker, shutdown reason -------------
+EXTRA="$RUN/extra.txt"
+: > "$EXTRA"
+if [ "$FIRST_THIS_BOOT" = 1 ]; then
+    bid="${GA_JT_BOOT_ID:-$(cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null)}"
+    bid="$(printf '%s' "$bid" | tr -d '-' | head -c 8)"
+    echo "$NOW ===== boot ${bid:-unknown} release $(head -1 /etc/ga-release 2>/dev/null) kernel $(uname -r 2>/dev/null) =====" >> "$EXTRA"
+fi
+[ -n "$LOUD_LINES" ] && printf '%s\n' "$LOUD_LINES" >> "$EXTRA"
+if [ "$MODE" = import-journal ]; then
+    echo "$NOW ga-journal-trail: IMPORT of the BOSv1.6.2 persistent journal ($IMPORT_DIR): host/kernel warnings of all boots it holds follow, then it is deleted" >> "$EXTRA"
+fi
+if [ "$MODE" = shutdown ]; then
+    job="$($T systemctl list-jobs --no-legend 2>/dev/null | awk '/(reboot|poweroff|halt|kexec)\.target/ {print $2 " " $3; exit}')"
+    echo "$NOW ga-journal-trail: SHUTDOWN in progress (${job:-no reboot/poweroff job visible})" >> "$EXTRA"
+fi
+
+# --- bound one flush --------------------------------------------------------------
+if [ -s "$NEW" ]; then
+    nbytes="$(wc -c < "$NEW")"
+    if [ "$nbytes" -gt "$((MAX_APPEND - 1024))" ]; then
+        # keep the start AND the end of the storm (the first cause and the last words),
+        # each cut at a line boundary
+        half=$(( (MAX_APPEND - 1024) / 2 ))
+        head -c "$half" "$NEW" | awk '{a[NR]=$0} END{for(i=1;i<NR;i++) print a[i]}' > "$NEW.cut"
+        echo "... [flush capped: middle of the storm dropped] ..." >> "$NEW.cut"
+        tail -c "$half" "$NEW" | sed 1d >> "$NEW.cut"
+        mv -f "$NEW.cut" "$NEW"
+        echo "$NOW ga-journal-trail: FLUSH CAPPED - $((nbytes)) bytes selected, start and end kept, $(wc -c < "$NEW") bytes written (storm bound $MAX_APPEND)" >> "$EXTRA"
+        loud "flush capped at $MAX_APPEND bytes ($nbytes selected) - a fault storm is in progress"
+    fi
+fi
+HAS_EVENTS=0
+{ [ -s "$NEW" ] || [ -s "$EXTRA" ]; } && HAS_EVENTS=1
+
+# --- heartbeat line ------------------------------------------------------------------
+up="$(cut -d' ' -f1 "$PROC/uptime" 2>/dev/null)"
+load="$(cut -d' ' -f1 "$PROC/loadavg" 2>/dev/null)"
+mem_mb="$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024}' "$PROC/meminfo" 2>/dev/null)"
+e4=0
+for f in "$SYS"/fs/ext4/*/errors_count; do
+    [ -r "$f" ] && e4=$((e4 + $(cat "$f" 2>/dev/null || echo 0)))
+done 2>/dev/null
+uplink="$(awk 'NR > 1 && $2 == "00000000" && $4 ~ /[37BF]$/ {if (m == "" || $7 + 0 < m + 0) {m = $7; i = $1}} END {print i}' "$PROC/net/route" 2>/dev/null)"
+HB="$NOW HB up=${up:-?}s load=${load:-?} memavail=${mem_mb:-?}M ext4err=${e4} uplink=${uplink:-none}"
+
+# --- write ---------------------------------------------------------------------------------
+rotate_if_needed() { # rotate_if_needed <bytes about to be added>
+    cur="$(stat -c %s "$TRAIL" 2>/dev/null || echo 0)"
+    if [ "$cur" -gt 0 ] && [ "$((cur + $1))" -gt "$MAX_FILE" ]; then
+        mv -f "$TRAIL" "$OLD" 2>/dev/null || rm -f "$TRAIL"
+        rm -f "$RUN/hb"
+    fi
+}
+
+# drop the previous heartbeat when it is still the last thing in the file
+if [ -s "$RUN/hb" ] && [ -f "$TRAIL" ]; then
+    read -r hb_off hb_len < "$RUN/hb"
+    cur="$(stat -c %s "$TRAIL" 2>/dev/null || echo 0)"
+    if [ -n "$hb_off" ] && [ "$((hb_off + hb_len))" = "$cur" ]; then
+        dd if=/dev/null of="$TRAIL" bs=1 seek="$hb_off" count=0 2>/dev/null || true
+    fi
+fi
+
+add_bytes=$(( $(cat "$NEW" "$EXTRA" 2>/dev/null | wc -c) + ${#HB} + 1 ))
+rotate_if_needed "$add_bytes"
+ok=1
+{ cat "$EXTRA" "$NEW"; } >> "$TRAIL" 2>/dev/null || ok=0
+hb_off="$(stat -c %s "$TRAIL" 2>/dev/null || echo 0)"
+printf '%s\n' "$HB" >> "$TRAIL" 2>/dev/null || ok=0
+printf '%s %s\n' "$hb_off" "$(( ${#HB} + 1 ))" > "$RUN/hb"
+
+if [ "$ok" = 1 ] && [ "$HAS_EVENTS" = 1 ]; then
+    # fsync the file (and the directory when rotated), only because something was appended
+    sync "$TRAIL" 2>/dev/null \
+      || dd if=/dev/null of="$TRAIL" oflag=append conv=notrunc,fsync count=0 2>/dev/null \
+      || { loud "fsync of $TRAIL failed - events may be lost on power cut"; }
+fi
+
+if [ "$ok" != 1 ]; then
+    loud "cannot append to $TRAIL - cursor NOT advanced, events stay in the RAM journal for the next tick"
+    [ "$MODE" = import-journal ] && exit 2
+    exit 0
+fi
+
+# cursors advance only after a successful append
+[ "$MODE" = import-journal ] || for qn in host kern; do
+    [ -s "$RUN/cursor.$qn.try" ] && mv -f "$RUN/cursor.$qn.try" "$RUN/cursor.$qn" 2>/dev/null
+done
+: > "$RUN/booted"
+
+# defensive: never leave more than KEEP files behind
+n=0
+for f in $(ls -1t "$DIR"/trail.log* 2>/dev/null); do
+    n=$((n + 1))
+    [ "$n" -gt "$KEEP" ] && rm -f "$f"
+done
+exit 0

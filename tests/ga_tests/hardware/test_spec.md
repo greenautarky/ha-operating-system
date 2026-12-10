@@ -18,7 +18,8 @@ regressions from kernel updates, device tree changes, and firmware issues.
 | HW-02 | WiFi driver loaded cleanly | `dmesg` has `rtw_8723ds` without `failed to dump efuse` |
 | HW-03 | No SDIO/MMC errors | No `error`, `failed`, `timeout` on `mmc1` in dmesg |
 | HW-04 | WiFi can scan | `nmcli dev wifi list` returns results (skipped if wlan0 absent) |
-| HW-05 | Ethernet interface present | `ip link show eth0` |
+| HW-00 | Board expectations known | `board_expect.sh` knows the CPU arch |
+| HW-05 | Ethernet interface present | eth0 (iHost) / end0 (DSGW-210) |
 | HW-06 | Ethernet link state | Reports `operstate` (up/down) |
 | HW-07 | USB subsystem functional | `/sys/bus/usb/devices/` is populated |
 | HW-08 | USB devices enumerated | Lists USB devices via `lsusb` or sysfs fallback |
@@ -29,7 +30,7 @@ regressions from kernel updates, device tree changes, and firmware issues.
 | HW-09 | Zigbee serial device | Internal UART `/dev/ttyS4` (EFR32; ttyS3 is the LED MCU) |
 | HW-10 | eMMC block device | `/dev/mmcblk*` present |
 | HW-11 | Root filesystem type | Reports mount type (squashfs/erofs expected) |
-| HW-12 | Kernel not tainted | `/proc/sys/kernel/tainted` == 0 |
+| HW-12 | Kernel not tainted | `/proc/sys/kernel/tainted` == 0, or exactly 512 with only the known rockchip_pm_domain_probe / clk_bulk_put boot WARN (taint.sh) |
 | HW-13 | No critical driver errors | No `probe.*failed` or `driver.*error` in dmesg (excl. known) |
 | HW-15 | Watchdog device present | `/dev/watchdog*` exists |
 | HW-SUM | dmesg error summary | Count of `error`/`fail` lines in dmesg (informational) |

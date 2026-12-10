@@ -89,8 +89,10 @@ case "$raw" in
         ;;
 esac
 
-if [ -r "$ENROLL_STATE" ]; then
-    bridged=$(sed -n 's/.*"fleet_env"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ENROLL_STATE" 2>/dev/null | head -1)
+# The /share bridge is writable by every share:rw add-on: only a regular file is read
+# (a symlink or FIFO there could point at, or block on, anything), and bounded in time.
+if [ -f "$ENROLL_STATE" ] && [ ! -L "$ENROLL_STATE" ] && [ -r "$ENROLL_STATE" ]; then
+    bridged=$(timeout 2 sed -n 's/.*"fleet_env"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ENROLL_STATE" 2>/dev/null | head -1)
     if [ -n "$bridged" ] && [ "$bridged" != "$env" ]; then
         say warning "WARNING: ga-enroll last declared fleet_env='$bridged' but the config now says '$env' — labelling '$env'; the bridge is stale until ga-enroll runs again"
     fi

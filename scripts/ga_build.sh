@@ -137,6 +137,8 @@ ga_parse_build_args "$@" || exit 1
 . "${SCRIPT_DIR}/lib/pkg-inputs.sh"
 # shellcheck source=lib/sha-sidecar.sh
 . "${SCRIPT_DIR}/lib/sha-sidecar.sh"
+# shellcheck source=lib/legal-info.sh
+. "${SCRIPT_DIR}/lib/legal-info.sh"
 echo "Building with MODE=$MODE (one build mode, ADR-0027 D9)"
 
 # ---- Paths inside container (layout from scripts/lib/tree-paths.sh) ----
@@ -246,6 +248,19 @@ if [ -f "${REPO_ROOT:-$(pwd)}/version.yaml" ]; then
     echo "ABORT: components: out of sync (see FAIL lines above). Fix:" >&2
     echo "  (host)  cd ${REPO_ROOT:-$(pwd)} && ./scripts/sync-components.sh" >&2
     echo "  then re-run ga_build.sh inside the container." >&2
+    exit 1
+  fi
+
+  # components_<board>: blocks (Odoo #2187) — this board's pins synced into ITS
+  # overlay, and no board component of any board in the shared overlay.
+  # shellcheck source=lib/tree-paths.sh
+  . "${SCRIPT_DIR}/lib/tree-paths.sh"
+  # shellcheck source=lib/ga-components.sh
+  . "${SCRIPT_DIR}/lib/ga-components.sh"
+  if ! ga_board_components_preflight "${REPO_ROOT:-$(pwd)}" "${BOARD:-ihost}"; then
+    echo "" >&2
+    echo "ABORT: board components out of sync (see FAIL lines above). Fix:" >&2
+    echo "  (host)  cd ${REPO_ROOT:-$(pwd)} && ./scripts/sync-components.sh" >&2
     exit 1
   fi
 
@@ -2225,19 +2240,17 @@ archive_legal_info() {
   local legal_dir="${OUT}/legal-info"
   local archive_dir="${OUT}/images/legal-info"
 
-  # Generate legal-info if not already present
-  if [[ ! -d "$legal_dir" ]]; then
-    echo "Generating Buildroot legal-info..."
-    make -C "$BUILDROOT_DIR" O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" legal-info || {
-      echo "WARN: legal-info generation failed, skipping"
-      return 0
-    }
-  fi
-
-  if [[ ! -d "$legal_dir" ]]; then
-    echo "WARN: legal-info directory not found after generation"
-    return 0
-  fi
+  # Regenerate on EVERY bake. A reused output tree (update/partial/kernel) used to keep
+  # whatever directory an earlier bake left behind, so the archive described the packages of
+  # that bake, not of this image (a legal-info from 2026-11-12 shipped in later bakes).
+  # Removing it first also means a failed generation leaves NO legal-info rather than a stale one.
+  rm -rf "$legal_dir" "$archive_dir"
+  echo "Generating Buildroot legal-info..."
+  local _lrc=0
+  make -C "$BUILDROOT_DIR" O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" legal-info || _lrc=$?
+  # rc/final: fatal; dev: loud warning (scripts/lib/legal-info.sh, tests/gates/legal_info)
+  ga_legal_info_verdict "$GA_RELEASE" "$_lrc" "$legal_dir/manifest.csv" || return 1
+  [[ "$_lrc" == 0 && -d "$legal_dir" ]] || return 0
 
   # Create compressed archive of legal-info
   mkdir -p "$archive_dir"
@@ -2482,12 +2495,14 @@ elif [[ "$MODE" == "partial" ]]; then
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "$DEFCONFIG"
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean hassio-dirclean
 
 elif [[ "$MODE" == "kernel" ]]; then
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "$DEFCONFIG"
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean
 
 elif [[ "$MODE" == "update" ]]; then
@@ -2502,6 +2517,7 @@ elif [[ "$MODE" == "update" ]]; then
   # (libglib2, xz: buildroot-external/patches/; fluent-bit: its plugin switches).
   # Buildroot tracks neither (scripts/lib/pkg-inputs.sh).
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
+  ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   # Force rebuild of GA config packages so changed configs/services are picked up
   # (Buildroot doesn't track overlay/config file changes as package dependencies)
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" \
@@ -2576,12 +2592,43 @@ fi
 start_build_log
 log_build_step "Configure ($MODE mode)" "completed"
 
+# 1b) Clean-bake guards (scripts/check-clean-bake.sh; fixtures tests/gates/clean_bake). A reused
+#     output tree must not carry inputs generated from an older source than the one in the tree.
+CLEAN_BAKE="${SCRIPT_DIR}/check-clean-bake.sh"
+ga_clean_bake() {   # ARGS... ; exit 1 (finding) and exit 2 (could not run) both stop the bake
+  local rc
+  "$CLEAN_BAKE" "$@" 2>&1 | tee -a "$BUILD_LOG"
+  rc=${PIPESTATUS[0]}
+  if (( rc != 0 )); then
+    echo "ERROR: clean-bake check '$*' failed (exit ${rc}) -- see above" >&2
+    exit 1
+  fi
+}
+log_build_step "Clean-bake guards (patch dirs, boot.scr)"
+# An empty / patch-less patches/<pkg>/<version>/ makes Buildroot skip the parent directory's patches.
+ga_clean_bake patchdirs --out "$OUT"
+# boot.scr is generated by host-uboot-tools only when THAT package is built; an update bake that
+# only changed uboot-boot.ush reused the old one (stale since 2026-11-12 until removed by hand).
+# Rebuild it when it no longer embeds the current source; the post-build check below is the proof.
+if [[ "$MODE" != "full" ]]; then
+  "$CLEAN_BAKE" bootscr --out "$OUT" >/dev/null 2>&1
+  case $? in
+    0) ;;
+    1) echo "WARNING: ${OUT}/images/boot.scr is older than its uboot-boot.ush source -- rebuilding host-uboot-tools" >&2
+       rm -f "${OUT}/images/boot.scr"
+       make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" host-uboot-tools-rebuild 2>&1 | tee -a "$BUILD_LOG"
+       [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: host-uboot-tools rebuild failed" >&2; exit 1; } ;;
+    *) echo "ERROR: boot.scr freshness check could not run" >&2; exit 1 ;;
+  esac
+fi
+
 # 2) Build full system (including NetBird via Buildroot golang-package)
 log_build_step "Buildroot main build"
 make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "${MAKE_OVERRIDES[@]}" -j"$(nproc)" 2>&1 | tee -a "$BUILD_LOG"
 # Only a successful build may record which Go toolchain built the Go packages.
 ga_go_record_toolchain "$OUT" "$GO_STAMP"
 ga_pkg_inputs_record "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches"
+ga_pkg_inputs_kernel_record "$OUT" || exit 1
 
 # 3) Inject build ID and regenerate final artifacts
 log_build_step "Write build ID"
@@ -2591,6 +2638,10 @@ write_build_id_into_target
 log_build_step "Resolve frontend version"
 resolve_frontend_version
 stamp_frontend_version_into_target
+
+# boot.scr in images/ must embed the CURRENT uboot-boot.ush (a missing one is a failure here).
+log_build_step "boot.scr freshness"
+ga_clean_bake bootscr --out "$OUT" --require
 
 log_build_step "Verify outputs"
 verify_outputs
@@ -2878,6 +2929,22 @@ if [[ -n "$_tc_dir" && -d "$_tc_dir" ]]; then
 else
   echo "NOTICE: no baked container images under ${OUT}/build/hassio-*/images — the runtime toolchain gate did NOT run (MODE=${MODE:-full}, board ${BOARD:-?})" \
     | tee "$_tc_report"
+fi
+
+# 11d) Every external command our target scripts call exists in THIS rootfs
+# (scripts/check-rootfs-commands.py; `logger` was called by 14 scripts and absent).
+# rc 2 = could not judge, as fatal as a missing command.
+# Self-test: tests/gates/rootfs_commands/selftest.sh (lint.yml).
+echo ""
+echo "Checking that every command our scripts call is in the rootfs..."
+set +e
+python3 "${SCRIPT_DIR:-/build/scripts}/check-rootfs-commands.py" --board "$BOARD" --target "${OUT}/target" 2>&1 \
+  | tee "${OUT}/images/reports/rootfs-commands.txt"
+_rc_rc=${PIPESTATUS[0]}
+set -e
+if [[ "$_rc_rc" -ne 0 ]]; then
+  echo "ERROR: rootfs command gate exit ${_rc_rc}: add the command to the image, or allow it with a reason in buildroot-external/rootfs-commands.allow"
+  exit 1
 fi
 
 # Post-build integrity checks

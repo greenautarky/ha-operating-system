@@ -63,6 +63,63 @@
 # NM ranks the modem profile last (route-metric 700), so Ethernet and WLAN win
 # whenever they are up, and a cable pulled fails over with no ladder tick.
 #
+# PER-PATH PROBE (Odoo #2201 D2; REPORT ONLY - it decides nothing yet)
+# ------------------------------------------------------------------------
+# NM's verdict is one flag for the whole device. Every GA_UPLINK_PATHS_EVERY_S
+# the ladder also asks EACH interface that carries a default route, bound to it
+# (ga-uplink-path-probe: clean | unclean | dead | no_route), and publishes the
+# result as "paths" in ga-uplink.json. A path on the SIM dongle's Wi-Fi (its
+# connection named GA-<digits>, the dongle SSID) is probed only every
+# GA_UPLINK_PATHS_METERED_S, so the SIM is not billed for every tick. A change
+# of a path's verdict is logged at warning. Nothing here changes a route.
+#
+# FAILOVER ETH > WI-FI BY PATH PROBE (Odoo #2201 D1+D3, Thomas 2026-11-28)
+# -------------------------------------------------------------------------
+# Priority: Ethernet > customer Wi-Fi > SIM via the dongle's Wi-Fi. When eth0
+# has carrier and a default route, Ethernet is NEVER taken down: the decision is
+# taken on the per-path probe, and a switch is a ROUTE METRIC change
+# (`nmcli device modify eth0 ipv4.route-metric $GA_UPLINK_DEMOTE_METRIC`,
+# runtime only - a reboot or `device reapply` restores the profile). So eth0
+# keeps its address and its route, and can be probed while it is demoted.
+#   leave eth0   2 strikes: the active eth0 probe is not clean, and again after
+#                $GA_UPLINK_STRIKE_GAP_S (30 s) - AND the Wi-Fi path probes
+#                clean. No clean alternative = stay (never leave the last
+#                working path), loudly.
+#   back to eth0 hysteresis: $GA_UPLINK_RETURN_CLEAN clean eth0 probes in a row
+#                AND $GA_UPLINK_MIN_DWELL_S on the fallback (no ping-pong); at
+#                once if the fallback itself stops being clean while eth0 is.
+#   every switch is logged at warning as "SWITCH from=.. to=.. reason=.." and
+#                published as last_switch {from,to,reason,at,probes} in
+#                ga-uplink.json (ga_manager turns it into an event).
+# The Wi-Fi rungs themselves (customer Wi-Fi <-> dongle Wi-Fi) share ONE radio:
+# there a switch is a reconnect, verified and rolled back (rules above), never
+# a metric change. GA_UPLINK_FAILOVER=0 turns the eth0 part off.
+#
+# RETURN TO A HIGHER-RANKED WI-FI (Odoo #2228 F5, rc2 gate 2026-12-08)
+# --------------------------------------------------------------------
+# Falling to the dongle parks the customer Wi-Fi for the cooldown and then only
+# unparks it (autoconnect yes). NetworkManager never moves an ACTIVE Wi-Fi
+# connection back to a better-ranked profile on the same radio, and the dongle
+# is healthy (verdict full), so nothing ever looked again: K31 stayed on the SIM
+# 17+ minutes after the customer Wi-Fi had recovered, until it was reconnected
+# by hand. The SIM costs data, so it is used only while needed.
+# While a Wi-Fi rung stands that has a LOWER autoconnect-priority than another
+# usable Wi-Fi profile (not parked, not recently tried, autoconnect yes, SSID in
+# a fresh scan), the ladder goes back through the SAME verified switch every
+# candidate gets (switch_to / check_switch: not full on the next tick = restore
+# the previous rung and bar the candidate). Guards against flapping:
+#   * the candidate must be seen in range on $GA_LADDER_RETURN_TICKS consecutive
+#     ticks (default 3 = ~6 min), after its park cooldown has expired,
+#   * the device must have stood on the lower rung >= $GA_LADDER_RETURN_DWELL_S,
+#   * at most one return attempt per $GA_LADDER_RETURN_GAP_S (default 30 min),
+#     so a Wi-Fi that is in range but broken costs one short outage per half hour
+#     at the worst, never a loop.
+# Ethernet ranks above every Wi-Fi: a device on Wi-Fi or on the dongle goes back to
+# a profile of type ethernet that may autoconnect (= enabled; the default is OFF and
+# only the fm turns it on) once its carrier has been seen on the same stable ticks.
+# Only acts while the current rung is `full`: a failing rung is the strike logic's
+# job. GA_LADDER_RETURN=0 turns it off. Logged as SWITCH ... reason=return: ...
+#
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
 # switches silently is how we end up debugging a site instead of reading it.
@@ -93,6 +150,16 @@ MODEM_RESET_PORT="${GA_MODEM_RESET_PORT:-}"
 SIM_GRACE_S="${GA_LADDER_SIM_GRACE_S:-180}"
 SIM_RESET_EVERY_S="${GA_LADDER_SIM_RESET_EVERY_S:-1800}"
 SIM_RESET_MAX="${GA_LADDER_SIM_RESET_MAX:-3}"
+# Modem gone from ModemManager while the hardware is still there (Odoo #2176, DUT2 2026-11-25..30):
+# after a failed data call ModemManager logged "port ttyUSB4 timed out 10 consecutive times, marking
+# modem as invalid" and dropped the modem until the next boot. `systemctl restart ModemManager`
+# brings it back (measured 2026-11-30, three times). The ladder does that after a grace period,
+# rate-limited and capped per boot, every action logged at warning level (rule 44).
+MODEM_HW="${GA_MODEM_HW:-/dev/lte-at}"
+MODEM_GONE_GRACE_S="${GA_LADDER_MODEM_GONE_GRACE_S:-120}"
+MODEM_GONE_EVERY_S="${GA_LADDER_MODEM_GONE_EVERY_S:-600}"
+MODEM_GONE_MAX="${GA_LADDER_MODEM_GONE_MAX:-3}"
+SYSTEMCTL="${GA_SYSTEMCTL:-systemctl}"
 NMCLI="${GA_NMCLI:-nmcli}"
 IP_BIN="${GA_IP:-ip}"
 STATE="${GA_LADDER_STATE:-/run/ga-uplink-ladder.state}"
@@ -112,7 +179,42 @@ UP_TIMEOUT_S="${GA_LADDER_UP_TIMEOUT_S:-25}"
 SETTLE_S="${GA_LADDER_SETTLE_S:-90}"
 TRIED_COOLDOWN_S="${GA_LADDER_TRIED_COOLDOWN_S:-600}"
 SWITCH_REC="$STATE.switch"
+RETURN="${GA_LADDER_RETURN:-1}"
+RETURN_TICKS="${GA_LADDER_RETURN_TICKS:-3}"
+RETURN_DWELL_S="${GA_LADDER_RETURN_DWELL_S:-600}"
+RETURN_GAP_S="${GA_LADDER_RETURN_GAP_S:-1800}"
+RET_SEEN="$STATE.ret-seen"       # "<candidate> <consecutive ticks in range>"
+RET_SINCE="$STATE.ret-since"     # "<active rung> <since>"
+RET_LAST="$STATE.ret-last"       # time of the last return attempt
+RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
+PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
+PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
+PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
+METERED_RE="${GA_UPLINK_METERED_RE:-^GA-[0-9]+$}"
+PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
+PATHS_JSON="[]"
+FAILOVER="${GA_UPLINK_FAILOVER:-1}"
+ETH_IF="${GA_UPLINK_ETH_IF:-eth0}"
+DEMOTE_METRIC="${GA_UPLINK_DEMOTE_METRIC:-20000}"
+STRIKE_GAP_S="${GA_UPLINK_STRIKE_GAP_S:-30}"
+RETURN_CLEAN="${GA_UPLINK_RETURN_CLEAN:-2}"
+MIN_DWELL_S="${GA_UPLINK_MIN_DWELL_S:-600}"
+FO_REC="$STATE.failover"          # "<demoted_at> <clean_eth_probes_in_a_row>"
+SWITCH_LOG="$STATE.lastswitch"    # last_switch JSON object (kept for compatibility)
+# Bounded switch history (gm #433 reads "switches"): the last SWITCH_KEEP events,
+# each with a seq that only ever grows - kept on /mnt/data so it survives a
+# reboot, so a reader that missed polls (A->B->A between two) still sees both.
+HIST_DIR="${GA_UPLINK_HIST_DIR:-/mnt/data/ga-uplink.d}"
+SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}"
+LAST_SWITCH_JSON=null
 RESCAN_REC="$STATE.rescan"
+# NetBird after a link change (Odoo #2228): see mesh_after_switch()
+MESH_MARK="$STATE.meshnudge"          # "<switch_epoch> <stage> <stage_epoch>"
+NETBIRD="${GA_NETBIRD:-netbird}"
+NB_SOCK="${GA_NB_SOCK:-unix:///var/run/netbird.sock}"
+JQ="${GA_JQ:-jq}"
+MESH_WINDOW_S="${GA_LADDER_MESH_WINDOW_S:-900}"
+MESH_STEP_S="${GA_LADDER_MESH_STEP_S:-100}"
 # per-tick facts published in the status file
 SPARE=""; LAST_RUNG=false; SEARCHING=false
 LAST_RESCAN=$(cat "$RESCAN_REC" 2>/dev/null || true)
@@ -156,7 +258,8 @@ eth_has_carrier() {
 wifi_in_range() {
     _ssid=$($NMCLI -t -f 802-11-wireless.ssid connection show "$1" 2>/dev/null | cut -d: -f2-)
     [ -n "$_ssid" ] || return 1
-    $NMCLI -t -f SSID device wifi list 2>/dev/null | grep -qx "$_ssid"
+    # Exact whole-line, fixed-string match: an SSID is not a regex.
+    $NMCLI -t -f SSID device wifi list 2>/dev/null | grep -Fqx -- "$_ssid"
 }
 
 # --- the built-in modem (BUILTIN_MODEM=1 boards only) -----------------------
@@ -239,6 +342,36 @@ sim_missing_recover() {
         log warning "modem sim-missing for $((NOW - _first))s — power-cycling it (AT+CFUN=1,1 on $MODEM_RESET_PORT, reset $_count/$SIM_RESET_MAX) so it re-reads the SIM"
     else
         log warning "modem sim-missing: writing AT+CFUN=1,1 to $MODEM_RESET_PORT FAILED (reset $_count/$SIM_RESET_MAX)"
+    fi
+    printf '%s %s %s\n' "$_first" "$NOW" "$_count" > "$_rec"
+}
+
+# Modem hardware present (the udev link of its AT port) but ModemManager lists no modem.
+modem_gone_recover() {
+    [ "$BUILTIN_MODEM" = 1 ] || return 0
+    _rec="$STATE.modemgone"
+    if [ ! -e "$MODEM_HW" ] || $MMCLI -m any -K >/dev/null 2>&1; then rm -f "$_rec"; return 0; fi
+    _first=""; _last=""; _count=""
+    [ -r "$_rec" ] && read -r _first _last _count < "$_rec"
+    _gave_up=0; [ "$_last" = giveup ] && _gave_up=1
+    case "$_first" in ''|*[!0-9]*) _first=$NOW; _last=0; _count=0 ;; esac
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    case "$_count" in ''|*[!0-9]*) _count=0 ;; esac
+    if [ $((NOW - _first)) -lt "$MODEM_GONE_GRACE_S" ]; then
+        printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
+    fi
+    if [ "$_count" -ge "$MODEM_GONE_MAX" ]; then
+        [ "$_gave_up" = 0 ] && log warning "modem hardware present but ModemManager still lists no modem after $_count restart(s) — giving up until the next boot (LTE fallback unavailable)"
+        printf '%s giveup %s\n' "$_first" "$_count" > "$_rec"; return 0
+    fi
+    if [ "$_last" -gt 0 ] && [ $((NOW - _last)) -lt "$MODEM_GONE_EVERY_S" ]; then
+        printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
+    fi
+    _count=$((_count + 1))
+    if $SYSTEMCTL restart ModemManager >/dev/null 2>&1; then
+        log warning "modem hardware present ($MODEM_HW) but ModemManager lists no modem for $((NOW - _first))s — restarting ModemManager ($_count/$MODEM_GONE_MAX)"
+    else
+        log warning "modem gone from ModemManager: restarting ModemManager FAILED ($_count/$MODEM_GONE_MAX)"
     fi
     printf '%s %s %s\n' "$_first" "$NOW" "$_count" > "$_rec"
 }
@@ -371,17 +504,133 @@ release_expired() {
             if [ "$BUILTIN_MODEM" = 1 ] && [ -n "${_ACTIVE_NOW:-}" ] && ! is_modem_profile "$_r" \
                && is_modem_profile "$_ACTIVE_NOW" && [ ! -f "$SWITCH_REC" ]; then
                 log notice "modem fallback in use - trying '$_r' again, the modem is restored if it is not full"
+                SW_REASON="cooldown of '$_r' expired, trying it again from the modem"
                 switch_to "$_ACTIVE_NOW" "$_r"
             fi
         fi
     done
 }
 
+# D2: probe each default-route interface when it is due; keep the last result
+# per interface in PATHS_DIR (<iface>.json + <iface>.ts) and build PATHS_JSON.
+path_probe_tick() {
+    mkdir -p "$PATHS_DIR" 2>/dev/null || return 0
+    for _if in $($IP_BIN -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u); do
+        _conn=$($NMCLI -t -f GENERAL.CONNECTION device show "$_if" 2>/dev/null | cut -d: -f2-)
+        _every="$PATHS_EVERY_S"
+        printf '%s' "$_conn" | grep -Eq "$METERED_RE" && _every="$PATHS_METERED_S"
+        _last=$(cat "$PATHS_DIR/$_if.ts" 2>/dev/null || echo 0)
+        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+        [ $((NOW - _last)) -ge "$_every" ] || continue
+        _res=$("$PATH_PROBE" "$_if" 2>/dev/null | head -1)
+        [ -n "$_res" ] || _res="{\"iface\":\"$_if\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
+        _old=$(sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p' "$PATHS_DIR/$_if.json" 2>/dev/null)
+        _new=$(printf '%s' "$_res" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p')
+        [ "$_old" = "$_new" ] || log warning "path $_if (${_conn:-?}): ${_old:-unmeasured} -> $_new ($(printf '%s' "$_res" | sed -n 's/.*"reason":"\([^"]*\)".*/\1/p'))"
+        printf '%s\n' "$_res" | sed "s/}\$/,\"connection\":\"$(json_str "$_conn")\",\"at\":$NOW}/" > "$PATHS_DIR/$_if.json"
+        echo "$NOW" > "$PATHS_DIR/$_if.ts"
+    done
+    PATHS_JSON="[$(cat "$PATHS_DIR"/*.json 2>/dev/null | paste -sd, -)]"
+}
+
+# --- D1+D3: eth0 failover by path probe, route metric only ------------------
+# probe_now IFACE [ATTEMPTS] -> verdict; also refreshes that path in PATHS_DIR
+probe_now() {
+    _r=$(GA_UPLINK_PROBE_ATTEMPTS="${2:-3}" "$PATH_PROBE" "$1" 2>/dev/null | head -1)
+    [ -n "$_r" ] || _r="{\"iface\":\"$1\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
+    mkdir -p "$PATHS_DIR" 2>/dev/null
+    printf '%s\n' "$_r" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
+    printf '%s' "$_r" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
+}
+default_dev() { $IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
+has_default() { $IP_BIN -4 route show default dev "$1" 2>/dev/null | grep -q .; }
+other_default_dev() { $IP_BIN -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | grep -vx "$ETH_IF" | head -1; }
+record_switch() {   # FROM TO REASON PROBES_TEXT  - EVERY switch goes through here
+    mkdir -p "$HIST_DIR" 2>/dev/null
+    _seq=$(cat "$HIST_DIR/seq" 2>/dev/null); case "$_seq" in ''|*[!0-9]*) _seq=0 ;; esac
+    _seq=$((_seq + 1)); echo "$_seq" > "$HIST_DIR/seq.tmp" && mv -f "$HIST_DIR/seq.tmp" "$HIST_DIR/seq"
+    log warning "SWITCH seq=$_seq from=$1 to=$2 reason=$3 probes=$4"
+    _ev=$(printf '{"seq":%s,"from":"%s","to":"%s","reason":"%s","at":"%s","probes":"%s"}' \
+        "$_seq" "$(json_str "$1")" "$(json_str "$2")" "$(json_str "$3")" "$(iso_now)" "$(json_str "$4")")
+    printf '%s\n' "$_ev" > "$SWITCH_LOG"
+    echo "$NOW 0 0" > "$MESH_MARK" 2>/dev/null   # the mesh must come back on the new path
+    : > "$HIST_DIR/ours"   # the route change that follows is this switch, not an observed one
+    { cat "$HIST_DIR/switches" 2>/dev/null; printf '%s\n' "$_ev"; } | tail -n "$SWITCH_KEEP" > "$HIST_DIR/switches.tmp" \
+        && mv -f "$HIST_DIR/switches.tmp" "$HIST_DIR/switches"
+}
+eth_restore() {   # REASON PROBES
+    rm -f "$FO_REC"
+    $NMCLI device reapply "$ETH_IF" >/dev/null 2>&1 \
+        || log warning "'device reapply $ETH_IF' failed - the demoted route metric may persist until NetworkManager restarts"
+    record_switch "$(other_default_dev)" "$ETH_IF" "$1" "$2"
+}
+
+# rc 0 = this tick is decided here (eth0 present); 1 = leave it to the rung logic
+failover_tick() {
+    [ "$FAILOVER" = 1 ] || return 1
+    if [ "$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)" != 1 ] || ! has_default "$ETH_IF"; then
+        # no cable / no lease: NM already ranks the other path; forget a demotion
+        [ -f "$FO_REC" ] && { rm -f "$FO_REC"; log notice "$ETH_IF lost carrier/route while demoted - demotion forgotten"; }
+        return 1
+    fi
+    _alt=$(other_default_dev)
+    if [ -f "$FO_REC" ]; then
+        read -r _since _good < "$FO_REC" 2>/dev/null || { _since=$NOW; _good=0; }
+        _ve=$(probe_now "$ETH_IF" 3)
+        # the fallback now CARRIES the device: re-probe it at least every
+        # $GA_UPLINK_ACTIVE_ALT_S (one attempt; it may be the metered SIM path)
+        if [ -n "$_alt" ]; then
+            _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
+            [ $((NOW - _at)) -ge "${GA_UPLINK_ACTIVE_ALT_S:-300}" ] && probe_now "$_alt" 1 >/dev/null
+        fi
+        _va=dead; [ -n "$_alt" ] && _va=$(sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p' "$PATHS_DIR/$_alt.json" 2>/dev/null)
+        if [ "$_ve" = clean ]; then _good=$((_good + 1)); else _good=0; fi
+        echo "$_since $_good" > "$FO_REC"
+        if [ "$_ve" = clean ] && [ "${_va:-dead}" != clean ]; then
+            eth_restore "fallback ${_alt:-none} is ${_va:-unmeasured}, $ETH_IF clean - never stay on the worse path" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
+        elif [ "$_good" -ge "$RETURN_CLEAN" ] && [ $((NOW - _since)) -ge "$MIN_DWELL_S" ]; then
+            eth_restore "$ETH_IF clean on $_good probes in a row after $((NOW - _since))s on ${_alt:-none}" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
+        else
+            log notice "$ETH_IF demoted since $((NOW - _since))s: $ETH_IF=$_ve ($_good/$RETURN_CLEAN clean), ${_alt:-none}=${_va:-?}"
+        fi
+        return 0
+    fi
+    [ "$(default_dev)" = "$ETH_IF" ] || return 1
+    _ve=$(probe_now "$ETH_IF" 1)
+    [ "$_ve" = clean ] && return 0
+    log warning "$ETH_IF probe '$_ve' (strike 1/2) - probing again in ${STRIKE_GAP_S}s"
+    sleep "$STRIKE_GAP_S"
+    _ve=$(probe_now "$ETH_IF" 3)
+    if [ "$_ve" = clean ]; then log notice "$ETH_IF clean again on the second probe - no switch"; return 0; fi
+    if [ -z "$_alt" ]; then
+        # No second path is up: nothing to switch to by metric. The rung logic
+        # below may bring a spare UP (dongle Wi-Fi, modem) - with its own rules,
+        # incl. never parking the last rung.
+        log warning "$ETH_IF is '$_ve' on 2 strikes and no other path has a default route - handing over to the rung logic"
+        return 1
+    fi
+    _va=$(probe_now "$_alt" 3)
+    if [ "$_va" != clean ]; then
+        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - keeping $ETH_IF (no clean path to switch to)"
+        return 0
+    fi
+    if ! $NMCLI device modify "$ETH_IF" ipv4.route-metric "$DEMOTE_METRIC" >/dev/null 2>&1; then
+        log warning "could not demote $ETH_IF (nmcli device modify failed) - staying"
+        return 0
+    fi
+    echo "$NOW 0" > "$FO_REC"
+    record_switch "$ETH_IF" "$_alt" "$ETH_IF $_ve on 2 probes ${STRIKE_GAP_S}s apart, $_alt clean" "$ETH_IF=$_ve $_alt=$_va"
+    return 0
+}
+
 write_status() {
     _mj=""; [ -z "$MODEM_JSON" ] || _mj=",\"modem\":$MODEM_JSON"
-    printf '{"rung":"%s","verdict":"%s","strikes":%s,"parked":"%s","spare":"%s","last_rung":%s,"searching":%s,"last_rescan":"%s","updated_at":"%s"%s}\n' \
+    [ -s "$SWITCH_LOG" ] && LAST_SWITCH_JSON=$(head -1 "$SWITCH_LOG")
+    _sw="[$(paste -sd, "$HIST_DIR/switches" 2>/dev/null)]"
+    _mj=",\"failover\":{\"enabled\":$([ "$FAILOVER" = 1 ] && echo true || echo false),\"eth_demoted\":$([ -f "$FO_REC" ] && echo true || echo false)},\"last_switch\":$LAST_SWITCH_JSON,\"switches\":$_sw$_mj"
+    printf '{"rung":"%s","verdict":"%s","strikes":%s,"parked":"%s","spare":"%s","last_rung":%s,"searching":%s,"last_rescan":"%s","updated_at":"%s","paths":%s%s}\n' \
         "$1" "$2" "$3" "$(ls "$PARK_DIR" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')" \
-        "$SPARE" "$LAST_RUNG" "$SEARCHING" "$LAST_RESCAN" "$(iso_now)" "$_mj" \
+        "$SPARE" "$LAST_RUNG" "$SEARCHING" "$LAST_RESCAN" "$(iso_now)" "$PATHS_JSON" "$_mj" \
         | "$PUBLISH" "$STATUS" 0644 || log warning "could not publish $STATUS"
 }
 
@@ -391,6 +640,7 @@ switch_to() {
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
     echo "$_prev|$_cand|$NOW" > "$SWITCH_REC"
+    record_switch "${_prev:-none}" "$_cand" "reconnect: ${SW_REASON:-uplink not full}" "nm=${SW_VERDICT:-?}"
     log warning "switched '${_prev:-none}' -> '$_cand' — verifying on the next tick, falling back if it is not full either"
 }
 
@@ -414,6 +664,7 @@ check_switch() {
         is_modem_profile "$_p" && ! is_modem_profile "$_cand" \
             && park "$_cand" "returning from the modem failed ('$1')" "$MODEM_BACK_S"
         $NMCLI -w "$UP_TIMEOUT_S" connection up "$_p" >/dev/null 2>&1
+        record_switch "$_cand" "$_p" "fell back: candidate '$_cand' not full ('$1') after ${SETTLE_S}s" "nm=$1"
         log warning "candidate '$_cand' is not full either ('$1') — fell back to previous '$_p'; '$_cand' barred for ${TRIED_COOLDOWN_S}s"
     else
         log warning "candidate '$_cand' is not full ('$1') — barred for ${TRIED_COOLDOWN_S}s, still searching"
@@ -421,7 +672,136 @@ check_switch() {
     return 0
 }
 
+# --- return to a higher-ranked Wi-Fi (Odoo #2228 F5) --------------------------
+profile_prio() { _p=$($NMCLI -t -f connection.autoconnect-priority connection show "$1" 2>/dev/null | cut -d: -f2-); case "$_p" in ''|*[!0-9-]*) _p=0 ;; esac; echo "$_p"; }
+
+# $1 = the active rung, known `full`. rc 0 = a return switch was made this tick.
+return_check() {
+    _act="$1"
+    [ "$RETURN" = 1 ] && [ -n "$_act" ] && [ ! -f "$SWITCH_REC" ] || return 1
+    _at=$(profile_type "$_act")
+    case "$_at" in 802-11-wireless|gsm|cdma) ;; *) rm -f "$RET_SEEN"; return 1 ;; esac   # Ethernet is the top rung
+    read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
+    if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
+    _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
+    # candidates: another Wi-Fi profile ranked above the active one, allowed to
+    # autoconnect, neither parked nor recently tried. Highest priority first.
+    _best=""; _bp=""
+    $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
+    while IFS=: read -r _n _t _a; do
+        [ "$_n" = "$_act" ] && continue
+        case "$_t" in 802-11-wireless|802-3-ethernet) ;; *) continue ;; esac
+        [ "$_a" = yes ] || continue   # Ethernet disabled (the default; only the fm enables it) = autoconnect no
+        [ -f "$PARK_DIR/$_n" ] && continue
+        if [ -f "$TRIED_DIR/$_n" ]; then
+            _tu=$(cat "$TRIED_DIR/$_n" 2>/dev/null || echo 0)
+            [ "$NOW" -lt "$_tu" ] 2>/dev/null && continue
+        fi
+        if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
+        [ "$_pp" -gt "$_ap" ] || continue
+        if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
+    done < "$STATE.ret-list"
+    rm -f "$STATE.ret-list"
+    [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
+    # the scan cache goes stale: ask the radio (no data cost), then require the SSID
+    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
+    if ! $_have "$_best"; then
+        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
+        rm -f "$RET_SEEN"; return 1
+    fi
+    read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }
+    [ "$_sc" = "$_best" ] || _sk=0
+    _sk=$((_sk + 1)); echo "$_best $_sk" > "$RET_SEEN"
+    _dw=$((NOW - _ss)); _gap=$((NOW - $(cat "$RET_LAST" 2>/dev/null || echo 0)))
+    if [ "$_sk" -lt "$RETURN_TICKS" ] || [ "$_dw" -lt "$RETURN_DWELL_S" ] || [ "$_gap" -lt "$RETURN_GAP_S" ]; then
+        log notice "return: '$_best' is back in range ($_sk/$RETURN_TICKS ticks), on '$_act' for ${_dw}s/${RETURN_DWELL_S}s, last attempt ${_gap}s ago (min ${RETURN_GAP_S}s) - waiting"
+        return 1
+    fi
+    echo "$NOW" > "$RET_LAST"; rm -f "$RET_SEEN"; : > "$RET_PENDING"
+    SW_VERDICT=full
+    SW_REASON="return: '$_best' (priority $_bp) in range on $_sk consecutive ticks, '$_act' (priority $_ap) carried the device for ${_dw}s"
+    switch_to "$_act" "$_best"
+    return 0
+}
+
+# A switch NetworkManager made on its own between two ticks (an unparked rung
+# autoconnecting back, a cable plugged in) is a switch too: compare the active
+# connection with the one this script saw at the end of the previous tick.
+observe_start() {
+    mkdir -p "$HIST_DIR" 2>/dev/null
+    _seen=$(cat "$HIST_DIR/active" 2>/dev/null)
+    _cur=$(active_connection)
+    if [ -f "$HIST_DIR/ours" ]; then
+        # our own switch of the previous tick may only show up now (NM settles
+        # after the tick); it is already recorded - do not record it twice
+        rm -f "$HIST_DIR/ours"
+    elif [ -n "$_seen" ] && [ "${_cur:-none}" != "$_seen" ]; then
+        record_switch "$_seen" "${_cur:-none}" "observed: the default route moved between ticks (NetworkManager)" "nm=$(cached_verdict)"
+    fi
+}
+# Known gap: an NM-made switch in the one tick right after our own is not
+# recorded separately (the marker cannot tell the two apart).
+observe_end() { _c=$(active_connection); echo "${_c:-none}" > "$HIST_DIR/active" 2>/dev/null; }
+
+# --- NetBird after a link change (Odoo #2228) --------------------------------
+# K31, 2026-12-02: after the uplink moved, the NetBird client kept Management and
+# Signal "disconnected" for many minutes although the link was stable again - the
+# client does not always notice that its sockets died with the old path. The mesh
+# watchdog is the generic backstop but it HOLDS while the path is not `full` and
+# needs several dead ticks; here the cause is known, so act on it directly:
+#   every switch (record_switch) leaves a marker;
+#   once NM says `full` on the new path and Management/Signal are not both
+#   connected:  stage 1 `netbird down; up`, then (after MESH_STEP_S) stage 2
+#   `systemctl restart netbird`; connected -> marker cleared, duration logged.
+# Bounded: gives up after MESH_WINDOW_S (logged at warning; the mesh watchdog
+# continues). Only touches the client after a switch THIS script made or saw.
+mesh_connected() {
+    _j=$($NETBIRD --daemon-addr "$NB_SOCK" status --json 2>/dev/null) || return 1
+    [ -n "$_j" ] || return 1
+    printf '%s' "$_j" | $JQ -e '.management.connected == true and .signal.connected == true' >/dev/null 2>&1
+}
+mesh_after_switch() {
+    [ -f "$MESH_MARK" ] || return 0
+    command -v "$NETBIRD" >/dev/null 2>&1 || { rm -f "$MESH_MARK"; return 0; }
+    _ms=0; _mst=0; _mat=0
+    read -r _ms _mst _mat < "$MESH_MARK" 2>/dev/null || true
+    case "$_ms" in ''|*[!0-9]*) rm -f "$MESH_MARK"; return 0 ;; esac
+    case "$_mst" in ''|*[!0-9]*) _mst=0 ;; esac
+    case "$_mat" in ''|*[!0-9]*) _mat=0 ;; esac
+    _age=$((NOW - _ms))
+    if [ "$_age" -gt "$MESH_WINDOW_S" ]; then
+        log warning "mesh still not connected ${_age}s after the uplink switch (stage $_mst) - giving up, ga-mesh-watchdog continues"
+        rm -f "$MESH_MARK"; return 0
+    fi
+    [ "$(cached_verdict)" = full ] || return 0     # no working path yet: nothing to nudge
+    if mesh_connected; then
+        log notice "mesh (NetBird management+signal) connected ${_age}s after the uplink switch (stage $_mst)"
+        rm -f "$MESH_MARK"; return 0
+    fi
+    [ "$_age" -ge 20 ] || return 0                 # the client gets a moment on its own
+    case "$_mst" in
+        0)  log warning "NetBird not connected ${_age}s after the uplink switch, path is full - netbird down/up"
+            $NETBIRD --daemon-addr "$NB_SOCK" down >/dev/null 2>&1
+            $NETBIRD --daemon-addr "$NB_SOCK" up >/dev/null 2>&1
+            echo "$_ms 1 $NOW" > "$MESH_MARK" ;;
+        1)  [ $((NOW - _mat)) -ge "$MESH_STEP_S" ] || return 0
+            log warning "NetBird still not connected ${_age}s after the uplink switch - restarting netbird.service"
+            $SYSTEMCTL restart netbird >/dev/null 2>&1
+            echo "$_ms 2 $NOW" > "$MESH_MARK" ;;
+        *)  : ;;
+    esac
+}
+
 main() {
+    observe_start
+    main_body "$@"
+    _rc=$?
+    mesh_after_switch
+    observe_end
+    return "$_rc"
+}
+
+main_body() {
     unpark_all_on_boot
     _ACTIVE_NOW=$(active_connection)
     # A switch recorded by an EARLIER tick is verified on this one (built-in modem
@@ -429,11 +809,23 @@ main() {
     # record a new switch of its own this tick.
     _had_switch=0
     [ "$BUILTIN_MODEM" = 1 ] && [ -f "$SWITCH_REC" ] && _had_switch=1
+    # a return switch (F5) is verified the same way, on every board
+    [ -f "$RET_PENDING" ] && [ -f "$SWITCH_REC" ] && _had_switch=1
+    [ -f "$SWITCH_REC" ] || rm -f "$RET_PENDING"
     release_expired
+    path_probe_tick
     if [ "$BUILTIN_MODEM" = 1 ]; then
         apply_apn
         sim_missing_recover
+        modem_gone_recover
         MODEM_JSON=$(modem_status)
+    fi
+
+    if failover_tick; then
+        PATHS_JSON="[$(cat "$PATHS_DIR"/*.json 2>/dev/null | paste -sd, -)]"
+        _a=$(active_connection)
+        write_status "${_a:-none}" "$(cached_verdict)" 0
+        return 0
     fi
 
     _active=$(active_connection)
@@ -451,14 +843,33 @@ main() {
     if [ "$_verdict" = "full" ]; then
         # check_switch() only runs on a failing tick, so a switch that worked would
         # leave its record behind and a later blip would be "verified" against it
-        # and undone. Cleared here on the built-in-modem boards only; the iHost
-        # keeps its behaviour unchanged (known gap, tracked in Odoo #2176).
+        # and undone. Cleared here at once on the built-in-modem boards; on the iHost
+        # once it is older than SETTLE_S (the elif below; Odoo #2228).
         if [ "$_had_switch" = 1 ]; then
             log notice "candidate verified full — staying on '$_active'"
             rm -f "$SWITCH_REC"
+        elif [ -f "$SWITCH_REC" ] && [ ! -f "$RET_PENDING" ]; then
+            # iHost (Odoo #2228, K10 2026-12-09): the record of a failover switch was
+            # never cleared on a healthy tick, and return_check refuses to run while
+            # it exists - so the device stayed on the dongle for ever. A full verdict
+            # once the switch is older than SETTLE_S (the window check_switch itself
+            # uses) IS the verification. A younger record is kept: it must still be
+            # verified (and undone) if the next tick turns out bad. The anti-flap
+            # guards of return_check (ticks / dwell / gap) are untouched.
+            IFS='|' read -r _rp _rc _rat < "$SWITCH_REC"
+            case "$_rat" in ''|*[!0-9]*) _rat=0 ;; esac
+            if [ $((NOW - _rat)) -ge "$SETTLE_S" ]; then
+                log notice "switch to '${_rc:-?}' is ${SETTLE_S}s old and '$_active' is full - verified, switch record cleared"
+                rm -f "$SWITCH_REC"
+            fi
         fi
         [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
+        rm -f "$RET_PENDING"
+        if [ "$_had_switch" = 0 ] && return_check "$_active"; then
+            write_status "switching" "$_verdict" 0
+            return 0
+        fi
         write_status "${_active:-none}" "$_verdict" 0
         return 0
     fi
@@ -488,7 +899,9 @@ main() {
         write_status "${_active:-none}" "$_verdict" "$_strikes"
         return 0
     fi
+    SW_VERDICT="$_verdict"; SW_REASON="'${_active:-none}' not full after $_strikes checks ($_verdict)"
     if [ -z "$_active" ]; then
+        SW_REASON="no default route; bringing up '$SPARE'"
         switch_to "" "$SPARE"
         echo 0 > "$STATE"
         write_status "switching" "$_verdict" 0

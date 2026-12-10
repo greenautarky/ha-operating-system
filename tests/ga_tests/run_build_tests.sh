@@ -253,14 +253,18 @@ grep -q 'ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
 # CFG-28b: the influx cred is read from the addon-PRIVATE /data sidecar, not only
 # the legacy /share view that any share:rw addon can read (Vuln-8).
 # Strict (Odoo #1610 review): the BODY of find_influx_cred must take its root from the
-# resolver (ga_data_root, falling back to the unresolvable path) and glob
-# "$_root"/*_ga_manager/$CRED_NAME; CRED_NAME is the sidecar; the resolver is sourced
-# from its fixed path; and no hard-coded supervisor/addons|apps path is left.
+# resolver (ga_data_root, falling back to the unresolvable path) via gm_dir and read
+# "$(gm_dir)/$CRED_NAME" from the PINNED ga_manager slug (no glob over *_ga_manager: the
+# script runs as root, #1220); CRED_NAME is the sidecar; the resolver is sourced from its
+# fixed path; and no hard-coded supervisor/addons|apps path is left.
 _fic_body="$(sed -n '/^find_influx_cred()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
+_gmd_body="$(sed -n '/^gm_dir()/,/^}/p' "$TG_ENV_SH" 2>/dev/null)"
 grep -qx 'CRED_NAME=ga-fleet-influx.yaml' "$TG_ENV_SH" 2>/dev/null \
+  && grep -qx 'GM_SLUG=99f1cad4_ga_manager' "$TG_ENV_SH" 2>/dev/null \
   && grep -qx '\. "\${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"' "$TG_ENV_SH" 2>/dev/null \
-  && grep -qxF '    _root=$(ga_data_root 2>/dev/null) || _root=$GA_DATA_ROOT_UNRESOLVED' <<<"$_fic_body" \
-  && grep -qxF '    for c in "$_root"/*_ga_manager/$CRED_NAME; do' <<<"$_fic_body" \
+  && grep -qxF '    _gr=$(ga_data_root 2>/dev/null) || _gr=$GA_DATA_ROOT_UNRESOLVED' <<<"$_gmd_body" \
+  && grep -qxF '    printf '"'"'%s/%s'"'"' "$_gr" "$GM_SLUG"' <<<"$_gmd_body" \
+  && grep -qxF '    c="$(gm_dir)/$CRED_NAME"' <<<"$_fic_body" \
   && ! grep -v '^[[:space:]]*#' "$TG_ENV_SH" 2>/dev/null | grep -qE 'supervisor/(addons|apps)' \
   && _pass "CFG-28b: ga-telegraf-env prefers the /data influx sidecar (off /share)" \
   || _fail "CFG-28b: ga-telegraf-env still reads the influx cred only from /share (Vuln-8)"
@@ -2018,6 +2022,23 @@ elif [[ -d "${OUT}/../buildroot-external" ]]; then
 elif [[ -d "$(dirname "$0")/../../buildroot-external" ]]; then
   BLD_FE_SRC="$(cd "$(dirname "$0")/../.." && pwd)"
 fi
+# BLD-BC-01/02: board components (components_<board>:, Odoo #2187) are in THIS
+# board's image at the pinned version, and no other board's components are. Reads
+# the blocks with the same reader as sync-components.sh and the ga_build pre-flight.
+if [[ -n "$BLD_FE_SRC" && -f "${BLD_FE_SRC}/scripts/lib/ga-components.sh" && -d "${TARGET}/usr/share/ga" ]]; then
+  # tree-paths.sh is already loaded at the top of this script (the lib needs it)
+  # shellcheck source=../../scripts/lib/ga-components.sh
+  . "${BLD_FE_SRC}/scripts/lib/ga-components.sh"
+  while IFS= read -r _bc_line; do
+    case "$_bc_line" in
+      PASS*) _pass "BLD-BC: ${_bc_line#PASS }" ;;
+      FAIL*) _fail "BLD-BC: ${_bc_line#FAIL }" ;;
+    esac
+  done < <(ga_board_components_image_check "${BLD_FE_SRC}/version.yaml" "$TARGET" "${GA_BOARD:-ihost}")
+else
+  _skip "BLD-BC: board components in the image" "needs the source tree and a built rootfs"
+fi
+
 if [[ -n "$BLD_FE_SRC" ]]; then
   GA_ONBOARD_DIR="${BLD_FE_SRC}/buildroot-external/rootfs-overlay/usr/share/ga/custom_components/greenautarky_site"
   if [[ -f "${GA_ONBOARD_DIR}/__init__.py" ]] && [[ -f "${GA_ONBOARD_DIR}/manifest.json" ]]; then
@@ -2990,8 +3011,8 @@ if [[ -n "$SRC" ]]; then
     fi
 
     # INT-03: fluent-bit.conf points at Loki correctly. Since #172 the OUTPUT
-    # Host is env-based (`Host ${LOKI_HOST}`, anonymous-safe default
-    # loki.greenautarky.com), so accept EITHER the ${LOKI_HOST} indirection OR
+    # Host is env-based (`Host ${LOKI_HOST}`; without a per-device credential the unit does not start,
+    # see fluent_bit_no_anonymous), so accept EITHER the ${LOKI_HOST} indirection OR
     # the literal host from ga-services.conf — both are correct.
     if [[ -f "$FB_CONF" ]] && grep -qE "\\$\\{LOKI_HOST\\}|$_LOKI_HOST" "$FB_CONF" 2>/dev/null; then
       _pass "INT-03: fluent-bit.conf loki output configured (env \${LOKI_HOST} or $_LOKI_HOST)"
@@ -4245,6 +4266,29 @@ if [[ "${#_jd_roots[@]}" -gt 0 ]] && jd_files "${_jd_roots[@]}" >/dev/null 2>&1;
     && _pass "JD-B06: ga-rauc-install dumps before the install" || _fail "JD-B06: ga-rauc-install does not call ga-journal-dump"
   grep -q 'ga-journal-dump' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
     && _pass "JD-B07: ga-boot-check dumps on an unclean previous boot" || _fail "JD-B07: ga-boot-check does not call ga-journal-dump"
+  # --- host/kernel trail (Odoo #2230 option c1): source-level twin of tests/gates/journal_trail ---
+  _jt="$(_jd_f usr/libexec/ga-journal-trail)"
+  { [[ -x "$_jt" ]] && grep -qE '^MAX_FILE=524288$' "$_jt" && grep -qE '^KEEP=2$' "$_jt" && grep -qE '^MAX_APPEND=65536$' "$_jt"; } \
+    && _pass "JD-B08: ga-journal-trail present, executable, bounded (2 x 512 KiB, 64 KiB per flush)" \
+    || _fail "JD-B08: ga-journal-trail missing, not executable, or its bounds changed"
+  { grep -qE '^ExecStart=/usr/libexec/ga-journal-trail( |$)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^LogLevelMax=notice$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.service)" 2>/dev/null \
+    && grep -qE '^OnUnitActiveSec=120$' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && ! grep -qiE '^Persistent=(true|yes|1|on)' "$(_jd_f usr/lib/systemd/system/ga-journal-trail.timer)" 2>/dev/null \
+    && [[ -L "$(_jd_f etc/systemd/system/timers.target.wants/ga-journal-trail.timer)" ]]; } \
+    && _pass "JD-B09: trail service (LogLevelMax=notice) + 2-min timer (no Persistent=) enabled" \
+    || _fail "JD-B09: trail service/timer missing, uncapped, persistent, or not enabled"
+  { [[ -x "$(_jd_f usr/libexec/ga-journal-trail-migrate)" ]] \
+    && grep -q 'import-journal' "$(_jd_f usr/libexec/ga-journal-trail-migrate)" \
+    && [[ -L "$(_jd_f etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service)" ]] \
+    && grep -q 'ExecStop=-/usr/libexec/ga-journal-trail shutdown' "$(_jd_f usr/lib/systemd/system/ga-journal-dump-shutdown.service)" 2>/dev/null; } \
+    && _pass "JD-B10: legacy-journal migration enabled; shutdown flush wired" \
+    || _fail "JD-B10: migration script/unit missing or not enabled, or the shutdown flush is not wired"
+  { grep -qE '^[^#]*echo "<4>BOOT VERDICT: clean' "$(_jd_f usr/libexec/ga-boot-check)" 2>/dev/null \
+    && grep -qE '^[^#]*echo "<4>\[ga-rauc-install\] REBOOT REASON' "$(_jd_f usr/sbin/ga-rauc-install)" 2>/dev/null \
+    && grep -qE '^[^#]*log warning "SWITCH seq=' "$(_jd_f usr/sbin/ga-uplink-ladder)" 2>/dev/null; } \
+    && _pass "JD-B11: boot verdict, RAUC reboot reason and uplink switch are emitted at warning (the trail keeps priority <= warning)" \
+    || _fail "JD-B11: a host event the trail depends on (boot verdict / reboot reason / uplink switch) is not at warning level"
 else
   _fail "JD-B01..07: no journald.conf in ${TARGET} or the ${_RBT_BOARD} overlays (${_jd_roots[*]:-none resolved})"
 fi

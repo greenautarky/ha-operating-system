@@ -99,6 +99,8 @@ case "$cmd" in
     esac ;;
   logs)
     name=""; for a in "$@"; do case "$a" in app_*|addon_*) name="$a" ;; esac; done
+    # a fixture holding logs/<name>.log.unreadable models a log docker cannot read
+    [ -e "$(pick "logs/$name.log.unreadable")" ] && { echo "Error response from daemon: configured logging driver does not support reading" >&2; exit 1; }
     f="$(pick "logs/$name.log")"; [ -e "$f" ] && cat "$f"; : ;;
   inspect)
     f="$(pick engine-ip.txt)"; [ -e "$f" ] && cat "$f"; : ;;

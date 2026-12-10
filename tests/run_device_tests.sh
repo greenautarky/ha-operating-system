@@ -67,7 +67,7 @@ usage() {
     echo ""
     echo "Available suites:"
     echo "  crash_detection health telemetry environment network ping boot_timing disk_guard watchdog config_verify stress idle_perf onboarding tailscale hardware"
-    echo "  crash_panic (host-side: triggers kernel panic, waits for reboot, verifies detection)"
+    echo "  crash_panic (host-side, BENCH only, needs GA_TEST_PANIC_BENCH=1: triggers kernel panic, waits for reboot, verifies detection + the pstore record)"
     echo "  unclean_reset (host-side, reboots: sysrq-b reset, then asserts crash log, UNCLEAN journal line,"
     echo "                 verdict file, journal dump, telegraf, Loki - one assertion each)"
     echo "  clean_reboot  (host-side, reboots: the must-not-flag counterpart of unclean_reset)"
@@ -395,7 +395,7 @@ run_ssh() {
 
     # Run host-side destructive tests (opt-in only — must be explicitly requested)
     if echo "$SUITES" | grep -qw "crash_panic"; then
-        run_crash_panic_test
+        run_crash_panic_test || { [[ "$run_rc" -eq 0 ]] && run_rc=1; }
     fi
 
     # Reset drills (opt-in, destructive: reboot the device). Each asserts every
@@ -426,6 +426,14 @@ run_ssh() {
 run_crash_panic_test() {
     echo ""
     echo "=== Crash Panic (host-side) ==="
+    # BENCH devices only: this panics the device. Same convention as the reset drills
+    # (--i-know-this-reboots-the-device): an explicit opt-in, never implied by the suite name.
+    if [[ "${GA_TEST_PANIC_BENCH:-}" != "1" ]]; then
+        echo "  REFUSED: crash_panic panics the device. Run it only on a BENCH device (K7, K31, K49)"
+        echo "           and say so: GA_TEST_PANIC_BENCH=1 $0 ... crash_panic"
+        echo '{"suite":"Crash Panic","pass":0,"fail":1,"skip":0}'
+        return 1
+    fi
 
     # Save crash_history.log line count before panic
     local before_count
@@ -497,6 +505,24 @@ run_crash_panic_test() {
         fail=$((fail + 1))
     fi
 
+    # CRASH-04d..g: the kernel's own evidence (pstore/ramoops, Odoo #2101). The panic record
+    # must be in the archive on the data partition, pstore must be empty again, the status
+    # file must say "archived" and the journal must carry the warning line.
+    # shellcheck disable=SC2086
+    local ps_out
+    ps_out=$(ssh $SSH_OPTS "$SSH_TARGET" 'a=$(ls -1d /mnt/data/pstore/*/ 2>/dev/null | sort | tail -1); echo "ARCHIVE=$a"; echo "PANICREC=$(grep -l "sysrq triggered crash" "$a"dmesg-ramoops-* 2>/dev/null | head -1)"; echo "LEFT=$(ls /sys/fs/pstore 2>/dev/null | wc -l | tr -d " ")"; echo "STATE=$(jq -r .state /run/ga-pstore.json 2>/dev/null)"; echo "WARN=$(journalctl -b 0 -q --no-pager -u ga-pstore-collect 2>/dev/null | grep -c "PREVIOUS BOOT LEFT KERNEL EVIDENCE")"' 2>/dev/null) || ps_out=""
+    for chk in "CRASH-04d|PANICREC=/mnt/data/pstore/|panic record (sysrq triggered crash) archived on the data partition" \
+               "CRASH-04e|LEFT=0|pstore emptied after the collector" \
+               "CRASH-04f|STATE=archived|status file says archived" \
+               "CRASH-04g|WARN=1|journal carries the warning line (<4>) for the fleet log"; do
+        local cid="${chk%%|*}" rest="${chk#*|}"; local pat="${rest%%|*}" desc="${rest#*|}"
+        if echo "$ps_out" | grep -q "^${pat}"; then
+            printf "\033[0;32m  PASS\033[0m  %s: %s\n" "$cid" "$desc"; pass=$((pass + 1))
+        else
+            printf "\033[0;31m  FAIL\033[0m  %s: %s\n" "$cid" "$desc"; echo "        got: $(echo "$ps_out" | tr '\n' ' ')"; fail=$((fail + 1))
+        fi
+    done
+
     # Show crash detection output
     # shellcheck disable=SC2086
     local crash_entry
@@ -564,6 +590,7 @@ run_serial() {
                 done
                 "$SERIAL_TMUX" send "$port" "wget -q http://${host_ip}:${http_port}/lib/test_helpers.sh -O $REMOTE_DIR/lib/test_helpers.sh"
                 "$SERIAL_TMUX" send "$port" "wget -q http://${host_ip}:${http_port}/lib/ha_port.sh -O $REMOTE_DIR/lib/ha_port.sh"
+                "$SERIAL_TMUX" send "$port" "wget -q http://${host_ip}:${http_port}/lib/board_pins.sh -O $REMOTE_DIR/lib/board_pins.sh"
                 sleep 2
 
                 local suite_args=""
