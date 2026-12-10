@@ -304,6 +304,30 @@ static void test_bus_failure_loud_not_spinning(void)
 	CHECK(strstr(buf, "writable again") != NULL, "recovery not logged");
 }
 
+/* hold = final: solid only, later requests refused, GET still answered. */
+static void test_hold(void)
+{
+	struct dstate d;
+	char reply[256];
+
+	mock_reset();
+	dstate_init(&d, 0);
+	CHECK(handle_request(&d, "HOLD Marquee Red", reply, sizeof(reply), 0) < 0 &&
+	      !d.held, "animated option held: %s", reply);
+	CHECK(handle_request(&d, "HOLD Off", reply, sizeof(reply), 0) < 0 &&
+	      !d.held, "Off held: %s", reply);
+	set_opt(&d, "HOLD Solid Red", 0);
+	daemon_tick(&d, 0);
+	CHECK(d.held && mock_reg[0x04] == 32 && mock_reg[0x02] == 0,
+	      "held red not shown: R=%d G=%d", mock_reg[0x04], mock_reg[0x02]);
+	CHECK(handle_request(&d, "SET Off", reply, sizeof(reply), 1) < 0 &&
+	      !strcmp(reply, "ERR held: Solid Red\n"), "SET after hold: %s", reply);
+	CHECK(handle_request(&d, "GET", reply, sizeof(reply), 1) == 0 &&
+	      !strcmp(reply, "OK Solid Red\tbus=ok\n"), "GET after hold: %s", reply);
+	daemon_tick(&d, REFRESH_MS);
+	CHECK(mock_reg[0x04] == 32, "red lost after refresh: %d", mock_reg[0x04]);
+}
+
 int main(void)
 {
 	test_option_names();
@@ -315,6 +339,7 @@ int main(void)
 	test_rapid_and_double();
 	test_revert_and_on();
 	test_bus_failure_loud_not_spinning();
+	test_hold();
 	printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS",
 	       checks, failures);
 	return failures ? 1 : 0;
