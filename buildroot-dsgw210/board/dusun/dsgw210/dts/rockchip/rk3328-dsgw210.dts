@@ -339,6 +339,12 @@
 		 * interrupts property.
 		 */
 		ti,poll-interval-ms = <1000>;
+		/*
+		 * Every power-off also switches the battery off (kernel patch
+		 * 0008), so that the unit starts when input power returns, the
+		 * same as a unit without a battery (Odoo #2274).
+		 */
+		ti,battery-off-on-poweroff;
 	};
 
 	fuel-gauge@55 {
