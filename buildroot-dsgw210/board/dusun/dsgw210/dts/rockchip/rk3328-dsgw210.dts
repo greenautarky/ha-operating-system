@@ -92,10 +92,25 @@
 
 	/*
 	 * Reset key as in the vendor DT: gpio-keys "ResetKey" on GPIO1_A7,
-	 * active-low, linux,code = KEY_RIGHTALT, wakeup source.
+	 * active-low, linux,code = KEY_RIGHTALT, wakeup source. No event was ever
+	 * seen on this pin: the Reset button of the case restarts the hardware
+	 * and is invisible to Linux (DUT2, 2026-12-10, Odoo #1138).
+	 *
+	 * The power button of the case is a plain input on GPIO1_C7 (gpio 55),
+	 * active low, with an external pull-up (same test). It is a confirmation
+	 * key for the UI and must not switch the device off, so it carries a
+	 * neutral code: systemd-logind acts on KEY_POWER (long press = poweroff).
+	 * Guard: tests/gates/dsgw_power_button/selftest.sh.
 	 */
 	gpio-keys {
 		compatible = "gpio-keys";
+
+		button-power {
+			label = "PowerButton";
+			gpios = <&gpio1 RK_PC7 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PROG1>;
+			debounce-interval = <20>;
+		};
 
 		button-reset {
 			label = "ResetKey";
@@ -339,6 +354,12 @@
 		 * interrupts property.
 		 */
 		ti,poll-interval-ms = <1000>;
+		/*
+		 * Every power-off also switches the battery off (kernel patch
+		 * 0008), so that the unit starts when input power returns, the
+		 * same as a unit without a battery (Odoo #2274).
+		 */
+		ti,battery-off-on-poweroff;
 	};
 
 	fuel-gauge@55 {

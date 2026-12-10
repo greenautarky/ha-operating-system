@@ -712,6 +712,14 @@ jobs:
         # command; a committed must-fail fixture (the pre-#2187 QCFG writes)
         # proves the guard can go red.
         run: sh tests/ga_tests/lte_rat/test.sh
+      - name: power_loss - the DSGW-210 shuts down when input power is lost (Odoo #2274)
+        # Live dsgw210-power-loss with stub LED/systemctl and fed charger readings,
+        # in sh and in busybox sh; seven mutants must each break their own case.
+        # Plus the LED daemon's host unit test (mock I2C), which had no CI run.
+        run: |
+          sh tests/ga_tests/power_loss/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/power_loss/test.sh
+          make -C buildroot-dsgw210/package/dsgw210-led/src test
 
       - name: build tests - per-board skips (table held to the live runner)
         # tests/ga_tests/build_board_skips.tsv turns a FAIL into a SKIP with a
@@ -909,6 +917,11 @@ jobs:
       # Fixtures: tests/gates/pstore_ramoops/{must-fail,must-pass}.
       - name: pstore/ramoops region + built-in driver + hang panic + collector (both boards)
         run: bash tests/gates/pstore_ramoops/selftest.sh
+
+      # The DSGW-210 power button is a UI confirmation key (Odoo #1138): right pin, and a
+      # key code systemd-logind does not act on. 7 cases on the live device tree, 5 mutants.
+      - name: DSGW-210 power button - readable, never powers the device off
+        run: bash tests/gates/dsgw_power_button/selftest.sh
 
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,

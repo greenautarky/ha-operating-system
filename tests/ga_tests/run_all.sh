@@ -74,6 +74,7 @@ SUITES_EXCLUDED="
   firewall_lan_scan host suite: CI lint.yml host-suites — nmap -oG judged against lan_open_ports.<board> (#2193); live: lan_scan.sh <ip> <board> from a LAN host
   board_components host suite: CI lint.yml host-suites — components_<board>: staged on that board only (sync, ga_build pre-flight, image check; #2187)
   lte_rat         host suite: CI lint.yml host-suites — dsgw210-lte-rat.sh reads, never writes, the BG96 RAT config (#2187)
+  power_loss      host suite: CI lint.yml host-suites — dsgw210-power-loss: input power lost = emergency shutdown (#2274); on-device: cut the USB power of a DSGW with a battery
   board_conf      host suite: CI lint.yml host-suites — per-board values (ga-board.conf, USB port allowlist) of the shared scripts; its device.sh (USB port allowlist, #2189) by hand on a DSGW
   share_writers   host suite: CI lint.yml host-suites — needs bubblewrap, drives the writers in a sandbox
   host_control    host suite: CI lint.yml host-suites — needs bubblewrap, drives the host control units in a sandbox (ADR-0041)
