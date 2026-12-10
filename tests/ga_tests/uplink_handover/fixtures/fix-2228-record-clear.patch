@@ -1,0 +1,32 @@
+diff --git a/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder b/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder
+index c8e11dcfe..0b8f307d7 100755
+--- a/ga-uplink-ladder
++++ b/ga-uplink-ladder
+@@ -842,11 +842,25 @@ main_body() {
+     if [ "$_verdict" = "full" ]; then
+         # check_switch() only runs on a failing tick, so a switch that worked would
+         # leave its record behind and a later blip would be "verified" against it
+-        # and undone. Cleared here on the built-in-modem boards only; the iHost
+-        # keeps its behaviour unchanged (known gap, tracked in Odoo #2176).
++        # and undone. Cleared here at once on the built-in-modem boards; on the iHost
++        # once it is older than SETTLE_S (the elif below; Odoo #2228).
+         if [ "$_had_switch" = 1 ]; then
+             log notice "candidate verified full — staying on '$_active'"
+             rm -f "$SWITCH_REC"
++        elif [ -f "$SWITCH_REC" ] && [ ! -f "$RET_PENDING" ]; then
++            # iHost (Odoo #2228, K10 2026-12-09): the record of a failover switch was
++            # never cleared on a healthy tick, and return_check refuses to run while
++            # it exists - so the device stayed on the dongle for ever. A full verdict
++            # once the switch is older than SETTLE_S (the window check_switch itself
++            # uses) IS the verification. A younger record is kept: it must still be
++            # verified (and undone) if the next tick turns out bad. The anti-flap
++            # guards of return_check (ticks / dwell / gap) are untouched.
++            IFS='|' read -r _rp _rc _rat < "$SWITCH_REC"
++            case "$_rat" in ''|*[!0-9]*) _rat=0 ;; esac
++            if [ $((NOW - _rat)) -ge "$SETTLE_S" ]; then
++                log notice "switch to '${_rc:-?}' is ${SETTLE_S}s old and '$_active' is full - verified, switch record cleared"
++                rm -f "$SWITCH_REC"
++            fi
+         fi
+         [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
+         echo 0 > "$STATE"
