@@ -61,7 +61,7 @@ c04() { LED_RC=3; export LED_RC; run "$1" 0 0 0 0; unset LED_RC; off && grep -q 
 c05() { NOPARAM=1; run "$1" 0 0 0 0; NOPARAM=0; grep -q '^systemctl poweroff --force --force' "$W/calls" && grep -q 'the unit stays off' "$W/out"; }
 c06() { run "$1" 0 0 0 0; off; }
 c07() { run "$1" gone gone 1 0 0 0 0; off && grep -q 'readable again' "$W/out"; }
-c08() { MARKER_RC=1; export MARKER_RC; run "$1" 0 0 0 0; unset MARKER_RC; off && grep -q 'marker not removed' "$W/out"; }
+c08() { MARKER_RC=1; export MARKER_RC; run "$1" 0 0 0 0; unset MARKER_RC; off && grep -q 'marker still set' "$W/out"; }
 c09() { FORCE_RC=1; export FORCE_RC; run "$1" 0 0 0 0; unset FORCE_RC; grep -q '^systemctl poweroff param=' "$W/calls"; }
 c16() { NORO=1; export NORO; run "$1" 0 0 0 0; unset NORO; grep -q '^systemctl poweroff --force --force param=1 u rw' "$W/calls" && grep -q 'still writable' "$W/out"; }
 t() { if "$1" "$LIVE"; then ok "$2"; else no "$2"; fi; }

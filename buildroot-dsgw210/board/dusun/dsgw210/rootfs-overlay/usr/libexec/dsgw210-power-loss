@@ -50,7 +50,7 @@ log 4 "input power lost - shutting down"
 timeout 2 dsgw-led hold "Solid Red" || log 3 "LED not set"
 echo 1 > "$PARAM" || log 3 "cannot set $PARAM - if power returns during the shutdown, the unit stays off"
 # Its ExecStop removes the marker; skipped, the next boot would report a crash.
-timeout 3 systemctl stop ga-crash-marker.service || log 4 "crash marker not removed"
+timeout 3 systemctl stop ga-crash-marker.service || log 4 "crash marker still set"
 # s = sync, u = all filesystems read-only. u runs in the background: wait for the data partition.
 echo s > "$SYSRQ" && echo u > "$SYSRQ" || log 3 "sysrq failed"
 n=0
