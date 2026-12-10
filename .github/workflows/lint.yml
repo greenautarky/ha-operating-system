@@ -1647,6 +1647,18 @@ jobs:
           git submodule update --init --depth 1 haos
           git -C haos submodule update --init --depth 1 buildroot
           CONTAINER_FLOOR_REQUIRE_LIVE=1 ./tests/gates/container_floor/selftest.sh
+      # A security raise that lands on a release branch does not reach the feature line
+      # by itself (docker 29.9.3 sat on release/1.6.2 while feat/** still built 29.8.2).
+      # scripts/check-pin-parity.sh compares floors, base pins and add-on versions with
+      # the newest release/* branch and fails when one is LOWER here. Only for PRs into
+      # a feat/** line: an older release branch is rightly lower than the newest one.
+      # The self-test (fixtures must-pass / must-fail, plus the live tree) is mandatory.
+      - name: Pin parity with the newest release branch (feat/** only)
+        if: startsWith(github.base_ref, 'feat/')
+        run: |
+          set -eu
+          git fetch --no-tags --depth 1 origin '+refs/heads/release/*:refs/remotes/origin/release/*'
+          PIN_PARITY_REQUIRE_LIVE=1 ./tests/gates/pin_parity/selftest.sh
       # xz 5.6.4 (buildroot pin) is inside three published advisories fixed in 5.8.4.
       # xz-floor.mk (included by the board's local.mk, like the Go floor) lifts
       # host-xz and xz; xz-floor/ holds the hashes and replaces the submodule's
