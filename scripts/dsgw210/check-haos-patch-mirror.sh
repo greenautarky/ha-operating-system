@@ -1,10 +1,10 @@
 #!/bin/bash
 # The DSGW-210 board lists buildroot-dsgw210/patches-haos/ as its global patch
 # dir instead of HAOS's own patches/ dir, for one reason: the GA container floor
-# (buildroot-external/container-floor.mk) builds docker-engine 29.8.2, and
+# (buildroot-external/container-floor.mk) builds docker-engine 29.9.3, and
 # HAOS 18.3's bridge-subnet patch for 29.7.2 does not apply to it (buildroot
 # applies patches with no fuzz). The iHost board already carries that patch
-# rebased onto 29.8.2 (buildroot-ihost/patches-haos/docker-engine/); this board
+# rebased onto 29.9.3 (buildroot-ihost/patches-haos/docker-engine/); this board
 # points at the same directory so there is one copy to maintain. Every other
 # HAOS patch dir is mirrored as a symlink. U-Boot is 2026.04 here, the version
 # HAOS's own uboot patch is written for, so uboot/ is a plain symlink (the
@@ -35,7 +35,7 @@ for d in "$UP"/*/; do
     [ -L "$MIR/$p" ] || fail "HAOS patch dir '$p' is not mirrored in $MIR"
     if [ "$p" = docker-engine ]; then
         [ "$(readlink -f "$MIR/$p")" = "$(readlink -f "$IHOST_DE")" ] \
-            || fail "$MIR/docker-engine must resolve to $IHOST_DE (the 29.8.2 rebase), not to HAOS's 29.7.2 patch"
+            || fail "$MIR/docker-engine must resolve to $IHOST_DE (the 29.9.3 rebase), not to HAOS's 29.7.2 patch"
         continue
     fi
     [ "$(readlink -f "$MIR/$p")" = "$(readlink -f "$d")" ] || fail "$MIR/$p does not point at $d"
@@ -44,4 +44,4 @@ for m in "$MIR"/*; do
     [ -e "$UP/$(basename "$m")" ] || fail "$m mirrors a HAOS patch dir that no longer exists"
 done
 [ "$n" -gt 0 ] || fail "found zero HAOS patch dirs"
-echo "check-dsgw210-haos-patch-mirror: OK ($n HAOS patch dirs mirrored, docker-engine = the shared 29.8.2 rebase)"
+echo "check-dsgw210-haos-patch-mirror: OK ($n HAOS patch dirs mirrored, docker-engine = the shared 29.9.3 rebase)"

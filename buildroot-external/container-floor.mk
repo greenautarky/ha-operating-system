@@ -20,9 +20,9 @@
 # infrastructure bakes it into build-dir names and stamp rules. The tarball
 # hashes are in patches/<pkg>/<pkg>.hash (BR2_GLOBAL_PATCH_DIR hash files).
 # HAOS's bridge-subnet patch for docker-engine (0001, written for 29.7.2) does
-# NOT apply to 29.8.2 without fuzz, and buildroot applies patches with none:
+# NOT apply to 29.8.2 or later without fuzz, and buildroot applies patches with none:
 # buildroot-ihost/patches-haos/docker-engine/ carries the same patch rebased
-# onto 29.8.2 (scripts/ihost/check-haos-patch-mirror.sh pins the upstream one).
+# onto 29.9.3 (scripts/ihost/check-haos-patch-mirror.sh pins the upstream one).
 # The same patch applies to 29.9.3 without fuzz (line offsets only, 2026-11-25).
 #
 # It is a FLOOR, not a pin: when the submodule moves to a version >= the floor
