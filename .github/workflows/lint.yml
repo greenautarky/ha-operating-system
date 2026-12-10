@@ -1091,6 +1091,30 @@ jobs:
         # single-quoted echo, turned a PASS into a FAIL on a device run.
         run: sudo env GA_RS_REQUIRE_ALL=1 sh tests/ga_tests/root_shadow/selftest.sh
 
+  # Uplink handovers (Odoo #2239) - its own stage. The HOST part of the handover tests: the real
+  # ga-uplink-ladder ticked against a simulated NetworkManager (failover and return, AP gone, two
+  # Wi-Fi networks, Ethernet, all uplinks gone, reboot mid-failover) plus the counter-tests that must
+  # NOT switch, and the meta-tests that prove each check can go red (mutants of the live ladder,
+  # including the ladder before the #2228 fix). No device is touched. The DEVICE part
+  # (tests/ga_tests/uplink_handover_device) is opt-in and needs a free bench device; it is NOT run
+  # here - this job only runs its dry run and refusal paths. About 2 min.
+  uplink-handover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install jq
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq
+
+      - name: handover scenarios and counter-tests (simulated, the live ladder)
+        # known gaps (KG-*) are reported, never counted as passes; SKIPs likewise
+        run: sh tests/ga_tests/uplink_handover/test.sh
+
+      - name: handover meta-tests (mutants must go red, SKIP is never PASS, injector self-test, device half refusal)
+        run: sh tests/ga_tests/uplink_handover/selftest.sh
+
   # Prove the GATES can go red AND green — the thing review cannot see.
   #
   # A guard that cannot fail is indistinguishable from a guard that works, and
