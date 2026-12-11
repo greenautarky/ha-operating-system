@@ -872,6 +872,16 @@ jobs:
           sh tests/ga_tests/ga_manager_guard/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
 
+      - name: Wi-Fi watchdog mode D (Odoo #2112 - no uplink and a stuck radio)
+        # Drives the LIVE ga-wifi-watchdog tick by tick with a movable uptime and
+        # clock. Must act: driver reload after 15 min, reboot 10 min later. Must
+        # not: router off, any uplink, Wi-Fi off, OS install running, more than
+        # one reboot per 24 h or three in a row. Red on the released script
+        # (14 of 28); each rule's mutant goes red on its own case.
+        run: |
+          sh tests/ga_tests/wifi_watchdog_offline/test.sh
+          GA_T_BUSYBOX=1 sh tests/ga_tests/wifi_watchdog_offline/test.sh
+
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy
         # devices cost no probe traffic, three confirmed strikes switch, the

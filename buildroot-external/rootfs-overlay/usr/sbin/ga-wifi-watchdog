@@ -19,7 +19,14 @@
 # connect/disconnect every 2-5 min at -44 dBm. Classic rtw88 power-save symptom.
 # See Odoo #596/#597, KB #167.
 #
-# This runs periodically (ga-wifi-watchdog.timer, every 3 min). The two failure
+# MODE D — no uplink at all and the radio is stuck (Odoo #2112). wlan0 exists but
+# is not associated, there is no default route on ANY interface, and nothing
+# brings it back: modes B and C only look at a wlan0 that IS the default route,
+# and ga-uplink-ladder keeps rescanning but never touches the driver. Seen on a
+# legacy unit 2026-11-18..12-11: 23 days running without Wi-Fi, associated ~1 s
+# after a reboot. See "mode D" below for when it may act.
+#
+# This runs periodically (ga-wifi-watchdog.timer, every 3 min). The failure
 # classes are handled DIFFERENTLY (re-evaluated 2026-07-25 after the K0 finding
 # that beacon-loss is usually EXTERNAL, not device-local):
 #   * Mode B (degraded-TX) — device-local + reboot-fixable — ESCALATES:
@@ -40,12 +47,14 @@
 set -eu
 
 TAG="ga-wifi-watchdog"
-SDIO_DEV="/sys/bus/sdio/devices/mmc1:0001:1"
+SDIO_DEV="${GA_WIFIWD_SDIO_DEV:-/sys/bus/sdio/devices/mmc1:0001:1}"
 IFACE="wlan0"
-ERR_STATE="/run/ga-wifi-watchdog.errcount"      # last-seen tx-report error count
-STREAK_STATE="/run/ga-wifi-watchdog.streak"     # consecutive degraded checks
-RELOADED_MARK="/run/ga-wifi-watchdog.reloaded"  # a reload was already tried this session
-REBOOT_LEDGER="/mnt/data/.ga-wifi-recover-reboots"  # epoch per reboot (persists across boots)
+# The GA_WIFIWD_* paths are overridable for tests/ga_tests/wifi_watchdog_offline only.
+RUN="${GA_WIFIWD_RUN:-/run}"
+ERR_STATE="$RUN/ga-wifi-watchdog.errcount"      # last-seen tx-report error count
+STREAK_STATE="$RUN/ga-wifi-watchdog.streak"     # consecutive degraded checks
+RELOADED_MARK="$RUN/ga-wifi-watchdog.reloaded"  # a reload was already tried this session
+REBOOT_LEDGER="${GA_WIFIWD_DATA:-/mnt/data}/.ga-wifi-recover-reboots"  # epoch per reboot (persists across boots)
 
 # ---- tunables ----
 ERR_DELTA_THRESHOLD=15   # NEW tx-report errors since last check = actively failing (mode B)
@@ -58,12 +67,25 @@ RELOAD_SETTLE_S=25       # wait for wlan0 to re-associate after a module reload
 REBOOT_MAX=3             # at most this many self-reboots ...
 REBOOT_WINDOW_S=21600    # ... within 6 h; beyond that, stop (likely hardware)
 
+# ---- mode D (no uplink + stuck radio) ----
+SYS_NET="${GA_WIFIWD_SYS_NET:-/sys/class/net}"
+UPTIME_FILE="${GA_WIFIWD_UPTIME:-/proc/uptime}"
+OFF_SINCE="$RUN/ga-wifi-watchdog.offline_since"   # uptime of the first offline tick
+OFF_RELOAD="$RUN/ga-wifi-watchdog.offline_reload" # uptime of the last mode D reload
+OFF_LEDGER="${GA_WIFIWD_DATA:-/mnt/data}/.ga-wifi-offline-reboots"  # epoch per mode D reboot since the last uplink
+OFF_RELOAD_AFTER_S=900     # the ladder rescans and reconnects from ~6 min on; let it try first
+OFF_REBOOT_AFTER_S=600     # still offline this long after the reload
+OFF_RELOAD_EVERY_S=21600   # a long outage: one further reload every 6 h
+OFF_REBOOT_WINDOW_S=86400  # at most one mode D reboot per 24 h ...
+OFF_REBOOT_MAX=3           # ... and 3 in a row without an uplink in between, then never again
+OFF_SCAN_WAIT_S="${GA_WIFIWD_SCAN_WAIT_S:-10}"
+
 # Health surface: written on EVERY check into the /share addon<->host bridge, so
 # ga_manager can put the device's own WiFi state in /info (the fleet-manager then
 # shows "wifi flapping, N beacon-loss/window, last_action=…" instead of a guessed
 # offline_reason). /share on the host is /mnt/data/supervisor/share.
 SHARE_HEALTH="/mnt/data/supervisor/share/ga-wifi-health.json"
-LAST_ACTION_STATE="/run/ga-wifi-watchdog.last_action"  # "<action> <epoch>"
+LAST_ACTION_STATE="$RUN/ga-wifi-watchdog.last_action"  # "<action> <epoch>"
 
 # log() = routine (journald info, stays on-device — dropped by fluent-bit's
 # PRIORITY [0-4] filter). logw()/loge() prefix the systemd stdout priority
@@ -106,9 +128,155 @@ write_health() {
 JSON
 }
 
+reload_stack() {
+    # $1 = why (for the log)
+    logw "$1 — reloading rtw88_8723ds module stack"
+    for m in rtw88_8723ds rtw88_8723d rtw88_8723x rtw88_sdio; do
+        if lsmod 2>/dev/null | grep -q "^${m} "; then
+            rmmod "$m" 2>/dev/null && log "unloaded $m" || log "rmmod $m failed — continuing"
+        fi
+    done
+    modprobe rtw88_8723ds || log "modprobe rtw88_8723ds failed"
+    i=0
+    while [ "$i" -lt "$RELOAD_SETTLE_S" ]; do
+        [ -d "/sys/class/net/$IFACE" ] && iw dev "$IFACE" link 2>/dev/null | grep -q "Connected to" && break
+        sleep 1
+        i=$(( i + 1 ))
+    done
+    # Reset the error baseline so the NEXT tick measures errors produced AFTER the
+    # reload — that's how we tell whether the reload actually fixed the TX path.
+    printf '%s\n' "$(dmesg 2>/dev/null | grep -c 'failed to get tx report' || echo 0)" > "$ERR_STATE"
+    record_action "reload"
+}
+
+# ---- mode D: no uplink at all + stuck radio (Odoo #2112) ----
+# Acts ONLY while there is no default route on any interface, so it can never
+# take a working uplink away. What the scan says decides what may happen:
+#   stuck:connect  a configured SSID is in range, yet wlan0 does not get online
+#   stuck:deaf     the radio hears nothing at all, or wlan0 is gone
+#       -> driver reload after OFF_RELOAD_AFTER_S, reboot OFF_REBOOT_AFTER_S later
+#   absent         other networks are heard, ours is not: the router is off.
+#       -> nothing. No reload and no reboot can bring back somebody's router.
+#   off / none     Wi-Fi switched off, or no Wi-Fi configured -> nothing.
+# A wrong password looks like stuck:connect; that is why the reboots are capped
+# in a row (OFF_REBOOT_MAX) and not only per day.
+# Durations use the uptime: a device without a network has no trustworthy clock.
+uptime_s() { _u=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null || true); echo "${_u:-0}"; }
+num_file() { _n=$(cat "$1" 2>/dev/null || true); case "$_n" in ''|*[!0-9]*) echo "" ;; *) echo "$_n" ;; esac; }
+has_default_route() {
+    { ip route show default; ip -6 route show default; } 2>/dev/null | grep -q '^default'
+}
+
+radio_verdict() {
+    [ "$(timeout 15 nmcli -t -f WIFI radio 2>/dev/null || true)" = "enabled" ] || { echo off; return 0; }
+    _ssids=$(timeout 15 nmcli -t -f UUID,TYPE connection show 2>/dev/null | while IFS=: read -r _uuid _type; do
+        [ "$_type" = "802-11-wireless" ] || continue
+        [ "$(timeout 15 nmcli -e no -g 802-11-wireless.mode connection show "$_uuid" 2>/dev/null </dev/null || true)" = "ap" ] && continue
+        timeout 15 nmcli -e no -g 802-11-wireless.ssid connection show "$_uuid" 2>/dev/null </dev/null || true
+    done)
+    [ -n "$_ssids" ] || { echo none; return 0; }
+    [ -d "$SYS_NET/$IFACE" ] || { echo stuck:deaf; return 0; }
+    timeout 15 nmcli device wifi rescan ifname "$IFACE" >/dev/null 2>&1 || true
+    sleep "$OFF_SCAN_WAIT_S"
+    # An nmcli that fails is not a deaf radio: no verdict, no action.
+    _heard=$(timeout 15 nmcli -e no -t -f SSID device wifi list ifname "$IFACE" --rescan no 2>/dev/null) || { echo unknown; return 0; }
+    # One line per access point; a hidden one is an empty line, so count before
+    # the shell strips them.
+    _aps=$(timeout 15 nmcli -t -f BSSID device wifi list ifname "$IFACE" --rescan no 2>/dev/null | grep -c . || true)
+    [ "${_aps:-0}" -gt 0 ] || { echo stuck:deaf; return 0; }
+    if printf '%s\n' "$_ssids" | while IFS= read -r _s; do
+        [ -n "$_s" ] && printf '%s\n' "$_heard" | grep -qxF -e "$_s" && echo y
+    done | grep -q y; then echo stuck:connect; else echo absent; fi
+}
+
+# Sets _n (reboots on record) and _recent (1 = one of them within the window).
+read_off_ledger() {
+    _now=$(date +%s 2>/dev/null || echo 0); _n=0; _recent=0
+    [ -f "$OFF_LEDGER" ] || return 0
+    while IFS= read -r _ts; do
+        case "$_ts" in ''|*[!0-9]*) continue ;; esac
+        _n=$(( _n + 1 ))
+        # a clock that went backwards counts as recent: wait, never loop
+        if [ $(( _now - _ts )) -lt "$OFF_REBOOT_WINDOW_S" ]; then _recent=1; fi
+    done < "$OFF_LEDGER"
+}
+
+# An OS install or a shutdown under way: same guards as ga-mesh-watchdog.
+reboot_held() {
+    [ "$(systemctl is-active ga-rauc-install.service 2>/dev/null || true)" = activating ] && return 0
+    busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null | grep -q installing && return 0
+    systemctl list-jobs --no-legend 2>/dev/null | grep -qE '(reboot|poweroff|halt|kexec)\.target'
+}
+
+offline_reboot() {
+    if reboot_held; then
+        logw "mode D: an OS install or a shutdown is under way — not rebooting"
+        return 0
+    fi
+    read_off_ledger
+    if [ "$_n" -ge "$OFF_REBOOT_MAX" ]; then
+        log "mode D: $_n reboots did not bring an uplink back — not rebooting again in this outage"
+        return 0
+    fi
+    [ "$_recent" = 0 ] || { log "mode D: already rebooted within ${OFF_REBOOT_WINDOW_S}s — waiting"; return 0; }
+    # No ledger, no reboot: an unwritable /mnt/data must not become a boot loop.
+    if ! printf '%s\n' "$_now" >> "$OFF_LEDGER" 2>/dev/null; then
+        loge "mode D: cannot write $OFF_LEDGER — NOT rebooting"
+        return 0
+    fi
+    # shared with ga-mesh-watchdog, so the two never add up
+    printf '%s\n' "$_now" >> "$REBOOT_LEDGER" 2>/dev/null || true
+    loge "no uplink, driver reload did NOT help ($1) — rebooting ($(( _n + 1 ))/${OFF_REBOOT_MAX} in this outage)"
+    record_action "reboot-offline"
+    sync
+    systemctl reboot
+}
+
+offline_check() {
+    if has_default_route; then
+        if [ -f "$OFF_SINCE" ]; then
+            [ -f "$OFF_RELOAD" ] && logw "uplink is back after a mode D driver reload"
+            rm -f "$OFF_SINCE" "$OFF_RELOAD"
+        fi
+        # Forget the reboots only once the last one is older than the window: a
+        # link that flaps must not buy itself another reboot the same day.
+        if [ -f "$OFF_LEDGER" ]; then
+            read_off_ledger
+            if [ "$_recent" = 0 ]; then rm -f "$OFF_LEDGER"; fi
+        fi
+        return 0
+    fi
+    _up=$(uptime_s); _since=$(num_file "$OFF_SINCE")
+    if [ -z "$_since" ]; then
+        printf '%s\n' "$_up" > "$OFF_SINCE"
+        logw "no default route on any interface — watching"
+        return 0
+    fi
+    [ $(( _up - _since )) -ge "$OFF_RELOAD_AFTER_S" ] || return 0
+
+    _rel=$(num_file "$OFF_RELOAD")
+    _why=""
+    if [ -z "$_rel" ] || [ $(( _up - _rel )) -ge "$OFF_RELOAD_EVERY_S" ]; then _why=reload
+    elif [ $(( _up - _rel )) -ge "$OFF_REBOOT_AFTER_S" ]; then _why=reboot; fi
+    [ -n "$_why" ] || return 0
+
+    _v=$(radio_verdict)
+    case "$_v" in
+        stuck:*) ;;
+        *) log "offline for $(( _up - _since ))s, Wi-Fi verdict '$_v' — nothing this device can repair"; return 0 ;;
+    esac
+    if [ "$_why" = reload ]; then
+        printf '%s\n' "$_up" > "$OFF_RELOAD"
+        reload_stack "no uplink for $(( _up - _since ))s and the radio is stuck ($_v)"
+    else
+        offline_reboot "$_v"
+    fi
+}
+
 # ---- preconditions ----
 [ -d "$SDIO_DEV" ] || { log "no rtw SDIO device — not an iHost WiFi chip, skip"; exit 0; }
-[ -d "/sys/class/net/$IFACE" ] || { log "$IFACE absent — cold-boot recovery is ga-rtw-recover's job, skip"; exit 0; }
+offline_check
+[ -d "$SYS_NET/$IFACE" ] || { log "$IFACE absent — cold-boot recovery is ga-rtw-recover's job, skip"; exit 0; }
 # Only matters if this WiFi is the ACTIVE uplink; on ethernet a TX hang doesn't strand us.
 if ! ip route 2>/dev/null | grep -q "^default .* dev $IFACE "; then
     log "$IFACE is not the default route — skip"
@@ -188,26 +356,6 @@ act_threshold="$STREAK_TO_ACT"
 # ---- confirmed degraded: recover ----
 printf '0\n' > "$STREAK_STATE"
 
-reload_stack() {
-    logw "degraded WiFi confirmed (tx=$degraded_tx beacon=$degraded_beacon) — reloading rtw88_8723ds module stack"
-    for m in rtw88_8723ds rtw88_8723d rtw88_8723x rtw88_sdio; do
-        if lsmod 2>/dev/null | grep -q "^${m} "; then
-            rmmod "$m" 2>/dev/null && log "unloaded $m" || log "rmmod $m failed — continuing"
-        fi
-    done
-    modprobe rtw88_8723ds || log "modprobe rtw88_8723ds failed"
-    i=0
-    while [ "$i" -lt "$RELOAD_SETTLE_S" ]; do
-        [ -d "/sys/class/net/$IFACE" ] && iw dev "$IFACE" link 2>/dev/null | grep -q "Connected to" && break
-        sleep 1
-        i=$(( i + 1 ))
-    done
-    # Reset the error baseline so the NEXT tick measures errors produced AFTER the
-    # reload — that's how we tell whether the reload actually fixed the TX path.
-    printf '%s\n' "$(dmesg 2>/dev/null | grep -c 'failed to get tx report' || echo 0)" > "$ERR_STATE"
-    record_action "reload"
-}
-
 guarded_reboot() {
     now=$(date +%s 2>/dev/null || echo 0)
     recent=0
@@ -243,7 +391,7 @@ if [ "$degraded_tx" -eq 1 ]; then
     if [ -f "$RELOADED_MARK" ]; then
         guarded_reboot
     else
-        reload_stack
+        reload_stack "degraded WiFi confirmed (tx=$degraded_tx beacon=$degraded_beacon)"
         touch "$RELOADED_MARK"
     fi
 else

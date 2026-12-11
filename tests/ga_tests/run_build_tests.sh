@@ -1066,6 +1066,11 @@ if [[ -f "$WD" ]]; then
   grep -q 'degraded_beacon' "$WD" 2>/dev/null && grep -q 'MIN_RSSI_DBM' "$WD" 2>/dev/null \
     && _pass "WIFI-12c: beacon-loss gated on strong RSSI (no reboot on a weak link)" \
     || _fail "WIFI-12c: beacon-loss detector not RSSI-gated"
+  # mode D (Odoo #2112): no uplink + stuck radio. The behaviour is proven by
+  # tests/ga_tests/wifi_watchdog_offline; here only that the image carries it.
+  grep -qx 'offline_check' "$WD" 2>/dev/null \
+    && _pass "WIFI-12d: watchdog handles a stuck radio without any uplink (mode D)" \
+    || _fail "WIFI-12d: watchdog has no mode D -- a stuck radio stays offline for ever (#2112)"
 else
   _fail "WIFI-12: ga-wifi-watchdog not found in /usr/sbin/"
 fi
