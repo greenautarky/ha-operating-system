@@ -63,6 +63,7 @@ SUITES_EXCLUDED="
   wifi_probe_verdict host suite: CI lint.yml host-suites — HW-02b's fixtures
   device_run_lock host suite: CI lint.yml host-suites — the runner's one-run-per-device lock
   uplink_ladder   host suite: CI lint.yml host-suites
+  uplink_fast_switch host suite: CI lint.yml host-suites — Wi-Fi without internet to the dongle in 3 to 5 min (#2228)
   link_repair     host suite: CI lint.yml host-suites — the ladder's last rung, ga-recover, action log (#2112)
   watchdog_log    host suite: CI lint.yml host-suites — ga-watchdog-log (#2112)
   ethernet_withdraw host suite: CI lint.yml host-suites — the resident's Ethernet withdrawal guard + request bridge (#2226); on-device half is ethernet_withdraw_device

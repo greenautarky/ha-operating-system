@@ -6,18 +6,13 @@
 #
 # GA_HANDOVER_FAILOVER_LIMIT_S is the one that matters: from the moment the
 # uplink stops carrying internet to the moment the device stands on the next
-# one. Proposal 1200 s (20 min). Why that number [judgement, from code + logs]:
-#   NetworkManager probes every 600 s (50-ga.conf, interval=600) and the ladder
-#   reads NM's CACHED verdict, so the fault is invisible for 0..600 s;
-#   then 3 strikes on 3 timer ticks, one tick = 120 s timer + 15 s accuracy +
-#   the run (96..154 s measured on K10) => 3 x ~150 s; plus the switch itself
-#   (25 s bounded `connection up`, 8 s rescan) => code-allowed worst case ~19 min.
-#   Measured on K10, 2026-12-09: 7:06, 14:07, 16:18 (and no switch at all in a
-#   28 min run whose fault never reached NM's probe). 1200 s = measured worst
-#   plus ~20 %, just above the code's worst case.
-# A shorter limit needs a code change (a shorter NM interval or a forced probe
-# on the first suspicion), not a looser test.
-: "${GA_HANDOVER_FAILOVER_LIMIT_S:=1200}"
+# one. Thomas, 2026-12-11: 3 to 5 min, only after 2 min without internet.
+# 330 s = the code's worst case [calculated, not measured]: up to 135 s to the next
+# tick (120 s timer + 15 s accuracy), 135 s to the confirming tick, and about 45 s
+# for the last check, the rescan and the bounded `connection up`.
+# Before the ladder probed the Wi-Fi itself it was 1200 s (K10, 2026-12-09:
+# 7:06, 14:07, 16:18).
+: "${GA_HANDOVER_FAILOVER_LIMIT_S:=330}"
 
 # Derived or smaller limits. They follow from constants of the ladder itself and
 # are listed so a change of THAT constant shows up as a failing limit here.

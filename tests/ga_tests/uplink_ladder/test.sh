@@ -75,6 +75,8 @@ for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || e
 STUB
 chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
+# The fast way (own Wi-Fi probe, two strikes, #2228) is off here: these cases pin the
+# three-strike machinery under it. uplink_fast_switch and uplink_handover run with it on.
 run() {   # run <cached> <forced> <profiles-file> [now]
     : > "$WORK/nm.log"
     printf '%s\n' "$1" > "$WORK/cached"
@@ -92,7 +94,7 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     GA_SHARE_STAGE_DIR="$WORK/stage" \
     GA_UPLINK_PATH_PROBE="$WORK/path-probe" GA_UPLINK_PATHS_DIR="$WORK/paths" NM_CONN="${NM_CONN:-}" \
     PROBE_VERDICT="${PROBE_VERDICT:-clean}" PROBE_LOG="$WORK/probe.log" GA_UPLINK_STRIKE_GAP_S=0 PROBE_DIR="$WORK" GA_UPLINK_FAILOVER="${GA_UPLINK_FAILOVER:-1}" GA_UPLINK_HIST_DIR="$WORK/hist" GA_UPLINK_SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}" \
-    GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 \
+    GA_CURL=false GA_UPLINK_WIFI_FAST=0 GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 \
       sh "$LADDER" >/dev/null 2>&1
 }
 rescans() { grep -c "device wifi rescan" "$WORK/nm.log"; }

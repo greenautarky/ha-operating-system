@@ -192,6 +192,15 @@ PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
 METERED_RE="${GA_UPLINK_METERED_RE:-^GA-[0-9]+$}"
 PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
+# Fast failover from a Wi-Fi without internet (Odoo #2228, Thomas 2026-12-11: 3 to
+# 5 min, and only after at least 2 min without internet). See wifi_offline().
+FAST="${GA_UPLINK_WIFI_FAST:-1}"
+FAST_STRIKES="${GA_UPLINK_FAST_STRIKES:-2}"   # two ticks, 2 min apart
+FAST_MARK="$STATE.wifi-offline"    # this outage was confirmed by our own probe
+# Any HTTP answer from one of these = the internet works and only our own probe
+# host is down. Two unrelated operators the device talks to anyway.
+SECOND_OPINION="${GA_UPLINK_SECOND_OPINION:-https://api.netbird.io/ https://1.1.1.1/}"
+CURL="${GA_CURL:-curl}"
 PATHS_JSON="[]"
 FAILOVER="${GA_UPLINK_FAILOVER:-1}"
 ETH_IF="${GA_UPLINK_ETH_IF:-eth0}"
@@ -633,6 +642,39 @@ probe_now() {
     printf '%s\n' "$_r" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
     printf '%s' "$_r" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
 }
+# rc 0 when the active customer Wi-Fi carries no internet at all. NetworkManager only
+# looks every 600 s, so the ladder asks the path itself on every tick, as it already
+# does for Ethernet. Deliberately hard to satisfy, because a switch takes the device
+# off the home network for at least 10 min and uses SIM data:
+#   * not one correct answer, twice, $STRIKE_GAP_S apart (a slow Wi-Fi gives answers)
+# Costs nothing on the SIM (never on the dongle) and nothing without an alternative.
+wifi_offline() {   # ACTIVE_CONNECTION
+    [ "$FAST" = 1 ] && [ -n "$1" ] || return 1
+    printf '%s' "$1" | grep -Eq "$METERED_RE" && return 1
+    [ "$(profile_type "$1")" = 802-11-wireless ] || return 1
+    $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null \
+        | grep -vF -- "$1:" | grep -qE ':(802-11-wireless|802-3-ethernet|gsm|cdma):yes$' || return 1
+    _wd=$(default_dev); [ -n "$_wd" ] || return 1
+    [ "$(probe_now "$_wd" 1)" = clean ] && return 1
+    sleep "$STRIKE_GAP_S"
+    probe_now "$_wd" 3 >/dev/null
+    [ "$(sed -n 's/.*"ok":\([0-9]*\).*/\1/p' "$PATHS_DIR/$_wd.json" 2>/dev/null)" = 0 ]
+}
+
+# rc 0 when an unrelated host answers over the active path. NetworkManager and the path
+# probe ask the SAME GA host: if only that one is down, every device would otherwise
+# leave a working uplink for its SIM. TLS is verified, so a portal does not count.
+internet_elsewhere() {
+    _od=$(default_dev); [ -n "$_od" ] || return 1
+    for _u in $SECOND_OPINION; do
+        _c=$($CURL -s -o /dev/null --interface "$_od" --max-time 8 -w '%{http_code}' "$_u" 2>/dev/null)
+        case "$_c" in ''|000) ;; *)
+            log warning "the GA probe host does not answer over '$_od', but $_u does - the internet works, staying"
+            return 0 ;;
+        esac
+    done
+    return 1
+}
 default_dev() { $IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
 has_default() { $IP_BIN -4 route show default dev "$1" 2>/dev/null | grep -q .; }
 other_default_dev() { $IP_BIN -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | grep -vx "$ETH_IF" | head -1; }
@@ -728,6 +770,7 @@ write_status() {
 # Take a candidate up explicitly (bounded), and remember to verify it next tick.
 switch_to() {
     _prev="$1"; _cand="$2"
+    rm -f "$FAST_MARK"
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
     echo "$_prev|$_cand|$NOW" > "$SWITCH_REC"
@@ -1029,14 +1072,23 @@ main_body() {
     case "$_strikes" in ''|*[!0-9]*) _strikes=0 ;; esac
 
     _verdict=$(cached_verdict)
+    _threshold=$FAIL_THRESHOLD
+    if [ ! -f "$FAST_MARK" ] && wifi_offline "$_active"; then
+        : > "$FAST_MARK"
+        _verdict=unconfirmed    # NM has to agree below
+    fi
+    # Nothing to lose without any route: do not wait for a third strike either.
+    if [ -f "$FAST_MARK" ] || [ -z "$_active" ]; then _threshold=$FAST_STRIKES; fi
     # NM's cached verdict can still describe the rung we just left, so the tick
     # that verifies a switch asks for a fresh one (one probe per switch).
     if [ "$_verdict" != "full" ] || [ "$_had_switch" = 1 ]; then
         # Suspicion — and only here — costs one request.
         _verdict=$(forced_verdict)
+        if [ "$_verdict" != full ] && internet_elsewhere; then _verdict=full; fi
     fi
 
     if [ "$_verdict" = "full" ]; then
+        rm -f "$FAST_MARK"
         # check_switch() only runs on a failing tick, so a switch that worked would
         # leave its record behind and a later blip would be "verified" against it
         # and undone. Cleared here at once on the built-in-modem boards; on the iHost
@@ -1073,7 +1125,7 @@ main_body() {
 
     _strikes=$((_strikes + 1))
     echo "$_strikes" > "$STATE"
-    log warning "uplink '${_active:-none}' reports '$_verdict' (strike $_strikes/$FAIL_THRESHOLD)"
+    log warning "uplink '${_active:-none}' reports '$_verdict' (strike $_strikes/$_threshold)"
     write_status "${_active:-none}" "$_verdict" "$_strikes"
 
     if check_switch "$_verdict"; then
@@ -1084,7 +1136,7 @@ main_body() {
         return 0
     fi
 
-    [ "$_strikes" -ge "$FAIL_THRESHOLD" ] || return 0
+    [ "$_strikes" -ge "$_threshold" ] || return 0
     pick_spare "$_active"
     if [ -z "$SPARE" ]; then
         LAST_RUNG=true; SEARCHING=true
