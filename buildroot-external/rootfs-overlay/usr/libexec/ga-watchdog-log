@@ -1,0 +1,56 @@
+#!/bin/sh
+# ga-watchdog-log — one list of everything a host watchdog did to this device (Odoo #2112).
+#
+#   ga-watchdog-log action WATCHDOG ACTION MEDIUM REASON   prints the entry's seq
+#   ga-watchdog-log result SEQ ok|failed [DETAIL]
+#
+# MEDIUM: wifi | ethernet | modem | mesh | device
+# Call `action` BEFORE acting: the entry is on disk when the action is a reboot
+# or takes the network down. Append-only, `seq` only grows and survives reboots,
+# so a reader that missed polls sees a gap instead of nothing. Bounded to KEEP.
+# Published to /share for ga_manager through ga-share-publish.
+#
+# REASON must not name a customer's network (SSID): ga_manager forwards it.
+# Never fails the caller: a watchdog must still act when its log cannot be
+# written. Problems go to the journal at warning; the exit code is always 0.
+set -u
+DIR="${GA_WDLOG_DIR:-/mnt/data/ga-watchdog-log}"
+SHARE="${GA_WDLOG_SHARE:-/mnt/data/supervisor/share/ga-watchdog-actions.json}"
+PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
+KEEP="${GA_WDLOG_KEEP:-50}"
+TAG=ga-watchdog-log
+warn() { logger -t "$TAG" -p daemon.warning "$1" 2>/dev/null || echo "<4>$TAG: $1" >&2; }
+clean() { printf '%s' "$1" | tr -d '"\\' | tr '\000-\037' ' ' | cut -c1-"$2"; }
+word() { case "$1" in ''|*[!a-z0-9_-]*) return 1 ;; esac; }
+
+append() {   # JSON fields after seq/at
+    _seq=$(cat "$DIR/seq" 2>/dev/null); case "$_seq" in ''|*[!0-9]*) _seq=0 ;; esac
+    # a lost or damaged counter must not go backwards behind the list itself
+    _top=$(sed -n 's/^{"seq":\([0-9][0-9]*\),.*/\1/p' "$DIR/log" 2>/dev/null | tail -n 1)
+    [ "${_top:-0}" -gt "$_seq" ] && _seq=$_top
+    _seq=$((_seq + 1))
+    echo "$_seq" > "$DIR/seq.tmp" && mv -f "$DIR/seq.tmp" "$DIR/seq" || return 1
+    { cat "$DIR/log" 2>/dev/null
+      printf '{"seq":%s,"at":"%s","uptime_s":%s,%s}\n' "$_seq" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(cut -d. -f1 /proc/uptime)" "$1"
+    } | tail -n "$KEEP" > "$DIR/log.tmp" && mv -f "$DIR/log.tmp" "$DIR/log" || return 1
+    timeout 10 sync || warn "sync did not finish; entry $_seq may be lost on a power cut"
+    printf '{"schema_version":1,"entries":[%s]}\n' "$(paste -sd, "$DIR/log")" | "$PUBLISH" "$SHARE" 0644 \
+        || warn "could not publish $SHARE"
+}
+
+case "${1:-}" in
+    action) [ $# -eq 5 ] && word "$2" && word "$3" && word "$4" || { warn "bad call: $*"; exit 0; }
+        case "$4" in wifi|ethernet|modem|mesh|device) ;; *) warn "unknown medium '$4'"; exit 0 ;; esac
+        _f="\"kind\":\"action\",\"watchdog\":\"$2\",\"action\":\"$3\",\"medium\":\"$4\",\"reason\":\"$(clean "$5" 200)\"" ;;
+    result) case "${2:-}" in ''|*[!0-9]*) exit 0 ;; esac   # no seq: the action itself could not be logged
+        case "${3:-}" in ok|failed) ;; *) warn "bad call: $*"; exit 0 ;; esac
+        _f="\"kind\":\"result\",\"of\":$2,\"result\":\"$3\",\"detail\":\"$(clean "${4:-}" 200)\"" ;;
+    *) warn "usage: action WATCHDOG ACTION MEDIUM REASON | result SEQ ok|failed [DETAIL]"; exit 0 ;;
+esac
+mkdir -p "$DIR" 2>/dev/null || { warn "cannot create $DIR — '$*' is not logged"; exit 0; }
+# several watchdogs may write in the same second
+( flock -w 10 9 || { warn "log is locked — '$*' is not logged"; exit 1; }
+  append "$_f" || { warn "cannot write $DIR — '$*' is not logged"; exit 1; }
+  [ "$1" = action ] && echo "$_seq"; exit 0
+) 9> "$DIR/lock" || true
+exit 0
