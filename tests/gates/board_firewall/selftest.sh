@@ -109,7 +109,7 @@ inject() {  # <gate> <tag> [load|nonft|notmp]
   printf '#!/bin/sh\ncase "$1" in -f) echo "Error: injected load failure" >&2; exit 1 ;; list) exit 1 ;; *) exit 0 ;; esac\n' > "$d/bin/nft"
   local P="$d/bin:$PATH" x
   case "$mode" in
-    notmp) printf '#!/bin/sh\nexit 1\n' > "$d/bin/mktemp"; printf '#!/bin/sh\nexit 0\n' > "$d/bin/nft" ;;
+    notmp) printf '#!/bin/sh\nexit 1\n' > "$d/bin/mktemp"; printf '#!/bin/sh\n[ "$1" != list ]\n' > "$d/bin/nft" ;;   # nothing loaded yet
     nonft) rm -f "$d/bin/nft"; for x in sh cat rm mkdir; do ln -sf "$(command -v $x)" "$d/bin/$x"; done; P="$d/bin" ;;
   esac
   chmod +x "$d/bin/"*
