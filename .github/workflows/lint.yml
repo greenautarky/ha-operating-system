@@ -872,6 +872,16 @@ jobs:
           sh tests/ga_tests/ga_manager_guard/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
 
+      - name: Link repair - last rung of the ladder, common gate, action log (Odoo #2112)
+        # Drives the LIVE ga-uplink-ladder, ga-recover and ga-watchdog-log against
+        # one simulated device. Must act: hung Wi-Fi driver, enabled Ethernet with
+        # a dead link, connected without internet. Must not: router off, Ethernet
+        # not enabled, OS install running, more than 3 reboots in a row. Each
+        # rule's mutant goes red on its own case.
+        run: |
+          sh tests/ga_tests/watchdog_log/test.sh
+          sh tests/ga_tests/link_repair/test.sh
+
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy
         # devices cost no probe traffic, three confirmed strikes switch, the

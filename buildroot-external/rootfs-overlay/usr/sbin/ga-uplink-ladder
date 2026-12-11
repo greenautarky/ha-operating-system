@@ -219,6 +219,18 @@ NB_SOCK="${GA_NB_SOCK:-unix:///var/run/netbird.sock}"
 JQ="${GA_JQ:-jq}"
 MESH_WINDOW_S="${GA_LADDER_MESH_WINDOW_S:-900}"
 MESH_STEP_S="${GA_LADDER_MESH_STEP_S:-100}"
+# The last rung: repair the link (Odoo #2112, Thomas 2026-12-11). See last_rung().
+RECOVER="${GA_RECOVER:-/usr/libexec/ga-recover}"
+RECOVER_KEEP="${GA_RECOVER_KEEP:-/mnt/data/ga-recover}"
+UPTIME_FILE="${GA_LADDER_UPTIME:-/proc/uptime}"
+NO_ROUTE_SINCE="$STATE.noroute"    # uptime of the first tick without any default route
+NO_NET_SINCE="$STATE.nonet"        # uptime of the first tick connected, but without internet
+REPAIRED="$STATE.repaired"         # uptime of the last repair
+REPAIR_AFTER_S="${GA_LADDER_REPAIR_AFTER_S:-900}"
+REBOOT_AFTER_S="${GA_LADDER_REBOOT_AFTER_S:-600}"
+RECONNECT_AFTER_S="${GA_LADDER_RECONNECT_AFTER_S:-1800}"
+REPAIR_EVERY_S="${GA_LADDER_REPAIR_EVERY_S:-21600}"
+WIFI_IF="${GA_WIFI_IFACE:-wlan0}"
 # per-tick facts published in the status file
 SPARE=""; LAST_RUNG=false; SEARCHING=false
 LAST_RESCAN=$(cat "$RESCAN_REC" 2>/dev/null || true)
@@ -871,6 +883,105 @@ mesh_after_switch() {
     esac
 }
 
+# --- the last rung: repair the link ------------------------------------------
+# Every way out has been tried and failed. Durations use the uptime: a device
+# without a network has no trustworthy clock. ga-recover acts and holds the
+# limits; this only decides WHAT is broken.
+#
+#   no default route on any interface for REPAIR_AFTER_S
+#       Ethernet enabled, with carrier  -> link down/up
+#       Wi-Fi radio stuck               -> driver reload, then connect
+#       still nothing REBOOT_AFTER_S later, radio still stuck -> reboot
+#   connected without internet for RECONNECT_AFTER_S, no other way out
+#       -> re-activate that one connection, nothing harder: the fault is most
+#          likely behind the router, and residents can still use the device
+#
+# One round, then again every REPAIR_EVERY_S while the outage lasts. The modem
+# has its own recovery (sim_missing_recover, modem_gone_recover).
+up_s() { _u=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null); case "$_u" in ''|*[!0-9]*) echo 0 ;; *) echo "$_u" ;; esac; }
+# age_of FILE: seconds since the mark in FILE; starts the mark when there is none
+age_of() {
+    _m=$(cat "$1" 2>/dev/null); case "$_m" in ''|*[!0-9]*) _m="" ;; esac
+    if [ -z "$_m" ] || [ "$_m" -gt "$UP" ]; then echo "$UP" > "$1"; _m=$UP; fi
+    echo $((UP - _m))
+}
+any_default() { { $IP_BIN -4 route show default; $IP_BIN -6 route show default; } 2>/dev/null | grep -q '^default'; }
+
+# The Wi-Fi profile to connect: in range, may autoconnect, highest priority, then
+# most recently used. By UUID: devices carry dozens of profiles with one name.
+# Prints nothing when no known network is in range.
+best_wifi_uuid() {
+    _scan=$($NMCLI -e no -t -f SSID device wifi list --rescan no 2>/dev/null)
+    $NMCLI -t -f UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY,TIMESTAMP connection show 2>/dev/null \
+        | while IFS=: read -r _u _t _a _p _ts; do
+            [ "$_t" = 802-11-wireless ] && [ "$_a" = yes ] || continue
+            _s=$($NMCLI -e no -g 802-11-wireless.ssid connection show uuid "$_u" 2>/dev/null </dev/null)
+            [ -n "$_s" ] && printf '%s\n' "$_scan" | grep -Fqx -e "$_s" || continue
+            printf '%s %s %s\n' "${_p:-0}" "${_ts:-0}" "$_u"
+        done | sort -k1,1nr -k2,2nr | sed -n '1s/.* //p'
+}
+
+# stuck | absent (others are heard, ours is not: the router is off) | none (no
+# Wi-Fi profile) | off | unknown (nmcli failed: no verdict, no action)
+radio_verdict() {
+    [ "$($NMCLI -t -f WIFI radio 2>/dev/null)" = enabled ] || { echo off; return; }
+    $NMCLI -t -f TYPE,AUTOCONNECT connection show 2>/dev/null | grep -qx '802-11-wireless:yes' || { echo none; return; }
+    [ -d "$SYS_NET/$WIFI_IF" ] || { echo stuck; return; }
+    _aps=$($NMCLI -t -f BSSID device wifi list --rescan no 2>/dev/null) || { echo unknown; return; }
+    [ -n "$_aps" ] || { echo stuck; return; }          # hears nothing at all
+    if [ -n "$(best_wifi_uuid)" ]; then echo stuck; else echo absent; fi
+}
+
+last_rung() {   # VERDICT
+    UP=$(up_s)
+    if any_default; then
+        rm -f "$NO_ROUTE_SINCE"
+        case "$1" in limited|none|portal) ;; *) rm -f "$NO_NET_SINCE"; return 0 ;; esac
+        [ "$(age_of "$NO_NET_SINCE")" -ge "$RECONNECT_AFTER_S" ] && [ -z "$SPARE" ] || return 0
+        [ ! -f "$REPAIRED" ] || [ "$(age_of "$REPAIRED")" -ge "$REPAIR_EVERY_S" ] || return 0
+        _dev=$(default_dev); [ -n "$_dev" ] || return 0
+        _uuid=$($NMCLI -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$_dev" '$2==d {print $1; exit}')
+        [ -n "$_uuid" ] || return 0
+        echo "$UP" > "$REPAIRED"
+        "$RECOVER" act uplink-ladder reconnect "connected on $_dev, no internet for $(age_of "$NO_NET_SINCE")s, no other uplink" "$_uuid"
+        return 0
+    fi
+    rm -f "$NO_NET_SINCE"
+    _off=$(age_of "$NO_ROUTE_SINCE")
+    [ "$_off" -ge "$REPAIR_AFTER_S" ] || return 0
+    _round=repair
+    if [ -f "$REPAIRED" ] && [ "$(age_of "$REPAIRED")" -lt "$REPAIR_EVERY_S" ]; then
+        [ "$(age_of "$REPAIRED")" -ge "$REBOOT_AFTER_S" ] || return 0
+        _round=reboot
+    fi
+    rescan_wait
+    _radio=$(radio_verdict)
+    if [ "$_round" = reboot ]; then
+        [ "$_radio" = stuck ] || return 0
+        "$RECOVER" act uplink-ladder reboot "no uplink for ${_off}s, the Wi-Fi driver reload did not help"
+        return 0
+    fi
+    _eth=$($NMCLI -t -f UUID,TYPE,AUTOCONNECT connection show 2>/dev/null | awk -F: '$2=="802-3-ethernet" && $3=="yes" {print $1; exit}')
+    if [ -n "$_eth" ] && [ "$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)" = 1 ]; then
+        echo "$UP" > "$REPAIRED"
+        "$RECOVER" act uplink-ladder eth-relink "no uplink for ${_off}s, cable connected" "$_eth"
+        ! any_default || return 0
+    fi
+    if [ "$_radio" = stuck ]; then
+        echo "$UP" > "$REPAIRED"
+        "$RECOVER" act uplink-ladder wifi-driver "no uplink for ${_off}s, Wi-Fi does not connect" "$(best_wifi_uuid)"
+    else
+        log notice "no uplink for ${_off}s, Wi-Fi verdict '$_radio' - nothing to repair on this device"
+    fi
+}
+# Healthy again: closes the open log entry and lets ga-recover forget old reboots.
+last_rung_healthy() {
+    rm -f "$NO_ROUTE_SINCE" "$NO_NET_SINCE" "$REPAIRED"
+    if [ -f "$RECOVER_KEEP/pending.uplink-ladder" ] || [ -f "${RECOVER_KEEP%/*}/.ga-wifi-recover-reboots" ]; then
+        "$RECOVER" recovered uplink-ladder
+    fi
+}
+
 main() {
     observe_start
     main_body "$@"
@@ -945,6 +1056,7 @@ main_body() {
         fi
         [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
+        last_rung_healthy
         rm -f "$RET_PENDING"
         if [ "$_had_switch" = 0 ] && return_check "$_active"; then
             write_status "switching" "$_verdict" 0
@@ -977,14 +1089,18 @@ main_body() {
             log warning "'$_active' is the LAST uplink ('$_verdict') — keeping it, but OFFLINE searching continues every tick. Parking it would take the device off the network entirely."
         fi
         write_status "${_active:-none}" "$_verdict" "$_strikes"
+        last_rung "$_verdict"
         return 0
     fi
+    # A candidate exists but none has brought a route for long: the radio may hear
+    # the network and still not connect. Try the candidate first, then repair.
     SW_VERDICT="$_verdict"; SW_REASON="'${_active:-none}' not full after $_strikes checks ($_verdict)"
     if [ -z "$_active" ]; then
         SW_REASON="no default route; bringing up '$SPARE'"
         switch_to "" "$SPARE"
         echo 0 > "$STATE"
         write_status "switching" "$_verdict" 0
+        any_default || last_rung "$_verdict"
         return 0
     fi
     if is_modem_profile "$SPARE"; then

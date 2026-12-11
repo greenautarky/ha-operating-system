@@ -1104,6 +1104,20 @@ else
   _fail "WIFI-14c: WiFi-health surface (/share/ga-wifi-health.json) missing"
 fi
 
+# WIFI-15: hard link actions go through ga-recover only (Odoo #2112); behaviour: tests/ga_tests/link_repair
+for _f in ga-recover ga-watchdog-log; do
+  [[ -x "${TARGET}/usr/libexec/$_f" ]] \
+    && _pass "WIFI-15: $_f installed and executable" \
+    || _fail "WIFI-15: /usr/libexec/$_f missing or not executable -- the watchdogs cannot repair or log"
+done
+for _f in ga-uplink-ladder ga-wifi-watchdog; do
+  if grep -vE '^[[:space:]]*#' "${TARGET}/usr/sbin/$_f" 2>/dev/null | grep -qE 'rmmod|modprobe|systemctl reboot'; then
+    _fail "WIFI-15: $_f reloads a driver or reboots by itself -- must go through ga-recover"
+  else
+    _pass "WIFI-15: $_f takes no hard action of its own"
+  fi
+done
+
 # --- HAOS Overlay Safety Checks ---
 # HAOS bind-mounts /mnt/overlay/etc/{hosts,hostname,systemd/timesyncd.conf,...}
 # over the rootfs. Any file placed in these paths at build time will be INVISIBLE
