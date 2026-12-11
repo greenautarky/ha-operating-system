@@ -16,7 +16,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 - **Why it was slow:** for Wi-Fi the ladder relied on NetworkManager, which checks every 600 s, and then needed three strikes. Ethernet already had its own check every 2 min.
 - **Now:** the ladder also probes the active customer Wi-Fi on every tick. It switches when the Wi-Fi gave no correct answer on two ticks 2 min apart, and NetworkManager agrees. With no connection at all it tries the next way after two ticks instead of three.
-- **No switch** for dropouts under 2 min, for a slow Wi-Fi that still answers, or when only our own probe host is down.
+- **No switch** for dropouts under 2 min, for a slow Wi-Fi that gives answers, or when only our own probe host is down.
 - **Also fixed for the old, slow way:** NetworkManager and the path probe ask the same GA host. If only that host was down, every device with a dongle would have left a working uplink. The ladder now asks two unrelated hosts (`api.netbird.io`, `1.1.1.1`) before it counts a strike.
 - **No extra data on the SIM:** nothing is added while the dongle carries the device, and no extra probes run without an alternative. The rules for going back are unchanged. Off switch: `GA_UPLINK_WIFI_FAST=0`.
 - Tests: `tests/ga_tests/uplink_fast_switch` (FS-01..14). Times are calculated from the code, not yet measured on a device.

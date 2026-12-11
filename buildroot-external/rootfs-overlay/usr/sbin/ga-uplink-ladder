@@ -646,7 +646,7 @@ probe_now() {
 # looks every 600 s, so the ladder asks the path itself on every tick, as it already
 # does for Ethernet. Deliberately hard to satisfy, because a switch takes the device
 # off the home network for at least 10 min and uses SIM data:
-#   * not one correct answer, twice, $STRIKE_GAP_S apart (a slow Wi-Fi still answers)
+#   * not one correct answer, twice, $STRIKE_GAP_S apart (a slow Wi-Fi gives answers)
 # Costs nothing on the SIM (never on the dongle) and nothing without an alternative.
 wifi_offline() {   # ACTIVE_CONNECTION
     [ "$FAST" = 1 ] && [ -n "$1" ] || return 1

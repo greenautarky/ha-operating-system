@@ -43,7 +43,7 @@ chk "FS-12 90 s dropouts every 5 min for an hour: no switch" '[ -z "$(switched)"
 online 4; go 20; i=0; while [ $i -lt 20 ]; do wifi dead; go 6; wifi ok; go 6; i=$((i+1)); done; sw=$(n up:u-stick)
 chk "FS-13 20 outages of 6 min in 4 h: at most 2 switches to the dongle per hour (was: $sw in 4 h)" '[ "$sw" -ge 1 ] && [ "$sw" -le 8 ]'
 online 4; go 20; wifi slow; go 120
-chk "FS-04 a slow Wi-Fi that still answers: no switch" '[ -z "$(switched)" ]'
+chk "FS-04 a slow Wi-Fi that gives answers: no switch" '[ -z "$(switched)" ]'
 online 4; : > "$S/others_ok"; go 20; wifi dead; go 120
 chk "FS-05 only our own probe host is down (NM then says limited too): nobody switches" '[ -z "$(switched)" ]'
 online 4; go 20; wifi slow; echo limited > "$S/internet"; go 20; t=$(switched)
