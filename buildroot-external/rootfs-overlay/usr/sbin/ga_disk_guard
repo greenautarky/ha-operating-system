@@ -14,6 +14,17 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin
 #       which causes the script to abort thinking it cannot determine free space.
 MONITOR_PATHS="/mnt/data /mnt/data/docker"
 
+# NOTE: Do NOT include /tmp either - it is far smaller than SOFT_FREE_MIB, so every
+#       run would clean up and vacuum the journal. It has its own limits below.
+
+# /tmp (Odoo #2112). runc writes its exec file there: a full /tmp fails every
+# container health check, and the Supervisor then restarts healthy add-ons
+# (K181, 2026-12-11: one forgotten 15 MB file, Zigbee2MQTT restarted every 5 min).
+TMP_DIR=/tmp
+TMP_WARN_PCT=70         # from here: report
+TMP_CRIT_PCT=90         # from here: delete old files that nobody uses, largest first
+TMP_MIN_AGE_MIN=60      # never younger than this
+
 # Thresholds (MiB) - conservative defaults for embedded
 SOFT_FREE_MIB=300       # below -> soft cleanup
 HARD_FREE_MIB=120       # below -> hard cleanup
@@ -201,8 +212,63 @@ EOF
   echo "$actions"
 }
 
+# ---- /tmp -------------------------------------------------------------------
+tmp_used_pct() { df -Pk "$TMP_DIR" 2>/dev/null | awk 'NR==2 && ($3+$4)>0 {printf "%d\n", ($3*100+$3+$4-1)/($3+$4)}'; }
+
+# rc 0 when a process has the file open or mapped (a mapped file needs no descriptor)
+tmp_in_use() {
+  _id=$(stat -c '%d:%i' "$1" 2>/dev/null) || return 0      # cannot tell: leave it alone
+  printf '%s\n' "$TMP_OPEN" | grep -qxF "$_id" && return 0
+  cat /proc/[0-9]*/maps 2>/dev/null | grep -qF " $1"
+}
+
+# Prints "<bytes> <mtime> <path>" of deletable files, largest first. Regular files
+# only, so sockets, directories and links stay; other services' private
+# directories and lost+found are not entered.
+tmp_candidates() {
+  find "$TMP_DIR" -xdev \( -path "$TMP_DIR/systemd-private-*" -o -path "$TMP_DIR/lost+found" \) -prune \
+    -o -type f -mmin +"$TMP_MIN_AGE_MIN" -exec stat -c '%s %Y %n' {} \; 2>/dev/null | sort -rn
+}
+
+tmp_guard() {
+  pct=$(tmp_used_pct)
+  [ -n "$pct" ] || { echo "<4>ga_disk_guard: cannot read the usage of $TMP_DIR"; return 0; }
+  prev=$(cat "$STATE_DIR/tmp_phase" 2>/dev/null || echo ok)
+  if [ "$pct" -lt "$TMP_WARN_PCT" ]; then
+    phase=ok
+    [ "$prev" = ok ] || echo "<4>ga_disk_guard: $TMP_DIR is fine again: ${pct}% used"
+  elif [ "$pct" -lt "$TMP_CRIT_PCT" ]; then
+    phase=warn
+    # once per episode, not every 5 minutes
+    [ "$prev" = warn ] || echo "<4>ga_disk_guard: $TMP_DIR is ${pct}% full"
+  else
+    phase=crit
+    echo "<3>ga_disk_guard: $TMP_DIR is ${pct}% full - container health checks fail when it is full"
+    TMP_OPEN=$(stat -L -c '%d:%i' /proc/[0-9]*/fd/* 2>/dev/null | sort -u || true)
+    list=$(tmp_candidates)
+    while read -r bytes mtime path; do
+      [ -n "${path:-}" ] || continue
+      [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
+      if tmp_in_use "$path"; then continue; fi
+      if rm -f -- "$path" 2>/dev/null; then
+        echo "<4>ga_disk_guard: deleted $path ($((bytes / 1024)) KB, $(( ($(date +%s) - mtime) / 60 )) min old)"
+      fi
+    done <<EOF
+$list
+EOF
+    pct=$(tmp_used_pct)
+    if [ "$pct" -ge "$TMP_CRIT_PCT" ]; then
+      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use or younger than $TMP_MIN_AGE_MIN min - not deleting more"
+    elif [ "$pct" -ge "$TMP_WARN_PCT" ]; then phase=warn
+    else phase=ok; echo "<4>ga_disk_guard: $TMP_DIR is fine again: ${pct}% used"; fi
+  fi
+  mkdir -p "$STATE_DIR"; echo "$phase" > "$STATE_DIR/tmp_phase"
+}
+
 main() {
   acquire_lock
+  # Own limits, own cleanup; a problem here must not stop the guard for /mnt/data.
+  tmp_guard || echo "<4>ga_disk_guard: the $TMP_DIR check failed"
 
   set -- $(worst_fs)
   before="$1"
