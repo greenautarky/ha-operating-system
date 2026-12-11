@@ -23,7 +23,9 @@ MONITOR_PATHS="/mnt/data /mnt/data/docker"
 TMP_DIR=/tmp
 TMP_WARN_PCT=70         # from here: report
 TMP_CRIT_PCT=90         # from here: delete old files that nobody uses, largest first
-TMP_MIN_AGE_MIN=60      # never younger than this
+TMP_MIN_AGE_MIN=60      # never younger than this ...
+TMP_FULL_PCT=98         # ... but when nothing fits any more, every minute counts:
+TMP_FULL_AGE_MIN=10     # then files from this age on (Thomas, 2026-12-11)
 
 # Thresholds (MiB) - conservative defaults for embedded
 SOFT_FREE_MIB=300       # below -> soft cleanup
@@ -62,6 +64,7 @@ JOURNALD_VACUUM_HARD="80M"
 
 # Optional: emit state for debugging/HA visibility (host-side)
 STATE_DIR="/run/ga_disk_guard"
+WDLOG=/usr/libexec/ga-watchdog-log
 STATE_FILE="$STATE_DIR/state.json"
 
 # Lock to avoid concurrent runs
@@ -225,9 +228,18 @@ tmp_in_use() {
 # Prints "<bytes> <mtime> <path>" of deletable files, largest first. Regular files
 # only, so sockets, directories and links stay; other services' private
 # directories and lost+found are not entered.
-tmp_candidates() {
+tmp_candidates() {   # MIN_AGE_MIN
   find "$TMP_DIR" -xdev \( -path "$TMP_DIR/systemd-private-*" -o -path "$TMP_DIR/lost+found" \) -prune \
-    -o -type f -mmin +"$TMP_MIN_AGE_MIN" -exec stat -c '%s %Y %n' {} \; 2>/dev/null | sort -rn
+    -o -type f -mmin +"$1" -exec stat -c '%s %Y %n' {} \; 2>/dev/null | sort -rn
+}
+
+# One entry in the common watchdog log, which ga_manager reads (Odoo #2112). Only when
+# something was deleted: the fill level itself is reported by ga-host-stats.
+tmp_report() {   # BEFORE AFTER DELETED BIGGEST
+  if [ "$3" -eq 0 ] || [ ! -x "$WDLOG" ]; then return 0; fi
+  _id=$(timeout 20 "$WDLOG" action disk-guard tmp-cleanup device "$TMP_DIR was $1% full; deleted $3 file(s), biggest $4" 2>/dev/null | head -n 1)
+  if [ "$2" -lt "$TMP_CRIT_PCT" ]; then _r=ok; else _r=failed; fi
+  timeout 20 "$WDLOG" result "$_id" "$_r" "now $2% full" >/dev/null 2>&1 || true
 }
 
 tmp_guard() {
@@ -245,22 +257,28 @@ tmp_guard() {
     phase=crit
     echo "<3>ga_disk_guard: $TMP_DIR is ${pct}% full - container health checks fail when it is full"
     TMP_OPEN=$(stat -L -c '%d:%i' /proc/[0-9]*/fd/* 2>/dev/null | sort -u || true)
-    list=$(tmp_candidates)
+    min_age=$TMP_MIN_AGE_MIN
+    if [ "$pct" -ge "$TMP_FULL_PCT" ]; then min_age=$TMP_FULL_AGE_MIN; fi
+    list=$(tmp_candidates "$min_age")
+    before=$pct; deleted=0; biggest=""
     while read -r bytes mtime path; do
       [ -n "${path:-}" ] || continue
       [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
       if tmp_in_use "$path"; then continue; fi
       if rm -f -- "$path" 2>/dev/null; then
-        echo "<4>ga_disk_guard: deleted $path ($((bytes / 1024)) KB, $(( ($(date +%s) - mtime) / 60 )) min old)"
+        what="$path ($((bytes / 1024)) KB, $(( ($(date +%s) - mtime) / 60 )) min old)"
+        echo "<4>ga_disk_guard: deleted $what"
+        deleted=$((deleted + 1)); [ -n "$biggest" ] || biggest=$what
       fi
     done <<EOF
 $list
 EOF
     pct=$(tmp_used_pct)
     if [ "$pct" -ge "$TMP_CRIT_PCT" ]; then
-      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use or younger than $TMP_MIN_AGE_MIN min - not deleting more"
+      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use or younger than $min_age min - not deleting more"
     elif [ "$pct" -ge "$TMP_WARN_PCT" ]; then phase=warn
     else phase=ok; echo "<4>ga_disk_guard: $TMP_DIR is fine again: ${pct}% used"; fi
+    tmp_report "$before" "$pct" "$deleted" "$biggest"
   fi
   mkdir -p "$STATE_DIR"; echo "$phase" > "$STATE_DIR/tmp_phase"
 }

@@ -160,7 +160,8 @@ if ! command -v nft >/dev/null 2>&1; then
 fi
 
 # --- build ruleset ---------------------------------------------------------
-RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
+# In /run, not in /tmp: /tmp is small and anybody's (Odoo #2112).
+RULES="$(umask 077; mktemp "${TMPDIR:-/run}/ga-firewall.XXXXXX")" || {
 	log_err "mktemp failed — firewall NOT active, device is UNFILTERED (fail-open)"; write_status false tmp-failed false; exit 0
 }
 
@@ -208,16 +209,21 @@ RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
 	echo "}"
 } > "$RULES"
 
-# Atomic load. On failure, delete the table so we never leave a half-applied
-# ruleset that could lock the device out.
+# Check first, then replace: a ruleset that does not parse must not cost us the
+# one that is loaded. `nft -f` is atomic, so nothing half-applied can remain.
+if ! ERR="$(nft -c -f "$RULES" 2>&1)" && nft list table $TABLE >/dev/null 2>&1; then
+	log_err "new ruleset does not load - KEEPING the active one: $ERR"
+	rm -f "$RULES"
+	exit 0
+fi
 flush_table
-if nft -f "$RULES" 2>/tmp/ga-firewall.err; then
+if ERR="$(nft -f "$RULES" 2>&1)"; then
 	log "active (allowlist) — LAN open: tcp $HOST_ALLOW_TCP (host), tcp $CONTAINER_ALLOW_TCP (container)"
 	write_status true default true
 else
-	log_err "nft load FAILED — firewall NOT active, device is UNFILTERED (fail-open): $(cat /tmp/ga-firewall.err 2>/dev/null)"
+	log_err "nft load FAILED — firewall NOT active, device is UNFILTERED (fail-open): $ERR"
 	flush_table
 	write_status false load-failed false
 fi
-rm -f "$RULES" /tmp/ga-firewall.err
+rm -f "$RULES"
 exit 0

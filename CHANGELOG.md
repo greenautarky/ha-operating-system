@@ -15,10 +15,13 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 ## Unreleased (feat/1.6-haos18): /tmp is watched, cleaned up and larger (Odoo #2112)
 
 - **Why:** on K181 (2026-12-11) one forgotten 15 MB file filled `/tmp`. runc writes there, so every container health check failed and the Supervisor restarted Zigbee2MQTT every 5 minutes. `ga_disk_guard` only looked at `/mnt/data`.
-- **`ga_disk_guard`:** own limits for `/tmp`. From 70 % it reports once; from 90 % it deletes regular files older than 1 h that no process has open or mapped, largest first, until it is below 70 %. Each deleted file is logged with name, size and age. It never touches `systemd-private-*`, `lost+found`, sockets or the journal, and never restarts anything.
+- **`ga_disk_guard`:** own limits for `/tmp`. From 70 % it reports once; from 90 % it deletes regular files older than 1 h (10 min when nothing fits any more) that no process has open or mapped, largest first, until it is below 70 %. Each deleted file is logged with name, size and age. It never touches `systemd-private-*`, `lost+found`, sockets or the journal, and never restarts anything.
+- **Docker and containerd have their own temp directory** (`TMPDIR=/run/ga-docker-tmp`), so a full `/tmp` no longer stops containers from starting. The GA scripts that used `/tmp` use `/run` now.
+- **`ga-firewall-gate`** checks a new ruleset before it replaces the active one; if it does not load, the active one stays.
+- **Reported:** a cleanup is one entry in the common watchdog log (`ga-watchdog-log`), which ga_manager reads.
 - **`ga-host-stats`:** new field `tmp` with the usage and the biggest file, for ga_manager's check `system.tmp`.
 - **`/tmp` is 64 MB instead of 16 MB**, through a drop-in for `zram-tmp.service`, no upstream patch. zram uses memory only for what is written.
-- Tests: `tests/ga_tests/disk_guard_tmp` (DGT-01..30). Not yet run on a device.
+- Tests: `tests/ga_tests/disk_guard_tmp` (DGT-01..34). The guard was proven on K10 (2026-12-11); the rest not yet on a device.
 
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 

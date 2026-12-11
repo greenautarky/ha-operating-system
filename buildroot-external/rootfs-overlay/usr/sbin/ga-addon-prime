@@ -97,7 +97,7 @@ detect_apps_cmd() {
 
 # run_ha <ha args...> — runs `ha` in hassio_cli. Sets RUN_RC, RUN_OUT (stdout)
 # and RUN_ERR (stderr without the deprecation notice). Never trips set -e.
-RUN_ERRF="${TMPDIR:-/tmp}/ga-addon-prime.$$.err"
+RUN_ERRF="${TMPDIR:-/run}/ga-addon-prime.$$.err"
 trap 'rm -f "$RUN_ERRF"' EXIT
 run_ha() {
     set +e

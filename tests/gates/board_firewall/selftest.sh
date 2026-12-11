@@ -10,6 +10,7 @@
 #              exist (no per-board copy); iHost ruleset unchanged by the board file mechanism.
 # Zero cases = FAIL. Offline, needs haos/ checked out.
 set -u
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 # shellcheck source=../../../scripts/lib/tree-paths.sh
 . "$ROOT/scripts/lib/tree-paths.sh"

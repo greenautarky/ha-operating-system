@@ -32,7 +32,7 @@ TAG=ga-telegraf-override-check
 
 err() { echo "<3>$TAG: $*"; }
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/ga-tg-ovr.XXXXXX") || { err "cannot create a scratch dir -- $OVR NOT checked"; exit 0; }
+tmp=$(mktemp -d "${TMPDIR:-/run}/ga-tg-ovr.XXXXXX") || { err "cannot create a scratch dir -- $OVR NOT checked"; exit 0; }
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/buffer"
 sed -E "s|^([[:space:]]*buffer_directory[[:space:]]*=).*|\1 \"$tmp/buffer\"|" "$OVR" > "$tmp/check.conf" \
