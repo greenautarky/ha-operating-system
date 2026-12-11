@@ -881,6 +881,8 @@ jobs:
         run: |
           sh tests/ga_tests/wifi_watchdog_offline/test.sh
           GA_T_BUSYBOX=1 sh tests/ga_tests/wifi_watchdog_offline/test.sh
+          # both live scripts (mode D + uplink ladder) on one stub NetworkManager
+          sh tests/ga_tests/wifi_watchdog_offline/with_ladder.sh
 
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy
