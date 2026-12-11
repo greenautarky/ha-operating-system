@@ -60,14 +60,16 @@ ok "M2a a ladder that does nothing: failover to the dongle FAILS (HO-S1a)" 'red 
 ok "M2b ...and to Wi-Fi B (HO-S3a)" 'red HO-S3a'
 ho 'HO-S1' GA_SIM_EXTRA="GA_LADDER_RETURN=0"
 ok "M3 return switched off: HO-S1d FAILS, HO-S1a stays green" 'red HO-S1d && green HO-S1a'
-ho 'HO-C1' GA_SIM_EXTRA="GA_LADDER_FAILS=1"
+ho 'HO-C1' GA_SIM_EXTRA="GA_LADDER_FAILS=1 GA_UPLINK_FAST_STRIKES=1"
 ok "M4 one strike switches: the short-drop counter-test FAILS (HO-C1a)" 'red HO-C1a' "$(grep 'HO-C1' "$T/out" | head -2)"
 ho 'HO-C4' GA_SIM_EXTRA="GA_LADDER_RETURN_TICKS=1 GA_LADDER_RETURN_GAP_S=0 GA_LADDER_RETURN_DWELL_S=0 GA_LADDER_TRIED_COOLDOWN_S=0"
 ok "M5 no return guards: the dead-better-network counter-test FAILS (HO-C4a)" 'red HO-C4a' "$(grep 'HO-C4' "$T/out" | head -2)"
 ho 'HO-S4' GA_SIM_EXTRA="GA_UPLINK_FAILOVER=0"
 ok "M6 Ethernet failover off: HO-S4a FAILS" 'red HO-S4a'
-ho 'HO-S1' GA_HANDOVER_FAILOVER_LIMIT_S=300
-ok "M7 a 300 s limit: the failover checks FAIL (HO-S1a and the worst phase HO-S1w)" 'red HO-S1a && red HO-S1w'
+ho 'HO-S1' GA_HANDOVER_FAILOVER_LIMIT_S=200
+ok "M7 a 200 s limit: the failover checks FAIL (HO-S1a and the worst phase HO-S1w)" 'red HO-S1a && red HO-S1w'
+ho 'HO-S1' GA_SIM_EXTRA="GA_UPLINK_WIFI_FAST=0"
+ok "M8 without the ladder's own Wi-Fi probe (#2228) the 330 s limit FAILS in the worst phase (HO-S1w)" 'red HO-S1w'
 
 echo "--- B: the check library ---"
 . "$HERE/checks.sh"

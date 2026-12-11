@@ -90,7 +90,10 @@ STUB
 . "$W/lib.sh"
 for i; do
   v=$(path_verdict "$i")
-  printf '{"iface":"%s","verdict":"%s","ok":0,"of":3,"ms_median":null,"reason":"sim"}\n' "$i" "$v"
+  # correct answers: a slow path (forced by a scenario) still gives some, a path
+  # without internet or behind a portal gives none
+  case "$v" in clean) k=3 ;; unclean) if [ -f "$W/probe.$i" ]; then k=2; else k=0; fi ;; *) k=0 ;; esac
+  printf '{"iface":"%s","verdict":"%s","ok":%s,"of":3,"ms_median":null,"reason":"sim"}\n' "$i" "$v" "$k"
 done
 STUB
     cat > "$_d/netbird" <<'STUB'
@@ -227,7 +230,7 @@ world_env() {   # the environment the ladder runs with (every path moved into $W
     GA_LADDER_STATE="$W/run/state" GA_LADDER_BOOT_MARK="$W/run/booted" GA_LADDER_PARK_DIR="$W/run/parked" \
     GA_LADDER_TRIED_DIR="$W/run/tried" GA_LADDER_STATUS="$W/status.json" GA_SHARE_PUBLISH="$PUBLISH_BIN" \
     GA_SHARE_STAGE_DIR="$W/stage" GA_UPLINK_HIST_DIR="$W/hist" GA_LADDER_SYS_NET="$W/sys" \
-    GA_BOARD_CONF="$W/no-board.conf" GA_LADDER_RESCAN_WAIT_S=0 GA_UPLINK_STRIKE_GAP_S=0 \
+    GA_CURL=false GA_BOARD_CONF="$W/no-board.conf" GA_LADDER_RESCAN_WAIT_S=0 GA_UPLINK_STRIKE_GAP_S=0 \
     GA_LADDER_NOW="$(cat "$W/now")" "$@"
 }
 
