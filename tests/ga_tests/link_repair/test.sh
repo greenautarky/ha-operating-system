@@ -124,6 +124,9 @@ chk "LR-02 logged: what was done and that it helped" '[ "$(log)" = "1 uplink-lad
 new; : > "$S/reboot_heals"; run 120
 chk "LR-03 the reload does not help: one reboot, then online" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 1 ] && [ -s "$S/route" ]'
 chk "LR-04 the reboot is logged before it happens, its result after it" '[ "$(log)" = "1 uplink-ladder wifi-driver wifi;2 of 1 failed;3 uplink-ladder reboot device;4 of 3 ok" ]'
+new; : > "$S/reload_heals"; run 26; rm "$S/reload_heals" "$S/radio_ok"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 44
+chk "LR-13 stuck again soon after a repair: the reload waits its 30 min, and no reboot without it" '[ "$(n RELOAD)" = 2 ] && [ "$(n REBOOT)" = 1 ] && [ "$(grep -E "RELOAD|REBOOT" "$S/ev" | cut -d: -f2 | tr "\n" " ")" = "RELOAD RELOAD REBOOT " ]'
+chk "LR-14 ... and waiting is said once, not on every tick" '[ "$(grep -c "wifi-driver held" "$S/out")" = 1 ]'
 new; : > "$S/radio_ok"; run 60
 chk "LR-05 the ladder can connect by itself: no repair" '[ "$(n "RELOAD|REBOOT|link:")" = 0 ] && [ -s "$S/route" ]'
 new; run 8640 10
@@ -182,5 +185,5 @@ new; : > "$S/radio_ok"; echo "default dev wlan0 scope link" > "$S/route"; echo u
 chk "LR-47 a healthy day: no action, no log entry" '[ "$(n "RELOAD|REBOOT|link:|up:|modify")" = 0 ] && [ ! -e "$S/data/wdlog" ]'
 
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -eq 29 ] || { echo "FAIL: expected 29 checks"; exit 1; }
+[ $((pass+fail)) -eq 31 ] || { echo "FAIL: expected 31 checks"; exit 1; }
 [ "$fail" = 0 ]

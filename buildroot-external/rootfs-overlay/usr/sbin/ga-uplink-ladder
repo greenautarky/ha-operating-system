@@ -932,6 +932,14 @@ radio_verdict() {
     if [ -n "$(best_wifi_uuid)" ]; then echo stuck; else echo absent; fi
 }
 
+# A held action (exit 3) was not done, so it must not count: K10, 2026-12-11, second
+# outage 25 min after the first: the reload was held, and the reboot came without it.
+repair() {   # ACTION REASON [UUID]
+    "$RECOVER" act uplink-ladder "$@"; _rr=$?
+    [ "$_rr" -eq 3 ] || echo "$UP" > "$REPAIRED"
+    return "$_rr"
+}
+
 last_rung() {   # VERDICT
     UP=$(up_s)
     if any_default; then
@@ -942,8 +950,7 @@ last_rung() {   # VERDICT
         _dev=$(default_dev); [ -n "$_dev" ] || return 0
         _uuid=$($NMCLI -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$_dev" '$2==d {print $1; exit}')
         [ -n "$_uuid" ] || return 0
-        echo "$UP" > "$REPAIRED"
-        "$RECOVER" act uplink-ladder reconnect "connected on $_dev, no internet for $(age_of "$NO_NET_SINCE")s, no other uplink" "$_uuid"
+        repair reconnect "connected on $_dev, no internet for $(age_of "$NO_NET_SINCE")s, no other uplink" "$_uuid"
         return 0
     fi
     rm -f "$NO_NET_SINCE"
@@ -963,13 +970,11 @@ last_rung() {   # VERDICT
     fi
     _eth=$($NMCLI -t -f UUID,TYPE,AUTOCONNECT connection show 2>/dev/null | awk -F: '$2=="802-3-ethernet" && $3=="yes" {print $1; exit}')
     if [ -n "$_eth" ] && [ "$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)" = 1 ]; then
-        echo "$UP" > "$REPAIRED"
-        "$RECOVER" act uplink-ladder eth-relink "no uplink for ${_off}s, cable connected" "$_eth"
+        repair eth-relink "no uplink for ${_off}s, cable connected" "$_eth"
         ! any_default || return 0
     fi
     if [ "$_radio" = stuck ]; then
-        echo "$UP" > "$REPAIRED"
-        "$RECOVER" act uplink-ladder wifi-driver "no uplink for ${_off}s, Wi-Fi does not connect" "$(best_wifi_uuid)"
+        repair wifi-driver "no uplink for ${_off}s, Wi-Fi does not connect" "$(best_wifi_uuid)"
     else
         log notice "no uplink for ${_off}s, Wi-Fi verdict '$_radio' - nothing to repair on this device"
     fi
