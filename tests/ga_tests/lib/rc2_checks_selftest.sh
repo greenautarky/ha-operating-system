@@ -53,8 +53,8 @@ sed '0,/policy accept;/s//policy drop;/' "$N" > "$W/pol.txt"
 no  "MUST-FLAG a chain with policy drop"           sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/pol.txt'"
 sed 's/counter name "routed_total"/counter name "routed_total" jump other/' "$N" > "$W/jmp.txt"
 no  "MUST-FLAG a jump"                             sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/jmp.txt'"
-sed 's/iifname "wt0" counter packets 286 bytes 20187 accept/iifname "wt0" counter packets 286 bytes 20187 dnat to 10.0.0.1/' "$N" > "$W/dnat.txt"
-no  "MUST-FLAG a dnat"                             sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/dnat.txt'"
+sed 's/iifname "wt0" counter packets 286 bytes 20187 accept/iifname "wt0" counter packets 286 bytes 20187 redirect to :8080/' "$N" > "$W/dnat.txt"
+no  "MUST-FLAG a redirect"                             sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/dnat.txt'"
 
 echo "== OWN-08 the timer must not activate the dongle connection"
 REAL='ga-openstick: Scanning for OpenStick WiFi...
