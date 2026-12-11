@@ -294,7 +294,8 @@ o_autoconnect() { ( . "$W/lib.sh"; prof_field "$1" 4 ); }
 sim_until() {
     _t0=$(sim_now); ELAPSED=0
     while :; do
-        if eval "$1"; then ELAPSED=$(( $(sim_now) - _t0 )); return 0; fi
+        # looked at once per tick, so a success can also be late: the limit counts here too
+        if eval "$1"; then ELAPSED=$(( $(sim_now) - _t0 )); [ "$ELAPSED" -le "$2" ]; return; fi
         [ $(( $(sim_now) - _t0 )) -ge "$2" ] && { ELAPSED=$(( $(sim_now) - _t0 )); return 1; }
         sim_tick
     done
