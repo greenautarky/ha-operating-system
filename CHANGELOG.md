@@ -21,7 +21,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 - **Reported:** a cleanup is one entry in the common watchdog log (`ga-watchdog-log`), which ga_manager reads.
 - **`ga-host-stats`:** new field `tmp` with the usage and the biggest file, for ga_manager's check `system.tmp`.
 - **`/tmp` is 64 MB instead of 16 MB**, through a drop-in for `zram-tmp.service`, no upstream patch. zram uses memory only for what is written.
-- Tests: `tests/ga_tests/disk_guard_tmp` (DGT-01..36). The guard was proven on K10 (2026-12-11); the rest not yet on a device.
+- Tests: `tests/ga_tests/disk_guard_tmp` (DGT-01..39). The guard was proven on K10 (2026-12-11); the rest not yet on a device.
 
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 

@@ -133,7 +133,7 @@ for b in $GA_BOARDS; do
   fi_assert "$W/$b/usr/libexec/ga-firewall-gate" "$b-notmp" "$b (mktemp fails)" notmp tmp-failed
 done
 # green twin: an nft that accepts the load must report ruleset_loaded=true (a check that can go green)
-d="$W/fi-ihost"; printf '#!/bin/sh\ncase "$1" in -f) exit 0 ;; list) exit 1 ;; *) exit 0 ;; esac\n' > "$d/bin/nft"; rm -f "$d/share/ga-firewall-status.json"
+d="$W/fi-ihost"; printf '#!/bin/sh\ncase "$1" in -f) : > "%s/loaded" ;; list) [ -e "%s/loaded" ] ;; esac\n' "$d" "$d" > "$d/bin/nft"; rm -f "$d/loaded" "$d/share/ga-firewall-status.json"
 env PATH="$d/bin:$PATH" GA_BOARD_CONF="$d/none" sh "$d/gate" >/dev/null 2>&1
 grep -q '"ruleset_loaded": true' "$d/share/ga-firewall-status.json" 2>/dev/null && grep -q '"source": "default"' "$d/share/ga-firewall-status.json" \
   && ok "load success: status JSON ruleset_loaded=true / source=default" || no "load success: status JSON wrong"

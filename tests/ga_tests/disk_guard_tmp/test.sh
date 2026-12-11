@@ -57,12 +57,19 @@ cp "${GA_FW:-$OV/libexec/ga-firewall-gate}" "$W/run/fw"; NFT=$(command -v nft ||
 BW_SAVED="$BW"; BW="$BW --unshare-net --unshare-user --uid 0 --gid 0 --cap-add CAP_NET_ADMIN"
 RULES_ON='nft list table inet ga_firewall 2>/dev/null | grep -q "dport 22222\|dport { 80, 8123, 22222 }\|22222"'
 case_ "DGT-33 firewall: loads although /tmp is full" 'head -c 20000000 /dev/zero > /tmp/a 2>/dev/null; sh /run/fw > /run/fw.out 2>&1' "$RULES_ON"' && grep -q "active (allowlist)" /run/fw.out'
-case_ "DGT-34 firewall: loading twice leaves exactly one set of rules" 'sh /run/fw >/dev/null 2>&1; sh /run/fw >/dev/null 2>&1' '[ "$(nft list ruleset | grep -c "^table inet ga_firewall")" = 1 ] && [ "$(nft list table inet ga_firewall | grep -c "type filter hook input")" = 1 ]'
+case_ "DGT-34 firewall: loading twice gives exactly the same rules, nothing doubled" 'sh /run/fw >/dev/null 2>&1; nft list ruleset > /run/before; sh /run/fw >/dev/null 2>&1' '[ -s /run/before ] && nft list ruleset | cmp -s - /run/before'
 case_ "DGT-35 firewall: the new rules do not load -> the OLD rules are still active, and it is said aloud" \
     'sh /run/fw >/dev/null 2>&1; nft list table inet ga_firewall > /run/before; sed "s/^HOST_ALLOW_TCP=.*/HOST_ALLOW_TCP=\"22222 oops\"/" /run/fw > /run/fwbad; sh /run/fwbad > /run/fw.out 2>&1' \
     '[ -s /run/before ] && nft list table inet ga_firewall | cmp -s - /run/before && grep -q "KEEPING the active one" /run/fw.out'
 case_ "DGT-36 firewall: nothing loaded before and the rules do not load -> reported as unfiltered" \
     'sed "s/^HOST_ALLOW_TCP=.*/HOST_ALLOW_TCP=\"22222 oops\"/" /run/fw > /run/fwbad; sh /run/fwbad > /run/fw.out 2>&1' '[ -z "$(nft list ruleset)" ] && grep -q UNFILTERED /run/fw.out'
+case_ "DGT-37 firewall: the target directory is full -> the OLD rules stay, never reported as freshly loaded" \
+    'sh /run/fw >/dev/null 2>&1; nft list table inet ga_firewall > /run/before; head -c 20000000 /dev/zero > /tmp/a 2>/dev/null; TMPDIR=/tmp sh /run/fw > /run/fw.out 2>&1' \
+    '[ -s /run/before ] && nft list table inet ga_firewall | cmp -s - /run/before && grep -q "KEEPING the active one" /run/fw.out && ! grep -q "active (allowlist)" /run/fw.out'
+case_ "DGT-38 firewall: the target directory is full and nothing was loaded -> reported as unfiltered" \
+    'head -c 20000000 /dev/zero > /tmp/a 2>/dev/null; TMPDIR=/tmp sh /run/fw > /run/fw.out 2>&1' 'grep -q UNFILTERED /run/fw.out && grep -q "\"ruleset_loaded\": false" /mnt/data/supervisor/share/ga-firewall-status.json'
+case_ "DGT-39 firewall: nft says ok but loads nothing -> not reported as loaded" \
+    'mkdir -p /run/p; printf "#!/bin/sh\n[ \"\$1\" != list ]\n" > /run/p/nft; chmod 755 /run/p/nft; PATH=/run/p:$PATH sh /run/fw > /run/fw.out 2>&1; rm -rf /run/p' 'grep -q UNFILTERED /run/fw.out && ! grep -q "active (allowlist)" /run/fw.out'
 BW="$BW_SAVED"
 D="$OV/lib/systemd/system/zram-tmp.service.d/10-ga-size.conf"
 if [ "$(grep -c '^ExecStart=' "$D")" = 2 ] && [ "$(grep -m1 '^ExecStart=' "$D")" = "ExecStart=" ] && grep -qx 'ExecStart=/usr/libexec/haos-zram -t fs -m tmp -s 64M' "$D"
@@ -72,4 +79,4 @@ left=$(cd "$ROOT" && grep -rnE '(mktemp|TMPDIR:-|>|=)[^#]*/tmp/' buildroot-exter
 if [ -z "$left" ]; then pass=$((pass+1)); echo "  PASS  DGT-31 no GA script writes to /tmp"; else fail=$((fail+1)); echo "  FAIL  DGT-31 $left"; fi
 t=0; for u in docker containerd; do grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$OV/lib/systemd/system/$u.service.d/20-ga-tmpdir.conf" && grep -q '^ExecStartPre=.*mkdir -p .*/run/ga-docker-tmp$' "$OV/lib/systemd/system/$u.service.d/20-ga-tmpdir.conf" && t=$((t+1)); done
 if [ $t = 2 ]; then pass=$((pass+1)); echo "  PASS  DGT-32 docker and containerd have their own temp directory"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
-echo "$((pass+fail)) checks, $fail failed"; [ $((pass+fail)) -eq 25 ] || exit 1; [ $fail = 0 ]
+echo "$((pass+fail)) checks, $fail failed"; [ $((pass+fail)) -eq 28 ] || exit 1; [ $fail = 0 ]
