@@ -41,7 +41,7 @@ mut m-nogm   's/c="$(gm_dir)\/$CRED_NAME"/c="\/mnt\/data\/x\/$CRED_NAME"/' "a pa
 mut m-glob   's/c="$(gm_dir)\/$CRED_NAME"/for c in "$(ga_data_root)"\/*_ga_manager\/$CRED_NAME; do :; done/' "the glob over *_ga_manager is back"
 
 echo "== FW-61 mesh audit table"
-N="$HERE/fixtures/nft_ga_mesh_audit_k31_netbird.txt"
+N="$HERE/fixtures/nft_ga_mesh_audit_k31_netbird.txt"   # verbatim `nft list table inet ga_mesh_audit` of K31, BOSv1.6.3-rc2, 2026-12-11 (netbird 0.80.0 wrote the two accept rules)
 yes "K31 listing with netbird's accept rules" sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$N'"
 t() { sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop"; }
 no  "MUST-FLAG an absent table (empty text)"       sh -c ". '$HERE/rc2_checks.sh'; printf '' | ck_audit_no_drop"
@@ -53,7 +53,11 @@ sed '0,/policy accept;/s//policy drop;/' "$N" > "$W/pol.txt"
 no  "MUST-FLAG a chain with policy drop"           sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/pol.txt'"
 sed 's/counter name "routed_total"/counter name "routed_total" jump other/' "$N" > "$W/jmp.txt"
 no  "MUST-FLAG a jump"                             sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/jmp.txt'"
-sed 's/iifname "wt0" counter packets 286 bytes 20187 accept/iifname "wt0" counter packets 286 bytes 20187 redirect to :8080/' "$N" > "$W/dnat.txt"
+sed 's/iifname "wt0" ct state new ct status ! dnat counter name "routed_total"/iifname "wt0" tcp dport 22 counter packets 1 bytes 2 accept/' "$N" > "$W/acc.txt"
+no  "MUST-FLAG an accept that is not netbird's shape (other match)" sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/acc.txt'"
+sed 's/iifname "wt0" ct state new ct status ! dnat counter name "routed_total"/iifname "eth0" counter packets 286 bytes 20187 accept/' "$N" > "$W/acc2.txt"
+no  "MUST-FLAG an accept on another interface"      sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/acc2.txt'"
+sed 's/iifname "wt0" ct state new ct status ! dnat counter name "routed_total"/iifname "wt0" counter packets 286 bytes 20187 redirect to :8080/' "$N" > "$W/dnat.txt"
 no  "MUST-FLAG a redirect"                             sh -c ". '$HERE/rc2_checks.sh'; ck_audit_no_drop < '$W/dnat.txt'"
 
 echo "== OWN-08 the timer must not activate the dongle connection"

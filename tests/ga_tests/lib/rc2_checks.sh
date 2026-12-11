@@ -30,16 +30,22 @@ ck_env_builder_cred() { # <script file>
     && ! grep -qE '^[^#]*\*_ga_manager' "$1"
 }
 
-# FW-61: `nft list table inet ga_mesh_audit` on stdin. Nothing in it may DROP or divert a packet. netbird
-# 0.80 writes its own forward rules (accept) into every table that has a forward chain, so `accept`
-# is tolerated: it ends the verdict of this chain only and cannot drop anything. Our own script
-# drops nothing (tests/gates/mesh_audit drives it on a real nftables). The two chain policies must be accept; an absent
+# FW-61: `nft list table inet ga_mesh_audit` on stdin. Nothing in it may DROP or divert a packet, and no
+# verdict at all may be OURS. netbird 0.80 writes exactly two accept rules into every table that has a
+# forward chain (journal: op=nft_register_rule comm="netbird"); they are recognised by their SHAPE and
+# only those two are tolerated:
+#   oifname "wt0" ct state established,related counter packets N bytes M accept
+#   iifname "wt0" counter packets N bytes M accept
+# (an accept ends this chain only and cannot drop; any other accept, any drop/reject/queue/jump/goto/return/
+# NAT word, or a chain policy other than accept is flagged). Both chain policies must be accept; an absent
 # table is red (an empty text holds no verdict and would pass).
 ck_audit_no_drop() {
   _t="$(cat)"
   [ "$(printf '%s\n' "$_t" | grep -c 'policy accept;')" = 2 ] || return 1
-  ! printf '%s\n' "$_t" | sed -e 's/policy accept;//' -e 's/ct status ! dnat//' -e 's/ct status & dnat == 0//' \
-    | grep -Eqw 'drop|reject|queue|jump|goto|return|dnat|snat|redirect|masquerade|notrack'
+  ! printf '%s\n' "$_t" \
+    | grep -Ev '^[[:space:]]*(oifname "wt0" ct state established,related|iifname "wt0") counter packets [0-9]+ bytes [0-9]+ accept[[:space:]]*$' \
+    | sed -e 's/policy accept;//' -e 's/ct status ! dnat//' -e 's/ct status & dnat == 0//' \
+    | grep -Eqw 'accept|drop|reject|queue|jump|goto|return|dnat|snat|redirect|masquerade|notrack'
 }
 
 # OWN-08: stdin = the journal of ga-openstick-autoconnect since the test started. An ACTIVATION of the

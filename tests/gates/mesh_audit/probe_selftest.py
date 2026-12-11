@@ -1,6 +1,7 @@
 """Red/green proof of tests/ga_tests/firewall/mesh_probe.sh and of FW-60/FW-61 in test.sh, live files."""
 import http.server, os, re, socket, subprocess, sys, tempfile, threading
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+LIB = ROOT + "/tests/ga_tests/lib/rc2_checks.sh"
 PROBE, SUITE = ROOT + "/tests/ga_tests/firewall/mesh_probe.sh", ROOT + "/tests/ga_tests/firewall/test.sh"
 MARK = os.urandom(12).hex()
 W = tempfile.mkdtemp(); open(W + "/tok", "w").write(MARK + "\n")
@@ -57,18 +58,30 @@ GOOD = '''table inet ga_mesh_audit {
 		iifname "wt0" ct state new ct status ! dnat counter name "routed_total"
 	}
 }'''
+# FW-61 is judged by ck_audit_no_drop in the LIVE lib file. A missing lib, a lib without the function, or a suite
+# that does not source the lib means the check COULD NOT RUN: exit 2, loudly, never a verdict.
+def cannot(why):
+    print("  CANNOT CHECK  " + why); sys.exit(2)
+if not os.path.isfile(LIB): cannot(LIB + " is missing")
+if not re.search(r"^ck_audit_no_drop\(\)", open(LIB).read(), re.M): cannot("ck_audit_no_drop is not defined in " + LIB)
+if 'lib/rc2_checks.sh' not in t: cannot(SUITE + " does not source lib/rc2_checks.sh")
 def dev(table):
     os.makedirs(W + "/b", exist_ok=True); open(W + "/tbl", "w").write(table)
     open(W + "/b/nft", "w").write(f"#!/bin/sh\n[ -s {W}/tbl ] && cat {W}/tbl\n"); os.chmod(W + "/b/nft", 0o755)
     h = 'run_test() { if eval "$3" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fi; }\n'
-    r = subprocess.run(["sh", "-c", h + m.group(0)], env={"PATH": W + "/b:" + os.environ["PATH"]}, capture_output=True, text=True)
-    return dict(reversed(l.split()) for l in r.stdout.splitlines())
+    pre = f'. "{LIB}" || echo CANNOTCHECK\ncommand -v ck_audit_no_drop >/dev/null || echo CANNOTCHECK\n'
+    r = subprocess.run(["sh", "-c", h + pre + m.group(0)], env={"PATH": W + "/b:" + os.environ["PATH"]}, capture_output=True, text=True)
+    if "CANNOTCHECK" in r.stdout or r.returncode not in (0, 1): cannot("the live lib did not load in the FW-61 run: " + (r.stdout + r.stderr)[-200:])
+    return dict(reversed(l.split()) for l in r.stdout.splitlines() if l.startswith(("PASS", "FAIL")))
 for name, tab, w60, w61 in (
     ("known-good", GOOD, "PASS", "PASS"), ("no table", "", "FAIL", "FAIL"),
     ("a drop rule", GOOD.replace('counter name "new_total"', 'counter name "new_total" drop'), "PASS", "FAIL"),
     ("a reject rule", GOOD.replace('counter name "routed_total"', "reject"), "PASS", "FAIL"),
     ("policy drop", GOOD.replace("mangle; policy accept", "mangle; policy drop"), "PASS", "FAIL"),
-    ("an accept verdict", GOOD.replace('counter name "new_total"', "accept"), "PASS", "FAIL"),
+    # netbird 0.80 writes these two accept rules into the table (K31 2026-12-11): tolerated by SHAPE only
+    ("netbird's two accept rules", GOOD.replace('iifname "wt0" ct state new ct status ! dnat counter name "routed_total"', 'oifname "wt0" ct state established,related counter packets 308 bytes 314433 accept\n\t\tiifname "wt0" counter packets 286 bytes 20187 accept'), "PASS", "PASS"),
+    ("an accept verdict of ours (bare)", GOOD.replace('counter name "new_total"', "accept"), "PASS", "FAIL"),
+    ("an accept on another match", GOOD.replace('counter name "new_total"', 'counter packets 1 bytes 2 accept'), "PASS", "FAIL"),
     ("set missing", GOOD.replace("by_port", "other"), "FAIL", "PASS")):
     r = dev(tab); check(f"FW-60/61: {name} -> {w60}/{w61}", (r.get("FW-60"), r.get("FW-61")) == (w60, w61), r)
-print(f"{ran} checks, {bad} failed"); sys.exit(1 if bad or ran < 18 else 0)
+print(f"{ran} checks, {bad} failed"); sys.exit(1 if bad or ran < 20 else 0)
