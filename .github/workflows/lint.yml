@@ -877,7 +877,9 @@ jobs:
         # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and
         # young files, private directories, sockets, the journal. Red on the old
         # guard (6 of 15) and when /tmp is added to MONITOR_PATHS.
-        run: bash tests/ga_tests/disk_guard_tmp/test.sh
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/ga_tests/disk_guard_tmp/test.sh
 
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy

@@ -139,7 +139,7 @@ grep -q '"ruleset_loaded": true' "$d/share/ga-firewall-status.json" 2>/dev/null 
   && ok "load success: status JSON ruleset_loaded=true / source=default" || no "load success: status JSON wrong"
 # must-flag: the SAME assertions, run against a gate whose loud-failure path is removed, must go red
 cp "$W/ihost/usr/libexec/ga-firewall-gate" "$W/quiet-gate"
-sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e 's/write_status false load-failed false/:/' "$W/quiet-gate"
+sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e 's/write_status false "$1" false/:/' "$W/quiet-gate"
 cmp -s "$W/quiet-gate" "$W/ihost/usr/libexec/ga-firewall-gate" && no "fixture quiet-gate changed nothing" || {
   inject "$W/quiet-gate" quiet
   if [ "$FI_RC" = 0 ] && ! grep -q 'load-failed' <<<"$FI_STATUS" && ! grep -q 'UNFILTERED' <<<"$FI_LOG"; then
@@ -148,7 +148,7 @@ cmp -s "$W/quiet-gate" "$W/ihost/usr/libexec/ga-firewall-gate" && no "fixture qu
 
 for m in "nonft no-nft" "notmp tmp-failed"; do set -- $m
   cp "$W/ihost/usr/libexec/ga-firewall-gate" "$W/quiet-$1"
-  sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e "s/write_status false $2 false/:/" "$W/quiet-$1"
+  sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e "s/write_status false $2 false/:/" -e 's/write_status false "$1" false/:/' "$W/quiet-$1"
   cmp -s "$W/quiet-$1" "$W/ihost/usr/libexec/ga-firewall-gate" && { no "fixture quiet-$1 changed nothing"; continue; }
   inject "$W/quiet-$1" "q$1" "$1"
   if ! grep -q "$2" <<<"$FI_STATUS" && ! grep -q UNFILTERED <<<"$FI_LOG"; then ok "MUST-FLAG a gate with the loud path removed on the $2 path (no status, no err line)"
