@@ -28,7 +28,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 - **Behaviour change for `ga-wifi-watchdog`:** it uses `ga-recover`, so its reboot limit goes from 3 per 6 h to the common one, it no longer reboots during an OS install, and it now also runs on the DSGW-210.
 - **New `ga-watchdog-log`:** every action and its result, kept on `/mnt/data`, published as `/share/ga-watchdog-actions.json`. Writers: `ga-uplink-ladder`, `ga-wifi-watchdog` and `ga-mesh-watchdog`.
 - Not changed: storage, kernel and hardware watchdogs; the steps of `ga-mesh-watchdog` (its reboot step stays off, it shares the reboot ledger).
-- Tests: `tests/ga_tests/link_repair` (LR-01..47), `tests/ga_tests/watchdog_log` (WDLOG-01..11), build test WIFI-15. Not yet run on a device.
+- Tests: `tests/ga_tests/link_repair` (LR-01..47, 31 checks), `tests/ga_tests/watchdog_log` (WDLOG-01..11), build test WIFI-15. Not yet run on a device.
 
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 

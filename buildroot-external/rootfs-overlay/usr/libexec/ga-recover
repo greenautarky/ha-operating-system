@@ -43,7 +43,12 @@ logw() { echo "<4>$TAG: $*"; }
 num() { case "${1:-}" in ''|*[!0-9]*) echo "${2:-0}" ;; *) echo "$1" ;; esac; }
 now() { num "$(date +%s 2>/dev/null)"; }
 up_s() { num "$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)"; }
-held() { echo "held: $1"; logw "$WHO/$ACT held: $1"; exit 3; }
+held() {   # said once per reason, not on every tick
+    echo "held: $1"
+    [ "$(cat "$RUN/held.$WHO" 2>/dev/null)" = "$ACT: $1" ] || logw "$WHO/$ACT held: $1"
+    echo "$ACT: $1" > "$RUN/held.$WHO" 2>/dev/null
+    exit 3
+}
 route() { { ip -4 route show default; ip -6 route show default; } 2>/dev/null | grep -q '^default'; }
 
 os_busy() {
@@ -171,6 +176,7 @@ fi
 # a log that cannot be written must not stop the repair
 _seq=$(timeout 20 "$WDLOG" action "$WHO" "$ACT" "$_medium" "$WHY" 2>/dev/null | head -n 1)
 [ -z "$_seq" ] || printf '%s\n' "$_seq" > "$(pending "$WHO")" 2>/dev/null
+rm -f "$RUN/held.$WHO"
 up_s > "$RUN/$ACT"; echo "$ACT $(now)" > "$LAST_ACTION" 2>/dev/null
 logw "$WHO: $ACT — $WHY"
 
