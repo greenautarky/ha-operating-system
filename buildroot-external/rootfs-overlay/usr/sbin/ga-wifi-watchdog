@@ -268,6 +268,13 @@ offline_check() {
     if [ "$_why" = reload ]; then
         printf '%s\n' "$_up" > "$OFF_RELOAD"
         reload_stack "no uplink for $(( _up - _since ))s and the radio is stuck ($_v)"
+        # NetworkManager can keep the PROFILE blocked from autoconnecting; that
+        # block survives the reload (bench unit, 2026-12-11: new wlan0, SSID in
+        # range, not one attempt in 12 min). An explicit connect lifts it.
+        if ! has_default_route; then
+            timeout 25 nmcli -w 20 device connect "$IFACE" >/dev/null 2>&1 \
+                || logw "explicit connect after the reload did not succeed"
+        fi
     else
         offline_reboot "$_v"
     fi

@@ -877,7 +877,7 @@ jobs:
         # clock. Must act: driver reload after 15 min, reboot 10 min later. Must
         # not: router off, any uplink, Wi-Fi off, OS install running, more than
         # one reboot per 24 h or three in a row. Red on the released script
-        # (14 of 28); each rule's mutant goes red on its own case.
+        # (16 of 30); each rule's mutant goes red on its own case.
         run: |
           sh tests/ga_tests/wifi_watchdog_offline/test.sh
           GA_T_BUSYBOX=1 sh tests/ga_tests/wifi_watchdog_offline/test.sh

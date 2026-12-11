@@ -21,6 +21,7 @@ B="$W/bin"; mkdir -p "$B"
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$B/$1"; chmod +x "$B/$1"; }
 stub ip 'case "$*" in "route show default"|route) cat "$S/route" ;; "-6 route show default") cat "$S/route6" ;; esac'
 stub nmcli 'case "$*" in
+  "-w 20 device connect wlan0") echo connect >> "$S/conn" ;;
   "-t -f WIFI radio") cat "$S/radio" ;;
   "-t -f UUID,TYPE connection show") cat "$S/profiles" ;;
   *"802-11-wireless.mode connection show u-ap") echo ap ;;
@@ -31,7 +32,7 @@ stub nmcli 'case "$*" in
 esac; exit 0'
 stub systemctl 'case "$1" in reboot) echo reboot >> "$S/acts" ;; is-active) cat "$S/ota" ;; list-jobs) cat "$S/jobs" ;; esac; exit 0'
 stub busctl 'cat "$S/rauc"'
-stub modprobe 'echo reload >> "$S/acts"'
+stub modprobe 'echo reload >> "$S/acts"; [ -f "$S/heals" ] && echo "default via 1.1.1.1 dev wlan0" > "$S/route"; exit 0'
 stub iw 'echo "Connected to x"'
 stub date 'cat "$S/clock"'
 for c in lsmod rmmod dmesg journalctl sync sleep; do stub "$c" 'exit 0'; done
@@ -45,7 +46,7 @@ fi
 
 new() {   # a device whose Wi-Fi "Home Net" is in range, but nothing is connected
     rm -rf "$W/s"; S="$W/s"; export S; mkdir -p "$S/sdio" "$S/net/wlan0" "$S/run" "$S/data"
-    : > "$S/route"; : > "$S/route6"; : > "$S/acts"; : > "$S/jobs"
+    : > "$S/route"; : > "$S/route6"; : > "$S/acts"; : > "$S/jobs"; : > "$S/conn"
     echo enabled > "$S/radio"; echo inactive > "$S/ota"; echo 's "idle"' > "$S/rauc"
     printf 'u-home:802-11-wireless\nu-eth:802-3-ethernet\n' > "$S/profiles"; echo 'Home Net' > "$S/ssid.u-home"
     printf 'Neighbour\nHome Net\n' > "$S/scan"; U=300; C=1800000000
@@ -72,6 +73,9 @@ new; rm -rf "$S/net/wlan0"; mins 33;            want "WDO-07 wlan0 gone: reload,
 new; mins 18; echo 'default via 1.1.1.1 dev wlan0' > "$S/route"; mins 60
                                                 want "WDO-08 the reload helped: no reboot" "reload"
 [ ! -f "$S/run/ga-wifi-watchdog.offline_since" ] && ok "WDO-09 outage state cleared" || no "WDO-09" "state left"
+
+new; mins 18; [ "$(grep -c connect "$S/conn")" = 1 ] && ok "WDO-10 the reload is followed by one explicit connect (a blocked profile survives the reload)" || no "WDO-10" "$(cat "$S/conn")"
+new; : > "$S/heals"; mins 18; [ "$(acts)" = reload ] && [ ! -s "$S/conn" ] && ok "WDO-11 no connect when the reload already brought the uplink back" || no "WDO-11" "$(acts) / $(cat "$S/conn")"
 
 echo "== must NOT act"
 new; printf 'Neighbour\n\n' > "$S/scan"; mins 720; want "WDO-20 router off for 12 h: no reload, no reboot" ""
@@ -102,5 +106,5 @@ new; mkdir "$S/data/.ga-wifi-offline-reboots"; mins 60
 [ "$(grep -c reboot "$S/acts")" = 0 ] && ok "WDO-48 ledger not writable: no reboot (no boot loop)" || no "WDO-48" "$(acts)"
 
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -eq 28 ] || { echo "FAIL: expected 28 checks"; exit 1; }
+[ $((pass+fail)) -eq 30 ] || { echo "FAIL: expected 30 checks"; exit 1; }
 [ "$fail" = 0 ]

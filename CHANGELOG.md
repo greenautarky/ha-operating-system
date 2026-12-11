@@ -15,7 +15,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 ## Unreleased (feat/1.6-haos18): Wi-Fi watchdog also repairs a stuck radio when there is no uplink at all (Odoo #2112)
 
 - **Before:** `ga-wifi-watchdog` stopped as soon as `wlan0` was not the default route, and `ga-uplink-ladder` keeps rescanning but never touches the driver. A device whose radio got stuck while disconnected stayed offline until somebody pulled the plug.
-- **After (mode D):** no default route on any interface for 15 min and the radio is stuck (own SSID in range but no connection, or nothing heard at all): driver reload. Still offline 10 min later: reboot, at most one per 24 h and three in a row, never during an OS install, and entered in the reboot ledger shared with `ga-mesh-watchdog`. In a long outage the reload repeats every 6 h.
+- **After (mode D):** no default route on any interface for 15 min and the radio is stuck (own SSID in range but no connection, or nothing heard at all): driver reload plus an explicit connect (NetworkManager can keep the profile blocked across the reload). Still offline 10 min later: reboot, at most one per 24 h and three in a row, never during an OS install, and entered in the reboot ledger shared with `ga-mesh-watchdog`. In a long outage the reload repeats every 6 h.
 - **Never acts** when other networks are heard but not the configured one (the router is off), when Wi-Fi is off or not configured, or while any uplink exists.
 - Tests: `tests/ga_tests/wifi_watchdog_offline/test.sh` (WDO-01..48), build test WIFI-12d.
 
