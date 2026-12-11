@@ -1,0 +1,191 @@
+#!/bin/sh
+# ga-recover — the one place that takes hard action on a network link (Odoo #2112).
+#
+#   ga-recover act WATCHDOG reconnect   REASON UUID      re-activate one connection
+#   ga-recover act WATCHDOG wifi-driver REASON [UUID]    reload the Wi-Fi driver, then connect
+#   ga-recover act WATCHDOG eth-relink  REASON UUID      Ethernet link down/up, then connect
+#   ga-recover act WATCHDOG reboot      REASON           reboot the device
+#   ga-recover recovered WATCHDOG                       what WATCHDOG repaired is healthy again
+#
+# Watchdogs DETECT, this script ACTS. Every action passes the same checks:
+#   1. no OS install and no shutdown under way
+#   2. no other recovery running
+#   3. limits: the same action at most every MIN_GAP_S; a reboot at most once per
+#      24 h and REBOOT_MAX in a row, counted over ALL watchdogs (shared ledger)
+#   4. a reboot only if it is not switched off for this device
+#   5. written to ga-watchdog-log BEFORE it happens
+# exit: 0 done · 1 tried and failed · 3 held (one line on stdout says why)
+#
+# NOT through here: ga-storage-watchdog and the kernel / hardware watchdogs. They
+# act when the disk or the kernel is gone, and then this script may hang as well.
+#
+# Never changes a profile, never touches the ladder's park records, and never
+# switches Ethernet on: eth-relink needs a link that is already administratively
+# up, has a carrier, and a profile that may autoconnect.
+set -u
+TAG=ga-recover
+RUN="${GA_RECOVER_RUN:-/run/ga-recover}"
+DATA="${GA_RECOVER_DATA:-/mnt/data}"
+KEEP="$DATA/ga-recover"                                   # pending results, survives a reboot
+LEDGER="$DATA/.ga-wifi-recover-reboots"                   # shared with ga-mesh-watchdog
+LAST_ACTION="${GA_RECOVER_LAST_ACTION:-/run/ga-wifi-watchdog.last_action}"  # ga-mesh-watchdog holds after it
+SYS_NET="${GA_RECOVER_SYS_NET:-/sys/class/net}"
+UPTIME_FILE="${GA_RECOVER_UPTIME:-/proc/uptime}"
+WDLOG="${GA_WDLOG_BIN:-/usr/libexec/ga-watchdog-log}"
+WIFI_IF="${GA_WIFI_IFACE:-wlan0}"
+MIN_GAP_S=1800
+REBOOT_MAX=3
+DAY=86400
+RESET_S=259200          # the row is forgotten after 3 days without a reboot, and only with a healthy uplink
+CONNECT_S=25
+
+logw() { echo "<4>$TAG: $*"; }
+num() { case "${1:-}" in ''|*[!0-9]*) echo "${2:-0}" ;; *) echo "$1" ;; esac; }
+now() { num "$(date +%s 2>/dev/null)"; }
+up_s() { num "$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)"; }
+held() {   # said once per reason, not on every tick
+    echo "held: $1"
+    [ "$(cat "$RUN/held.$WHO" 2>/dev/null)" = "$ACT: $1" ] || logw "$WHO/$ACT held: $1"
+    echo "$ACT: $1" > "$RUN/held.$WHO" 2>/dev/null
+    exit 3
+}
+route() { { ip -4 route show default; ip -6 route show default; } 2>/dev/null | grep -q '^default'; }
+
+os_busy() {
+    [ "$(systemctl is-active ga-rauc-install.service 2>/dev/null)" = activating ] && return 0
+    _op=$(busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null | awk '{print $2}' | tr -d '"')
+    [ -n "$_op" ] && [ "$_op" != idle ] && return 0
+    systemctl list-jobs --no-legend 2>/dev/null | grep -qE '(reboot|poweroff|halt|kexec)\.target'
+}
+
+# ROW = reboots on record, DAYCOUNT = those of the last 24 h, NEWEST = age in s.
+# A clock that went backwards (no RTC, no network) counts as recent: wait longer,
+# never reboot more often.
+read_ledger() {
+    ROW=0; DAYCOUNT=0; NEWEST=999999999; _t=$(now)
+    [ -f "$LEDGER" ] || return 0
+    while IFS= read -r _l; do
+        case "$_l" in ''|*[!0-9]*) continue ;; esac
+        ROW=$((ROW + 1)); _age=$((_t - _l))
+        [ "$_age" -lt "$NEWEST" ] && NEWEST=$_age
+        if [ "$_age" -lt "$DAY" ]; then DAYCOUNT=$((DAYCOUNT + 1)); fi
+    done < "$LEDGER"
+}
+
+# Off for this device: GA_RECOVER_REBOOT=0 in ga-services.conf, or the marker
+# ga_manager keeps in its own data directory (set per device in the fleet-manager;
+# not in /share, which every add-on with share:rw can write).
+reboot_enabled() {
+    _lib="${GA_SERVICES_CONF_LIB:-/usr/libexec/ga-services-conf.sh}"
+    GA_RECOVER_REBOOT=1
+    if [ -r "$_lib" ]; then . "$_lib"; ga_load_services_conf "${GA_RECOVER_CONF:-/etc/ga-services.conf}" "$DATA/ga-services.conf" || :; fi
+    [ "${GA_RECOVER_REBOOT:-1}" = 1 ] || return 1
+    if [ -n "${GA_GM_DATA_DIR:-}" ]; then _gm=$GA_GM_DATA_DIR
+    else . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"; _gm="$(ga_data_root_or_unresolved)/99f1cad4_ga_manager"; fi
+    [ ! -e "$_gm/ga-no-auto-reboot" ]
+}
+
+pending() { echo "$KEEP/pending.$1"; }
+close_pending() {   # WATCHDOG ok|failed DETAIL
+    _f=$(pending "$1"); [ -f "$_f" ] || return 0
+    "$WDLOG" result "$(head -n 1 "$_f" 2>/dev/null)" "$2" "$3"; rm -f "$_f"
+}
+
+connect() {   # UUID: bring this one up unless something already carries a route
+    i=0
+    while [ "$i" -lt 12 ] && ! route; do sleep 1; i=$((i + 1)); done
+    route && return 0
+    [ -n "$1" ] || return 1
+    timeout $((CONNECT_S + 5)) nmcli -w "$CONNECT_S" connection up uuid "$1" >/dev/null 2>&1
+    route
+}
+
+# The module behind the Wi-Fi interface; if the interface is gone, the loaded
+# chip module (rtw88_8723ds on the iHost, rtw88_8821cs on the DSGW-210).
+wifi_module() {
+    _m=$(readlink "$SYS_NET/$WIFI_IF/device/driver/module" 2>/dev/null); _m=${_m##*/}
+    [ -n "$_m" ] || _m=$(lsmod 2>/dev/null | awk '$1 ~ /^rtw88_[0-9]/ && $3 == 0 {print $1; exit}')
+    echo "$_m"
+}
+
+wifi_driver() {
+    _mod=$(wifi_module); [ -n "$_mod" ] || { DETAIL="no Wi-Fi driver module found"; return 1; }
+    rmmod "$_mod" 2>/dev/null || { DETAIL="could not unload $_mod"; return 1; }
+    # its helper modules too (bus, chip family), but not the shared core
+    case "$_mod" in rtw88_*)
+        for _pass in 1 2 3; do
+            for _h in $(lsmod 2>/dev/null | awk '$1 ~ /^rtw88_/ && $1 != "rtw88_core" && $3 == 0 {print $1}'); do rmmod "$_h" 2>/dev/null; done
+        done ;;
+    esac
+    modprobe "$_mod" 2>/dev/null || { DETAIL="could not load $_mod again"; return 1; }
+    DETAIL="$_mod reloaded"
+}
+
+eth_relink() {   # UUID
+    _if="${GA_ETH_IFACE:-eth0}"
+    nmcli -g connection.autoconnect connection show uuid "$1" 2>/dev/null | grep -qx yes || { DETAIL="Ethernet is not enabled on this device"; return 3; }
+    # a link that is down has no readable carrier: switched off stays off
+    [ "$(cat "$SYS_NET/$_if/carrier" 2>/dev/null)" = 1 ] || { DETAIL="no carrier on $_if"; return 3; }
+    ip link set "$_if" down 2>/dev/null; sleep 2
+    ip link set "$_if" up 2>/dev/null || { sleep 2; ip link set "$_if" up 2>/dev/null; } || { DETAIL="$_if did not come up again"; return 1; }
+    DETAIL="$_if link down/up"
+}
+
+# ---------------------------------------------------------------------------
+CMD="${1:-}"; WHO="${2:-}"; ACT="${3:-}"; WHY="${4:-}"; ID="${5:-}"
+case "$WHO" in ''|*[!a-z0-9-]*) logw "bad call: $*"; exit 2 ;; esac
+mkdir -p "$RUN" "$KEEP" 2>/dev/null
+
+if [ "$CMD" = recovered ]; then
+    close_pending "$WHO" ok "healthy again"
+    read_ledger
+    if [ "$ROW" -gt 0 ] && [ "$NEWEST" -ge "$RESET_S" ]; then rm -f "$LEDGER"; fi
+    exit 0
+fi
+[ "$CMD" = act ] || { logw "bad call: $*"; exit 2; }
+_bc="${GA_BOARD_CONF:-/usr/share/ga-board.conf}"; [ ! -r "$_bc" ] || . "$_bc"
+case "$ACT" in reconnect|eth-relink) [ -n "$ID" ] || { logw "$ACT needs a uuid"; exit 2; } ;; wifi-driver|reboot) ;; *) logw "unknown action '$ACT'"; exit 2 ;; esac
+
+exec 9> "$RUN/lock" || { logw "cannot open $RUN/lock"; exit 1; }
+flock -n 9 || held "another recovery is running"
+os_busy && held "an OS install or a shutdown is under way"
+
+if [ "$ACT" = reboot ]; then
+    reboot_enabled || held "automatic reboot is switched off for this device"
+    read_ledger
+    [ "$DAYCOUNT" -eq 0 ] || held "already rebooted within 24 h"
+    [ "$ROW" -lt "$REBOOT_MAX" ] || held "$ROW reboots in a row did not help"
+else
+    _last=$(num "$(cat "$RUN/$ACT" 2>/dev/null)" -1)
+    if [ "$_last" -ge 0 ] && [ $(( $(up_s) - _last )) -lt "$MIN_GAP_S" ]; then held "$ACT was done less than ${MIN_GAP_S}s ago"; fi
+    if [ "$ACT" = eth-relink ]; then   # consent first: not even a log entry for a link that is not ours to touch
+        nmcli -g connection.autoconnect connection show uuid "$ID" 2>/dev/null | grep -qx yes || held "Ethernet is not enabled on this device"
+        [ "$(cat "$SYS_NET/${GA_ETH_IFACE:-eth0}/carrier" 2>/dev/null)" = 1 ] || held "no Ethernet carrier"
+    fi
+fi
+
+close_pending "$WHO" failed "not healthy; next step: $ACT"
+case "$ACT" in wifi-driver) _medium=wifi ;; eth-relink) _medium=ethernet ;; reboot) _medium=device ;;
+    *) case "$(nmcli -g connection.type connection show uuid "$ID" 2>/dev/null)" in *wireless) _medium=wifi ;; *ethernet) _medium=ethernet ;; gsm) _medium=modem ;; *) _medium=device ;; esac ;; esac
+
+if [ "$ACT" = reboot ]; then
+    # no record, no reboot: an unwritable /mnt/data must never become a boot loop
+    _t=$(now); printf '%s\n' "$_t" >> "$LEDGER" 2>/dev/null && [ "$(tail -n 1 "$LEDGER" 2>/dev/null)" = "$_t" ] \
+        || held "cannot write $LEDGER"
+fi
+# a log that cannot be written must not stop the repair
+_seq=$(timeout 20 "$WDLOG" action "$WHO" "$ACT" "$_medium" "$WHY" 2>/dev/null | head -n 1)
+[ -z "$_seq" ] || printf '%s\n' "$_seq" > "$(pending "$WHO")" 2>/dev/null
+rm -f "$RUN/held.$WHO"
+up_s > "$RUN/$ACT"; echo "$ACT $(now)" > "$LAST_ACTION" 2>/dev/null
+logw "$WHO: $ACT — $WHY"
+
+DETAIL=""; rc=0
+case "$ACT" in
+    reboot) timeout 20 sync; systemctl reboot; exit 0 ;;
+    reconnect) timeout $((CONNECT_S + 5)) nmcli -w "$CONNECT_S" connection up uuid "$ID" >/dev/null 2>&1 || rc=1; DETAIL="reconnect" ;;
+    wifi-driver) wifi_driver || rc=1; [ $rc -ne 0 ] || connect "$ID" || rc=1 ;;
+    eth-relink) eth_relink "$ID" || rc=1; [ $rc -ne 0 ] || connect "$ID" || rc=1 ;;
+esac
+logw "$WHO: $ACT finished: $DETAIL, default route: $(route && echo yes || echo no)"
+exit $rc

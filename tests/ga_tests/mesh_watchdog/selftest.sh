@@ -110,6 +110,7 @@ reset_all() {
   base_conf; rm -f "$W/fallback" "$W/override.conf"; unset OVR DFL
   mkdir -p "$W/sysnet/wt0"
 }
+WDLOG_LIVE="$(dirname "$PUB")/ga-watchdog-log"   # the live log helper (Odoo #2112)
 at()   { echo $(( T0 + $1 )) > "$W/now"; }          # at SECONDS-since-T0
 tick() {
   PATH="$W/bin:/usr/bin:/bin" \
@@ -117,6 +118,7 @@ tick() {
   GA_MESH_SYS_NET="$W/sysnet" GA_MESH_STATE_DIR="$W/state" GA_MESH_STATE_FILE="$W/state/wd.state" \
   GA_MESH_SHARE_FILE="$W/share/ga-mesh-watchdog.json" GA_SHARE_PUBLISH="$PUB" GA_SHARE_STAGE_DIR="$W/stage" \
   GA_MESH_WIFI_LAST_ACTION="$W/wifi_last" GA_MESH_REBOOT_LEDGER="$W/ledger" GA_MESH_OTA_PHASE_FILE="$W/ota_phase" \
+  GA_WDLOG_BIN="$WDLOG_LIVE" GA_WDLOG_DIR="$W/wdlog" GA_WDLOG_SHARE="$W/share/ga-watchdog-actions.json" \
   sh "$WD" > "$W/out" 2>&1
   cat "$W/out" >> "$W/out.all"
 }
@@ -406,5 +408,12 @@ run_test "MWD-83" "MESH-04 FAILS when no next elapse is scheduled (monotonic 0)"
 run_test "MWD-84" "MESH-04 FAILS when the property is empty / the unit is unknown" "! m4 '' '' '$M4'"
 run_test "MWD-85" "MESH-04 FAILS on n/a and infinity (nothing will elapse)" "! m4 '' 'n/a' '$M4' && ! m4 '' infinity '$M4'"
 run_test "MWD-86" "MESH-04 does not take a realtime value as proof (realtime set, monotonic empty)" "! m4 'Tue 2026-10-13 10:00:00 CEST' '' '$M4'"
+
+# the common watchdog log (Odoo #2112): the step is recorded, and a log that cannot be written never blocks it
+reset_all; rm -rf "${W:?}/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-90" "the downup is in the common watchdog log" \
+  "[ \"\$(jq -r '.entries[0]|[.watchdog,.action,.medium]|join(\" \")' '$W/share/ga-watchdog-actions.json')\" = 'mesh-watchdog downup mesh' ]"
+reset_all; rm -rf "${W:?}/wdlog"; : > "$W/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-91" "the log cannot be written: the watchdog still acts" "[ \"\$(actions)\" = 'netbird down|netbird up|' ]"
 
 suite_end

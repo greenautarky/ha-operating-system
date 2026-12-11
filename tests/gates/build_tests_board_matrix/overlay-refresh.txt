@@ -28,3 +28,7 @@ link:etc/systemd/system/multi-user.target.wants/ga-journal-trail-migrate.service
 usr/lib/systemd/system/ga-journal-dump-shutdown.service
 usr/libexec/ga-boot-check
 usr/sbin/ga-uplink-ladder
+# Odoo #2112: hard link actions go through ga-recover, logged by ga-watchdog-log (WIFI-15); fixtures predate them
+new:usr/libexec/ga-recover
+new:usr/libexec/ga-watchdog-log
+usr/sbin/ga-wifi-watchdog
