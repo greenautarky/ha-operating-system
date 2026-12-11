@@ -66,6 +66,7 @@ case "$*" in
   *route*) cat "$S/route" ;;
 esac; exit 0'
 stub systemctl 'case "$1" in reboot) ev REBOOT; : > "$S/rebooted" ;; is-active) cat "$S/ota" ;; esac; exit 0'
+stub curl 'printf 000; exit 7'      # never the real network: no unrelated host answers
 stub busctl 'echo "s \"idle\""'
 stub lsmod 'cat "$S/mods"'
 stub rmmod 'sed -i "/^$1 /d" "$S/mods"; ev "rmmod:$1"'
