@@ -67,7 +67,7 @@ new; : > "$S/data/wdlog"; : > "$S/reload_heals"; run 60
 chk "LR-43 the log cannot be written: the repair still happens" '[ "$(n RELOAD)" = 1 ] && [ -s "$S/route" ]'
 new; mkdir "$S/data/.ga-wifi-recover-reboots"; run 120
 chk "LR-44 the reboot record cannot be written: no reboot" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ]'
-new; : > "$S/radio_ok"; echo limited > "$S/internet"; echo "u-stick|GA-1234|802-11-wireless|yes|-10|50|GA-1234" >> "$S/prof"; echo GA-1234 >> "$S/scan"; run 10
+new; : > "$S/radio_ok"; echo limited > "$S/internet"; echo "u-stick|GA-1234|802-11-wireless|yes|-10|50|GA-1234" >> "$S/prof"; echo GA-1234 >> "$S/scan"; run 8   # parked on the second bad tick
 cp -r "$S/data/ga-uplink.d/parked" "$S/before"; live "$OV/libexec/ga-recover" act uplink-ladder wifi-driver "test" u-stick
 chk "LR-45 a parked profile: the driver reload leaves its record untouched" '[ -n "$(ls "$S/before")" ] && [ "$(n RELOAD)" = 1 ] && diff -r "$S/before" "$S/data/ga-uplink.d/parked"'
 boot; run 2
