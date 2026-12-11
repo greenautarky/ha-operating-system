@@ -22,6 +22,7 @@
 # Not for a customer device.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 
 suite_start "Ethernet withdrawal (Settings) on the device (Odoo #2226)"
 
@@ -79,10 +80,12 @@ if [ "$RC" = 3 ] && [ "$(printf '%s' "$OUT" | jq -r .reason 2>/dev/null)" = no_l
 show_verdict "EWD-04" "no LTE declared: withdraw REFUSED (rc 3, no_lte), eth state unchanged" "$_rc" "rc=$RC eth $BEFORE -> $AFTER out=$(printf '%s' "$OUT" | jq -c '{ok,reason}' 2>/dev/null)"
 
 # EWD-05: the allowed decision, read-only.
-OUT=$(mg uplink-check 'LTE_EXPECTED=true')
-CAN=$(printf '%s' "$OUT" | jq -r '.can_withdraw' 2>/dev/null)
+# uplink-check runs a LIVE per-interface probe; on a busy device one call can come back non-clean (rc2: the
+# same suite saw can_withdraw true, then no_alternative_uplink, then ok). Three tries, 5 s apart: a really dead
+# alternative fails all three.
+ewd_can() { OUT=$(mg uplink-check 'LTE_EXPECTED=true'); CAN=$(printf '%s' "$OUT" | jq -r '.can_withdraw' 2>/dev/null); [ "$CAN" = true ]; }
 if [ -n "$ALT" ]; then
-  [ "$CAN" = true ] && _rc=0 || _rc=1
+  ck_eventually 3 5 ewd_can && _rc=0 || _rc=1
   show_verdict "EWD-05" "LTE expected + clean alternative ($ALT): can_withdraw true" "$_rc" "$(printf '%s' "$OUT" | jq -c '{can_withdraw,reason}' 2>/dev/null)"
 else
   skip_test "EWD-05" "LTE expected + clean alternative -> allowed" "this device has no clean alternative uplink right now; the host suite covers the decision"

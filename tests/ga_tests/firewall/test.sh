@@ -16,6 +16,7 @@
 #      skip_test here and driven by the E2E harness, not self-contained.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 . "$SCRIPT_DIR/../lib/board_pins.sh"
 bp_load "$(ga_board)" || true   # unknown board: no pins, the checks that need one are red
 
@@ -214,14 +215,11 @@ MA_TABLE="inet ga_mesh_audit"
 _ma=$(nft list table $MA_TABLE 2>/dev/null)
 run_test "FW-60" "mesh audit table loaded with its per-port set and both chains" \
   "printf '%s\n' \"\$_ma\" | grep -q 'set by_port' && printf '%s\n' \"\$_ma\" | grep -q 'hook prerouting' && printf '%s\n' \"\$_ma\" | grep -q 'hook forward'"
-# Exactly the two chain policies may say accept; no other verdict may appear anywhere. An absent
-# table is red here too (an empty text holds no verdict and would pass).
-fw_audit_no_verdict() {
-  [ "$(printf '%s\n' "$_ma" | grep -c 'policy accept;')" = 2 ] || return 1
-  ! printf '%s\n' "$_ma" | sed -e 's/policy accept;//' -e 's/ct status ! dnat//' -e 's/ct status & dnat == 0//' \
-    | grep -Eqw 'drop|reject|queue|accept|jump|goto|return|dnat|snat|redirect|masquerade|notrack'
-}
-run_test "FW-61" "mesh audit table holds no verdict (nothing can be dropped by it)" "fw_audit_no_verdict"
+# Nothing in the audit table may drop or divert a packet; the two chain policies are accept; an absent table is
+# red. netbird writes its own accept rules into this table (journal: op=nft_register_rule comm="netbird"),
+# so accept is tolerated, see ck_audit_no_drop. Our own script drops nothing: tests/gates/mesh_audit.
+fw_audit_no_verdict() { printf '%s\n' "$_ma" | ck_audit_no_drop; }
+run_test "FW-61" "mesh audit table holds no drop/reject/divert verdict (nothing can be dropped by it)" "fw_audit_no_verdict"
 
 # =========================================================================
 # C. Reachability permutations (E2E — external prober needed, documented)
