@@ -419,6 +419,16 @@ jobs:
       - name: idle_perf IDLE-10b judged on the share of time above 5 % over >= 3 health-tick periods (real K31 series)
         run: sh tests/ga_tests/lib/time_share_selftest.sh
 
+      - name: rc2 device checks that were red on a correct device (JTD-10, PSD-01, CFG-40, FW-61, OWN-08, EWD-05) still flag their real defect
+        # Each check gets the input of the correct K31 (must pass) and the defect it exists for (must flag):
+        # LogLevelMax not notice, ramoops line missing/wrong window, env-builder glob or foreign data dir,
+        # a drop/reject/jump/dnat/policy-drop in the mesh audit table, a real activation of the dongle
+        # connection, an alternative uplink that is dead on every try. The live unit/script files are read.
+        run: sh tests/ga_tests/lib/rc2_checks_selftest.sh
+
+      - name: OTA identity suite against the live installer (OTAID-06 with the delta path on, mutants red)
+        run: sh tests/ga_tests/ota_identity_device/selftest.sh
+
       - name: CFG-32..34 judge the HTTP config Core RUNS, not the YAML it ignores
         # Core 2026.8 imports a YAML `http:` block once and then ignores it, so
         # the old YAML greps were green while Core refused every proxied request.

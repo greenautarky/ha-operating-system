@@ -1,0 +1,33 @@
+table inet ga_mesh_audit {
+	counter new_total {
+		packets 149 bytes 8940
+	}
+
+	counter routed_total {
+		packets 0 bytes 0
+	}
+
+	set by_port {
+		type inet_proto . inet_service
+		size 512
+		flags dynamic
+		counter
+		elements = { tcp . 80 counter packets 88 bytes 5280,
+			     tcp . 8099 counter packets 19 bytes 1140,
+			     tcp . 8123 counter packets 6 bytes 360,
+			     tcp . 22222 counter packets 36 bytes 2160 }
+	}
+
+	chain count_in {
+		type filter hook prerouting priority mangle; policy accept;
+		iifname "wt0" ct state new counter name "new_total"
+		iifname "wt0" ct state new meta l4proto { tcp, udp } add @by_port { meta l4proto . th dport }
+	}
+
+	chain count_routed {
+		type filter hook forward priority filter - 10; policy accept;
+		oifname "wt0" ct state established,related counter packets 308 bytes 314433 accept
+		iifname "wt0" counter packets 286 bytes 20187 accept
+		iifname "wt0" ct state new ct status ! dnat counter name "routed_total"
+	}
+}
