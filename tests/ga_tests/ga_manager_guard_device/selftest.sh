@@ -3,6 +3,7 @@
 # destructive half the LIVE /usr/sbin/ga-manager-guard, against a stateful stub of
 # docker / hassio_cli / systemctl / journalctl. Known-good state (must PASS), each broken
 # state (must FAIL on the named check), and the destructive gate (must SKIP without the flag).
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/devsuite_selftest.sh"
 ds_init

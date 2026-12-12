@@ -87,7 +87,7 @@ uptime_s() {
 
 # run_ha <ha args...> -> RUN_RC, RUN_OUT (stdout), RUN_ERR (stderr, without the
 # 2026.10 "addons is deprecated" notice). `addons` works on both CLI generations.
-RUN_ERRF="${TMPDIR:-/tmp}/ga-manager-guard.$$.err"
+RUN_ERRF="${TMPDIR:-/run}/ga-manager-guard.$$.err"
 trap 'rm -f "$RUN_ERRF"' EXIT
 run_ha() {
     RUN_OUT="$(timeout 60 "$DOCKER" exec hassio_cli ha "$@" 2>"$RUN_ERRF")"

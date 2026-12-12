@@ -9,6 +9,7 @@
 #     recorded real `nft list` output (must-pass) and broken rulesets (must-fail), with a PATH shim for nft.
 # Reads the LIVE gate and the LIVE test.sh. Zero checks = FAIL. Offline.
 set -u
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 GATE="${FWD_GATE:-$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-firewall-gate}"   # overridable for the red proof
 SUITE="${FWD_SUITE:-$ROOT/tests/ga_tests/firewall/test.sh}"

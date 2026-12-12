@@ -10,6 +10,7 @@
 #                -> no start; within the grace period -> no start; not installed
 #                -> nothing; Supervisor unreachable -> nothing.
 set -u
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SUT="${GA_GMG_BIN:-$ROOT/buildroot-external/rootfs-overlay/usr/sbin/ga-manager-guard}"
 SH="${GA_T_SHELL:-sh}"

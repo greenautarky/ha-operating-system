@@ -10,6 +10,7 @@
 #              exist (no per-board copy); iHost ruleset unchanged by the board file mechanism.
 # Zero cases = FAIL. Offline, needs haos/ checked out.
 set -u
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 # shellcheck source=../../../scripts/lib/tree-paths.sh
 . "$ROOT/scripts/lib/tree-paths.sh"
@@ -108,7 +109,7 @@ inject() {  # <gate> <tag> [load|nonft|notmp]
   printf '#!/bin/sh\ncase "$1" in -f) echo "Error: injected load failure" >&2; exit 1 ;; list) exit 1 ;; *) exit 0 ;; esac\n' > "$d/bin/nft"
   local P="$d/bin:$PATH" x
   case "$mode" in
-    notmp) printf '#!/bin/sh\nexit 1\n' > "$d/bin/mktemp"; printf '#!/bin/sh\nexit 0\n' > "$d/bin/nft" ;;
+    notmp) printf '#!/bin/sh\nexit 1\n' > "$d/bin/mktemp"; printf '#!/bin/sh\n[ "$1" != list ]\n' > "$d/bin/nft" ;;   # nothing loaded yet
     nonft) rm -f "$d/bin/nft"; for x in sh cat rm mkdir; do ln -sf "$(command -v $x)" "$d/bin/$x"; done; P="$d/bin" ;;
   esac
   chmod +x "$d/bin/"*
@@ -132,13 +133,13 @@ for b in $GA_BOARDS; do
   fi_assert "$W/$b/usr/libexec/ga-firewall-gate" "$b-notmp" "$b (mktemp fails)" notmp tmp-failed
 done
 # green twin: an nft that accepts the load must report ruleset_loaded=true (a check that can go green)
-d="$W/fi-ihost"; printf '#!/bin/sh\ncase "$1" in -f) exit 0 ;; list) exit 1 ;; *) exit 0 ;; esac\n' > "$d/bin/nft"; rm -f "$d/share/ga-firewall-status.json"
+d="$W/fi-ihost"; printf '#!/bin/sh\ncase "$1" in -f) : > "%s/loaded" ;; list) [ -e "%s/loaded" ] ;; esac\n' "$d" "$d" > "$d/bin/nft"; rm -f "$d/loaded" "$d/share/ga-firewall-status.json"
 env PATH="$d/bin:$PATH" GA_BOARD_CONF="$d/none" sh "$d/gate" >/dev/null 2>&1
 grep -q '"ruleset_loaded": true' "$d/share/ga-firewall-status.json" 2>/dev/null && grep -q '"source": "default"' "$d/share/ga-firewall-status.json" \
   && ok "load success: status JSON ruleset_loaded=true / source=default" || no "load success: status JSON wrong"
 # must-flag: the SAME assertions, run against a gate whose loud-failure path is removed, must go red
 cp "$W/ihost/usr/libexec/ga-firewall-gate" "$W/quiet-gate"
-sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e 's/write_status false load-failed false/:/' "$W/quiet-gate"
+sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e 's/write_status false "$1" false/:/' "$W/quiet-gate"
 cmp -s "$W/quiet-gate" "$W/ihost/usr/libexec/ga-firewall-gate" && no "fixture quiet-gate changed nothing" || {
   inject "$W/quiet-gate" quiet
   if [ "$FI_RC" = 0 ] && ! grep -q 'load-failed' <<<"$FI_STATUS" && ! grep -q 'UNFILTERED' <<<"$FI_LOG"; then
@@ -147,7 +148,7 @@ cmp -s "$W/quiet-gate" "$W/ihost/usr/libexec/ga-firewall-gate" && no "fixture qu
 
 for m in "nonft no-nft" "notmp tmp-failed"; do set -- $m
   cp "$W/ihost/usr/libexec/ga-firewall-gate" "$W/quiet-$1"
-  sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e "s/write_status false $2 false/:/" "$W/quiet-$1"
+  sed -i -e 's/^log_err() {.*$/log_err() { :; }/' -e "s/write_status false $2 false/:/" -e 's/write_status false "$1" false/:/' "$W/quiet-$1"
   cmp -s "$W/quiet-$1" "$W/ihost/usr/libexec/ga-firewall-gate" && { no "fixture quiet-$1 changed nothing"; continue; }
   inject "$W/quiet-$1" "q$1" "$1"
   if ! grep -q "$2" <<<"$FI_STATUS" && ! grep -q UNFILTERED <<<"$FI_LOG"; then ok "MUST-FLAG a gate with the loud path removed on the $2 path (no status, no err line)"

@@ -872,6 +872,15 @@ jobs:
           sh tests/ga_tests/ga_manager_guard/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
 
+      - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
+        # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB
+        # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and
+        # young files, private directories, sockets, the journal. Red on the old
+        # guard (6 of 15) and when /tmp is added to MONITOR_PATHS.
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/ga_tests/disk_guard_tmp/test.sh
+
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy
         # devices cost no probe traffic, three confirmed strikes switch, the

@@ -107,8 +107,7 @@ done
 HOST_ALLOW_TCP='22222'          # sshd — on-site + local diagnostics
 # Comma-separated ON PURPOSE: these expand into nft sets `{ ... }` and a JSON
 # array below. A space instead of a comma yields `{ 22222, 80 8123 }`, which
-# nft rejects — `nft -f` then deletes the table and the device ships
-# UNFILTERED. :80 is the current HA Core default UI port; :8123 stays for the
+# nft rejects — on a fresh boot the device then runs UNFILTERED. :80 is the current HA Core default UI port; :8123 stays for the
 # frozen 2025.11.3 armv7 Core and any explicit server_port. Same trust class.
 CONTAINER_ALLOW_TCP='80, 8123'  # HA Core UI (resident's own front door)
 
@@ -160,11 +159,27 @@ if ! command -v nft >/dev/null 2>&1; then
 fi
 
 # --- build ruleset ---------------------------------------------------------
-RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
-	log_err "mktemp failed — firewall NOT active, device is UNFILTERED (fail-open)"; write_status false tmp-failed false; exit 0
+# A new ruleset that cannot be built or loaded must not cost us the active one.
+load_failed() {   # SOURCE REASON
+	# shellcheck disable=SC2086
+	if nft list table $TABLE >/dev/null 2>&1; then
+		log_err "new ruleset NOT loaded, KEEPING the active one: $2"
+		write_status true kept-previous true
+	else
+		log_err "ruleset NOT loaded — firewall NOT active, device is UNFILTERED (fail-open): $2"
+		write_status false "$1" false
+	fi
 }
 
+# In /run, not in /tmp: /tmp is small and anybody's (Odoo #2112).
+RULES="$(umask 077; mktemp "${TMPDIR:-/run}/ga-firewall.XXXXXX")" || { load_failed tmp-failed "mktemp failed"; exit 0; }
+
 {
+	# Replace the old table in the SAME transaction that loads the new one: nft -f is
+	# atomic, so either both happen or nothing does, and there is no moment without
+	# rules. The first line creates the table if there is none; `delete` would fail.
+	echo "table $TABLE"
+	echo "delete table $TABLE"
 	echo "table $TABLE {"
 
 	echo "  chain input {"
@@ -206,18 +221,26 @@ RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
 	echo "  }"
 
 	echo "}"
-} > "$RULES"
+	echo "# complete"
+} > "$RULES" 2>/dev/null
 
-# Atomic load. On failure, delete the table so we never leave a half-applied
-# ruleset that could lock the device out.
-flush_table
-if nft -f "$RULES" 2>/tmp/ga-firewall.err; then
+# A short file is not a syntax error for nft: an empty one loads "successfully", and
+# one cut off after the delete line would only delete. So: the end marker must be there ...
+if [ "$(tail -n 1 "$RULES" 2>/dev/null)" != "# complete" ]; then
+	load_failed load-failed "the rules file could not be written completely"
+	rm -f "$RULES"
+	exit 0
+fi
+
+# ... and after loading, the kernel is asked, not the exit code.
+# shellcheck disable=SC2086
+if ! ERR="$(nft -f "$RULES" 2>&1)"; then
+	load_failed load-failed "$ERR"
+elif ! nft list table $TABLE >/dev/null 2>&1; then
+	load_failed load-failed "nft reported success, but the table is not there"
+else
 	log "active (allowlist) — LAN open: tcp $HOST_ALLOW_TCP (host), tcp $CONTAINER_ALLOW_TCP (container)"
 	write_status true default true
-else
-	log_err "nft load FAILED — firewall NOT active, device is UNFILTERED (fail-open): $(cat /tmp/ga-firewall.err 2>/dev/null)"
-	flush_table
-	write_status false load-failed false
 fi
-rm -f "$RULES" /tmp/ga-firewall.err
+rm -f "$RULES"
 exit 0

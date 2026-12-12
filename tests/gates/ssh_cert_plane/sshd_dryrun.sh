@@ -41,6 +41,7 @@
 # baked.
 # -----------------------------------------------------------------------------
 set -uo pipefail
+export TMPDIR="${TMPDIR:-/tmp}"   # ga-ssh-posture uses /run on the device, which needs root
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 OVL="$ROOT/buildroot-external/rootfs-overlay"
