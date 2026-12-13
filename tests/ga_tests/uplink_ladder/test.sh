@@ -383,6 +383,29 @@ MM_OUT="$WORK/mm-nosim" NM_DEVICES="$WORK/dev-no-sim" tick full "$WORK/dsgw-prof
 jq -e '.modem.present==true and .modem.registered==false and .modem.state=="failed" and .modem.failed_reason=="sim-missing"' "$WORK/status.json" >/dev/null 2>&1 && PASS "SIM missing: present, not registered, reason carried" || FAIL "sim-missing block" "$(cat "$WORK/status.json")"
 MM_OUT="$WORK/mm-none" NM_DEVICES="$WORK/dev-no-modem" tick full "$WORK/dsgw-profiles" 1000480
 jq -e '.modem.present==false and .modem.registered==false and .modem.bearer_up==false' "$WORK/status.json" >/dev/null 2>&1 && PASS "no modem at all: present=false" || FAIL "absent modem block" "$(cat "$WORK/status.json")"
+# 2026-12-13, DUT2 in Germany: ModemManager said "gsm" for a Cat-M1 link and the SIM
+# roamed on every network. The real radio comes from the extended signal values.
+cat > "$WORK/mm-roam" <<'MM'
+modem.generic.state                      : connected
+modem.generic.state-failed-reason        : --
+modem.3gpp.operator-name                 : Vodafone.de
+modem.3gpp.operator-code                 : 26202
+modem.3gpp.registration-state            : roaming
+modem.generic.access-technologies.value[1] : gsm
+modem.generic.signal-quality.value       : 40
+modem.signal.refresh.rate                : 30
+modem.signal.lte.rsrq                    : -14.00
+modem.signal.lte.rsrp                    : -113.00
+MM
+MM_OUT="$WORK/mm-roam" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000600
+jq -e '.modem.roaming==true and .modem.operator_code=="26202" and .modem.rat=="lte" and .modem.lte_rsrp==-113 and .modem.lte_rsrq==-14 and .modem.tech=="gsm"' "$WORK/status.json" >/dev/null 2>&1 \
+  && PASS "roaming, network code and the real radio (lte from the signal values, ModemManager's 'gsm' kept as reported)" || FAIL "roaming/rat block" "$(cat "$WORK/status.json")"
+! grep -q -- "--signal-setup" "$WORK/nm.log" && PASS "signal polling already on: not set up again" || FAIL "signal setup repeated" "$(grep -- --signal-setup "$WORK/nm.log")"
+sed 's/^modem.signal.refresh.rate .*/modem.signal.refresh.rate                : 0/; /^modem.signal.lte/d; s/^modem.3gpp.registration-state .*/modem.3gpp.registration-state            : home/' "$WORK/mm-roam" > "$WORK/mm-home"
+printf 'modem.signal.gsm.rssi                    : -71.00\n' >> "$WORK/mm-home"; : > "$WORK/nm.log"
+MM_OUT="$WORK/mm-home" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000720
+jq -e '.modem.roaming==false and .modem.rat=="gsm" and .modem.lte_rsrp==null' "$WORK/status.json" >/dev/null 2>&1 && PASS "home network on 2G: roaming false, rat gsm, no LTE values" || FAIL "home/gsm block" "$(cat "$WORK/status.json")"
+grep -q -- "--signal-setup=60" "$WORK/nm.log" && PASS "signal polling off: switched on (a ModemManager setting, nothing written to the modem)" || FAIL "signal setup missing" "$(tr '\n' ';' < "$WORK/nm.log")"
 
 echo "--- DSGW: the APN is configuration (file > board default > auto) ---"
 reset_state; dsgw_env

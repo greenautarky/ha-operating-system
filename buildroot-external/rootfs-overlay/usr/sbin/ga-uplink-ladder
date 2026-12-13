@@ -299,13 +299,35 @@ modem_status() {
     _tech=$(mm_get 'modem\.generic\.access-technologies\.value\[1\]')
     _q=$(mm_get 'modem\.generic\.signal-quality\.value')
     case "$_q" in ''|*[!0-9]*) _sig=null ;; *) _sig=$_q ;; esac
+    # Roaming and the network code: the SIM in use roams on every network it uses
+    # (2026-12 field test), and a home/roaming split is what a support person asks first.
+    _roam=false; [ "$(mm_get 'modem\.3gpp\.registration-state')" = roaming ] && _roam=true
+    _opc=$(mm_get 'modem\.3gpp\.operator-code'); case "$_opc" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) _opc="" ;; esac
+    # The radio actually in use. ModemManager names a Quectel BG96 LTE-M link "gsm"
+    # (2026-12-13: access tech gsm while the modem said CAT-M1, band 20). Its extended
+    # signal values tell the truth: lte.* present = LTE family, gsm.* = 2G. Polling them
+    # needs --signal-setup once per ModemManager start (a setting of ModemManager,
+    # nothing is written into the modem).
+    _rat=""; _rsrp=null; _rsrq=null
+    if [ -n "$_mm" ]; then
+        _sg=$($MMCLI -m any --signal-get -K 2>/dev/null) || _sg=""
+        if ! printf '%s\n' "$_sg" | grep -Eq 'modem\.signal\.refresh\.rate[[:space:]]*:[[:space:]]*[1-9]'; then
+            $MMCLI -m any --signal-setup=60 >/dev/null 2>&1 || log warning "mmcli --signal-setup failed: no radio type and no LTE signal values this tick"
+        fi
+        _rsrp=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.lte\.rsrp[[:space:]]*:[[:space:]]*//p' | head -1)
+        _rsrq=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.lte\.rsrq[[:space:]]*:[[:space:]]*//p' | head -1)
+        _gsm=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.gsm\.rssi[[:space:]]*:[[:space:]]*//p' | head -1)
+        num() { case "$1" in -[0-9]*|[0-9]*) printf '%s' "${1%%.*}" ;; *) printf null ;; esac; }
+        _rsrp=$(num "$_rsrp"); _rsrq=$(num "$_rsrq"); _gsm=$(num "$_gsm")
+        if [ "$_rsrp" != null ]; then _rat=lte; elif [ "$_gsm" != null ]; then _rat=gsm; fi
+    fi
     [ "$_st" = connected ] && _bearer=true
     case "$_mst" in registered|connected|connecting|disconnecting) _reg=true ;; esac
     [ "$_bearer" = true ] && _reg=true
     [ -n "$_dev" ] && _iface=$($NMCLI -g GENERAL.IP-IFACE device show "$_dev" 2>/dev/null | head -1)
-    printf '{"present":%s,"registered":%s,"bearer_up":%s,"iface":"%s","state":"%s","failed_reason":"%s","operator":"%s","tech":"%s","signal":%s}' \
+    printf '{"present":%s,"registered":%s,"bearer_up":%s,"iface":"%s","state":"%s","failed_reason":"%s","operator":"%s","tech":"%s","signal":%s,"roaming":%s,"operator_code":"%s","rat":"%s","lte_rsrp":%s,"lte_rsrq":%s}' \
         "$_present" "$_reg" "$_bearer" "$(json_str "$_iface")" "$(json_str "$_mst")" "$(json_str "$_why")" \
-        "$(json_str "$_op")" "$(json_str "$_tech")" "$_sig"
+        "$(json_str "$_op")" "$(json_str "$_tech")" "$_sig" "$_roam" "$_opc" "$_rat" "$_rsrp" "$_rsrq"
 }
 
 # A modem that reports `failed / sim-missing` for longer than SIM_GRACE_S gets a
