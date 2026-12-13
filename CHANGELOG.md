@@ -12,6 +12,15 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (feat/1.6-haos18): the uplink ladder repairs a stuck link; one gate and one log for hard watchdog actions (Odoo #2112)
+
+- **New last rung of `ga-uplink-ladder`, on both boards.** No default route for 15 min and nothing else helped: reload the Wi-Fi driver and connect (only if the radio is stuck, not if the router is off), or Ethernet link down/up (only if Ethernet is enabled and has a carrier). Still stuck 10 min later: reboot. Connected but no internet for 30 min and no other way out: one soft reconnect. Repeats every 6 h.
+- **New `ga-recover`: the only place that reloads a driver, resets a link or reboots for a network fault.** Never during an OS install or shutdown; a reboot at most once per 24 h and three in a row over all watchdogs. Reboot can be switched off per device: `GA_RECOVER_REBOOT=0`, or the marker `ga-no-auto-reboot` in ga_manager's data directory.
+- **Behaviour change for `ga-wifi-watchdog`:** it uses `ga-recover`, so its reboot limit goes from 3 per 6 h to the common one, it no longer reboots during an OS install, and it now also runs on the DSGW-210.
+- **New `ga-watchdog-log`:** every action and its result, kept on `/mnt/data`, published as `/share/ga-watchdog-actions.json`. Writers: `ga-uplink-ladder`, `ga-wifi-watchdog` and `ga-mesh-watchdog`.
+- Not changed: storage, kernel and hardware watchdogs; the steps of `ga-mesh-watchdog` (its reboot step stays off, it shares the reboot ledger).
+- Tests: `tests/ga_tests/link_repair` (LR-01..47, 31 checks), `tests/ga_tests/watchdog_log` (WDLOG-01..11), build test WIFI-15. Not yet run on a device.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 
 `ga-rauc-install` first asks the store for `haos_<board>-<version>.delta-from-<running release>.raucb`: a signed bundle with xdelta3 patches against the running rootfs and kernel. Without one (404) the update runs as before. A probe that fails for any other reason gets one try, then the full bundle follows without a pause. A delta is only taken from the slot of the requested release, its download resumes after a reboot, and a refused delta is skipped only until another file is published under its name. Any delta failure installs the full bundle in the same run; `ga-rauc-install.delta.json` says which payload was used and why. `GA_OTA_DELTA=0` switches it off. The first possible delta is 1.6.3 to the next release; no release publishes delta bundles yet. Generator: `scripts/ota-delta/make-delta-bundle.sh`.

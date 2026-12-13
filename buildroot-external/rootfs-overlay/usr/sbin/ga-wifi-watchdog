@@ -1,5 +1,6 @@
 #!/bin/sh
-# ga-wifi-watchdog — recover two distinct rtw88_8723ds runtime WiFi failures,
+# ga-wifi-watchdog — recover two distinct rtw88 runtime WiFi failures (RTL8723DS
+# on the iHost; the DSGW-210's RTL8821CS uses the same driver family),
 # both of which strand the device while wlan0 stays UP at a STRONG signal, and
 # both invisible to a simple "is wlan0 up?" check.
 #
@@ -24,9 +25,8 @@
 # that beacon-loss is usually EXTERNAL, not device-local):
 #   * Mode B (degraded-TX) — device-local + reboot-fixable — ESCALATES:
 #       1. in-place module reload (rmmod/modprobe) — cheapest recovery;
-#       2. if the NEXT check still shows it, a GUARDED reboot — bounded to
-#          REBOOT_MAX within REBOOT_WINDOW_S so a genuine hardware fault can never
-#      cause a boot loop (mirrors the ga-boot-check / ga-crash-marker ledger).
+#       2. if the NEXT check still shows it, a reboot - within the limits ga-recover
+#          holds for all watchdogs (one per 24 h, three in a row).
 #   * Mode C (beacon-loss only) — DETECT + REPORT, NO radio action. Beacon-loss
 #     at strong signal is almost always external interference or a marginal
 #     antenna (neither reload- nor reboot-fixable); the device only surfaces it
@@ -40,12 +40,10 @@
 set -eu
 
 TAG="ga-wifi-watchdog"
-SDIO_DEV="/sys/bus/sdio/devices/mmc1:0001:1"
 IFACE="wlan0"
 ERR_STATE="/run/ga-wifi-watchdog.errcount"      # last-seen tx-report error count
 STREAK_STATE="/run/ga-wifi-watchdog.streak"     # consecutive degraded checks
 RELOADED_MARK="/run/ga-wifi-watchdog.reloaded"  # a reload was already tried this session
-REBOOT_LEDGER="/mnt/data/.ga-wifi-recover-reboots"  # epoch per reboot (persists across boots)
 
 # ---- tunables ----
 ERR_DELTA_THRESHOLD=15   # NEW tx-report errors since last check = actively failing (mode B)
@@ -54,9 +52,6 @@ BEACON_LOSS_THRESHOLD=20 # NEW CTRL-EVENT-BEACON-LOSS in the window = flapping (
                          # A stable link produces ~0; the K0 pathology was ~140 per 3 min.
 STREAK_TO_ACT=2          # require N consecutive degraded checks (anti-flap)
 MIN_RSSI_DBM=-72         # only act on a strong link (negative int compare is fine in sh)
-RELOAD_SETTLE_S=25       # wait for wlan0 to re-associate after a module reload
-REBOOT_MAX=3             # at most this many self-reboots ...
-REBOOT_WINDOW_S=21600    # ... within 6 h; beyond that, stop (likely hardware)
 
 # Health surface: written on EVERY check into the /share addon<->host bridge, so
 # ga_manager can put the device's own WiFi state in /info (the fleet-manager then
@@ -107,7 +102,6 @@ JSON
 }
 
 # ---- preconditions ----
-[ -d "$SDIO_DEV" ] || { log "no rtw SDIO device — not an iHost WiFi chip, skip"; exit 0; }
 [ -d "/sys/class/net/$IFACE" ] || { log "$IFACE absent — cold-boot recovery is ga-rtw-recover's job, skip"; exit 0; }
 # Only matters if this WiFi is the ACTIVE uplink; on ethernet a TX hang doesn't strand us.
 if ! ip route 2>/dev/null | grep -q "^default .* dev $IFACE "; then
@@ -172,6 +166,7 @@ else
     streak=0
     # healthy check clears the "reload already tried" latch
     rm -f "$RELOADED_MARK"
+    if [ -f /mnt/data/ga-recover/pending.wifi-watchdog ]; then "${GA_RECOVER:-/usr/libexec/ga-recover}" recovered wifi-watchdog || true; fi
 fi
 printf '%s\n' "$streak" > "$STREAK_STATE"
 
@@ -188,51 +183,26 @@ act_threshold="$STREAK_TO_ACT"
 # ---- confirmed degraded: recover ----
 printf '0\n' > "$STREAK_STATE"
 
+# Both steps go through ga-recover (Odoo #2112): never during an OS install, one
+# reboot per 24 h and three in a row over all watchdogs, switchable per device,
+# written to the watchdog log first. ga-recover records the last action too.
+RECOVER="${GA_RECOVER:-/usr/libexec/ga-recover}"
+WHY="Wi-Fi connected but not sending ($delta new tx errors, ${rssi} dBm)"
+
 reload_stack() {
-    logw "degraded WiFi confirmed (tx=$degraded_tx beacon=$degraded_beacon) — reloading rtw88_8723ds module stack"
-    for m in rtw88_8723ds rtw88_8723d rtw88_8723x rtw88_sdio; do
-        if lsmod 2>/dev/null | grep -q "^${m} "; then
-            rmmod "$m" 2>/dev/null && log "unloaded $m" || log "rmmod $m failed — continuing"
-        fi
-    done
-    modprobe rtw88_8723ds || log "modprobe rtw88_8723ds failed"
-    i=0
-    while [ "$i" -lt "$RELOAD_SETTLE_S" ]; do
-        [ -d "/sys/class/net/$IFACE" ] && iw dev "$IFACE" link 2>/dev/null | grep -q "Connected to" && break
-        sleep 1
-        i=$(( i + 1 ))
-    done
+    logw "degraded WiFi confirmed (tx=$degraded_tx beacon=$degraded_beacon) — reloading the Wi-Fi driver"
+    _uuid=$(nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$IFACE" '$2==d {print $1; exit}')
+    "$RECOVER" act wifi-watchdog wifi-driver "$WHY" "$_uuid" || true
     # Reset the error baseline so the NEXT tick measures errors produced AFTER the
     # reload — that's how we tell whether the reload actually fixed the TX path.
-    printf '%s\n' "$(dmesg 2>/dev/null | grep -c 'failed to get tx report' || echo 0)" > "$ERR_STATE"
-    record_action "reload"
+    printf '%s\n' "$(dmesg 2>/dev/null | grep -c 'failed to get tx report' || true)" > "$ERR_STATE"
+    write_health
 }
 
 guarded_reboot() {
-    now=$(date +%s 2>/dev/null || echo 0)
-    recent=0
-    fresh=""
-    if [ -f "$REBOOT_LEDGER" ]; then
-        while IFS= read -r ts; do
-            [ -n "$ts" ] || continue
-            if [ "$(( now - ts ))" -lt "$REBOOT_WINDOW_S" ]; then
-                fresh="${fresh}${ts}
-"
-                recent=$(( recent + 1 ))
-            fi
-        done < "$REBOOT_LEDGER"
-        printf '%s' "$fresh" > "$REBOOT_LEDGER" 2>/dev/null || true
-    fi
-    if [ "$recent" -ge "$REBOOT_MAX" ]; then
-        loge "reload did NOT clear degraded TX, and already rebooted ${recent}x in ${REBOOT_WINDOW_S}s — NOT rebooting (likely hardware); leaving device degraded for inspection"
-        record_action "reboot-capped"
-        return 0
-    fi
-    printf '%s\n' "$now" >> "$REBOOT_LEDGER" 2>/dev/null || true
-    loge "reload did NOT clear degraded TX — scheduling reboot ($(( recent + 1 ))/${REBOOT_MAX} in window)"
-    record_action "reboot"
-    sync
-    systemctl reboot
+    loge "reload did NOT clear degraded TX — asking for a reboot"
+    "$RECOVER" act wifi-watchdog reboot "$WHY; the driver reload did not help" || true
+    write_health
 }
 
 if [ "$degraded_tx" -eq 1 ]; then

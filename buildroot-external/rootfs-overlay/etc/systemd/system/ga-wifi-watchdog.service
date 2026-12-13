@@ -1,14 +1,14 @@
 [Unit]
 Description=Recover rtw88_8723ds WiFi runtime degraded-TX hang (mode B)
 After=NetworkManager.service
-# Only on hardware that actually has the iHost rtw SDIO WiFi chip.
-ConditionPathExists=/sys/bus/sdio/devices/mmc1:0001:1
+# Only while there is a Wi-Fi interface (both boards: rtw88 over SDIO).
+ConditionPathExists=/sys/class/net/wlan0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/ga-wifi-watchdog
 Nice=10
-TimeoutStartSec=90
+TimeoutStartSec=180
 
 # Runs every 3 min. At the default level every run put PID 1's "Starting",
 # "Finished"/"Deactivated" and the script's routine info lines into the
