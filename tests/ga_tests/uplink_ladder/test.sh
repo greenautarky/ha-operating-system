@@ -403,9 +403,17 @@ jq -e '.modem.roaming==true and .modem.operator_code=="26202" and .modem.rat=="l
 ! grep -q -- "--signal-setup" "$WORK/nm.log" && PASS "signal polling already on: not set up again" || FAIL "signal setup repeated" "$(grep -- --signal-setup "$WORK/nm.log")"
 sed 's/^modem.signal.refresh.rate .*/modem.signal.refresh.rate                : 0/; /^modem.signal.lte/d; s/^modem.3gpp.registration-state .*/modem.3gpp.registration-state            : home/' "$WORK/mm-roam" > "$WORK/mm-home"
 printf 'modem.signal.gsm.rssi                    : -71.00\n' >> "$WORK/mm-home"; : > "$WORK/nm.log"
+rm -f "$WORK/state.sigsetup"   # a new boot: the once-per-boot record lives under /run
 MM_OUT="$WORK/mm-home" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000720
 jq -e '.modem.roaming==false and .modem.rat=="gsm" and .modem.lte_rsrp==null' "$WORK/status.json" >/dev/null 2>&1 && PASS "home network on 2G: roaming false, rat gsm, no LTE values" || FAIL "home/gsm block" "$(cat "$WORK/status.json")"
 grep -q -- "--signal-setup=60" "$WORK/nm.log" && PASS "signal polling off: switched on (a ModemManager setting, nothing written to the modem)" || FAIL "signal setup missing" "$(tr '\n' ';' < "$WORK/nm.log")"
+: > "$WORK/nm.log"; MM_OUT="$WORK/mm-home" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000840
+! grep -q -- "--signal-setup" "$WORK/nm.log" && PASS "signal setup at most once per boot (no call, no warning on every tick)" || FAIL "signal setup repeated" "$(grep -- --signal-setup "$WORK/nm.log")"
+# A malformed value from mmcli must never make the hand-built JSON invalid (review 2026-12-13).
+sed 's/^modem.signal.lte.rsrp .*/modem.signal.lte.rsrp : -113 dBm/; s/^modem.signal.lte.rsrq .*/modem.signal.lte.rsrq : 0123/' "$WORK/mm-roam" > "$WORK/mm-bad"
+MM_OUT="$WORK/mm-bad" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000960
+jq -e '.modem.lte_rsrp==null and .modem.lte_rsrq==null and .modem.roaming==true' "$WORK/status.json" >/dev/null 2>&1 \
+  && PASS "malformed signal values become null, the status file stays valid JSON" || FAIL "malformed values" "$(cat "$WORK/status.json")"
 
 echo "--- DSGW: the APN is configuration (file > board default > auto) ---"
 reset_state; dsgw_env
