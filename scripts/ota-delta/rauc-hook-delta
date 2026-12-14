@@ -7,6 +7,15 @@
 # boot, spl - is handed unchanged to `hook-full`, the very hook of the full
 # bundle of the same release, shipped next to this file.
 #
+# install-check runs FIRST, before RAUC marks the target slot bad or touches
+# the shared boot partition (rauc 1.13 install.c: the bundle hook runs before
+# the slot loop). Everything that can be known before writing is checked there
+# for every patched class: the manifest keys, the decoder, the memory cap, the
+# page cache drop, the running slot and its sha256. A refusal there leaves both
+# slots and the boot files exactly as they were (#2285 B1). The slot-install
+# step checks the base again: the install-check is an early exit, not a
+# replacement for the check right before the write.
+#
 # Per image, in this order, and every step is a hard gate:
 #   1. find the running slot of this class (system.conf + rauc.slot= on the
 #      kernel command line); refuse if it is the target itself
@@ -82,10 +91,10 @@ running_device() {
     ' "$SYSTEM_CONF"
 }
 
-delta_install() {
-    cls="$RAUC_SLOT_CLASS"; patch="$RAUC_IMAGE_NAME"; dev="$RAUC_SLOT_DEVICE"
-    MANIFEST="${GA_DELTA_MANIFEST:-$(dirname "$patch")/manifest.raucm}"
-    [ -r "$MANIFEST" ] && [ -f "$patch" ] && [ -n "$dev" ] || refuse manifest_invalid "no manifest/patch/target for class '$cls'"
+# preflight <class> — every check that needs no write; sets from_size, to_size,
+# from_sha, to_sha, DECODER, src. MANIFEST must be set.
+preflight() {
+    cls="$1"
     from_size="$(mf_get "${cls}_from_size")";   to_size="$(mf_get "${cls}_to_size")"
     from_sha="$(mf_get "${cls}_from_sha256")";  to_sha="$(mf_get "${cls}_to_sha256")"
     is_num "$from_size" && is_num "$to_size" && is_sha "$from_sha" && is_sha "$to_sha" \
@@ -99,10 +108,30 @@ delta_install() {
     ( ulimit -v "$MEM_KB" ) 2>/dev/null || refuse no_memcap "cannot enforce the decoder memory cap (ulimit -v $MEM_KB)"
     [ -w "$DROP_CACHES" ] || refuse no_cache_drop "$DROP_CACHES is not writable: the read-back would not prove the medium"
     src="$(running_device "$cls")" || refuse base_unknown "cannot tell the running $cls slot (system.conf / rauc.slot=)"
-    [ "$src" != "$dev" ] || refuse base_unknown "running $cls slot is the install target ($dev)"
+    [ "$src" != "${dev:-}" ] || refuse base_unknown "running $cls slot is the install target ($dev)"
     have="$(slot_hash "$src" "$from_size")"
     [ "$have" = "$from_sha" ] || refuse base_mismatch "running $cls slot $src: sha256 over $from_size bytes is ${have:-unreadable}, expected $from_sha"
-    echo "GA delta: $cls base verified ($from_size bytes of $src)"
+    echo "GA delta: $cls base verified ($from_size bytes of $src)" >&2
+}
+
+# install_check — before anything is touched: every patched class must pass its preflight
+install_check() {
+    MANIFEST="${GA_DELTA_MANIFEST:-$DIR/manifest.raucm}"
+    [ -r "$MANIFEST" ] || refuse manifest_invalid "no manifest next to the hook ($MANIFEST)"
+    dev=""   # the target is not known yet; it is never the running slot (rauc picks the other one)
+    for c in rootfs kernel; do
+        RAUC_SLOT_CLASS="$c"
+        preflight "$c"
+    done
+    RAUC_SLOT_CLASS=""
+    rm -f "$REASON_FILE"
+}
+
+delta_install() {
+    cls="$RAUC_SLOT_CLASS"; patch="$RAUC_IMAGE_NAME"; dev="$RAUC_SLOT_DEVICE"
+    MANIFEST="${GA_DELTA_MANIFEST:-$(dirname "$patch")/manifest.raucm}"
+    [ -r "$MANIFEST" ] && [ -f "$patch" ] && [ -n "$dev" ] || refuse manifest_invalid "no manifest/patch/target for class '$cls'"
+    preflight "$cls"
 
     rcf="$(mktemp "${TMPDIR:-/tmp}/ga-delta-rc.XXXXXX")" || refuse write_failed "no temp file"
     # the decoder runs under a hard address-space cap; its status goes to $rcf
@@ -129,6 +158,8 @@ delta_install() {
 }
 
 case "$1" in
+    install-check)
+        install_check ;;
     slot-install)
         case "${RAUC_SLOT_CLASS:-}" in
             rootfs|kernel) delta_install; exit 0 ;;
