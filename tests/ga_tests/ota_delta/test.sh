@@ -38,7 +38,9 @@
 #   OTD-14  generator: the decoder's architecture is the BOARD's, from a pinned
 #           table keyed on the RAUC compatible: dsgw210 + aarch64 builds, dsgw210
 #           + armv7 is refused, ihost + aarch64 is refused (iHost unchanged),
-#           an unlisted board is refused
+#           an unlisted board is refused; a decoder with the board's machine but
+#           the wrong ELF class, big-endian, or a program interpreter (dynamic)
+#           is refused
 #   OTD-15  aarch64 (qemu-user, the static decoder of build-xdelta3.sh aarch64):
 #           apply is byte-exact; corrupted patch refused; peak RSS reported
 #           (needs GA_OTD_AARCH64_STATIC, else SKIPPED loudly and counted;
@@ -142,8 +144,10 @@ mkfull N1 BOSv1.6.4 "$WORK/in/haos_ihost-18.4.1.6.raucb"
 # a stand-in decoder that is an ARM ELF header (the generator checks the
 # machine; the host tests run the hook with the host's xdelta3 instead)
 printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\050\000' > "$WORK/arm-fake"; chmod +x "$WORK/arm-fake"
+head -c 32 /dev/zero >> "$WORK/arm-fake"     # to the full 52-byte ELF32 header, no program headers
 # the same for aarch64: ELFCLASS64, e_machine 0xb7 (EM_AARCH64)
 printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000' > "$WORK/arm64-fake"; chmod +x "$WORK/arm64-fake"
+head -c 44 /dev/zero >> "$WORK/arm64-fake"   # to the full 64-byte ELF64 header, no program headers
 
 echo "== generator"
 OUT="$WORK/out"
@@ -320,6 +324,28 @@ gen haos_dsgw210 "$WORK/arm-fake" "$WORK/o14b" "$WORK/g14b.log"; g=$?
 ok "OTD-14 dsgw210 + armv7 decoder refused, nothing written" "[ $g != 0 ] && grep -q 'not an ARM64 (EM_AARCH64, aarch64) binary for haos-dsgw210' '$WORK/g14b.log' && [ ! -e '$WORK/o14b' ]" "rc=$g $(tail -n 1 "$WORK/g14b.log")"
 gen haos_ihost "$WORK/arm64-fake" "$WORK/o14c" "$WORK/g14c.log"; g=$?
 ok "OTD-14 ihost + aarch64 decoder refused, nothing written (iHost unchanged)" "[ $g != 0 ] && grep -q 'not an ARM (EM_ARM, armv7) binary for haos-ihost' '$WORK/g14c.log' && [ ! -e '$WORK/o14c' ]" "rc=$g $(tail -n 1 "$WORK/g14c.log")"
+# stubs with the dsgw210 machine (0xb7) but a defect each: class 32, big-endian,
+# and an ELF64 with one program header of type PT_INTERP (a dynamic binary)
+python3 -I - "$WORK" <<'PYSTUB'
+import struct, sys
+w = sys.argv[1]
+def ehdr64(ident_class=2, data=1, phoff=0, phnum=0):
+    ident = b"\x7fELF" + bytes([ident_class, data, 1]) + bytes(9)
+    return ident + struct.pack("<HHIQQQIHHHHHH", 2, 0xb7, 1, 0, phoff, 0, 0, 64, 56, phnum, 0, 0, 0)
+open(w + "/arm64-class32", "wb").write(b"\x7fELF" + bytes([1, 1, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7))
+open(w + "/arm64-bigendian", "wb").write(b"\x7fELF" + bytes([2, 2, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7))
+open(w + "/arm64-dynamic", "wb").write(ehdr64(phoff=64, phnum=2) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0) + struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 0, 0, 0))
+open(w + "/arm64-static", "wb").write(ehdr64(phoff=64, phnum=1) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0))
+PYSTUB
+chmod +x "$WORK"/arm64-class32 "$WORK"/arm64-bigendian "$WORK"/arm64-dynamic "$WORK"/arm64-static
+head -c 40 "$WORK/arm64-static" > "$WORK/arm64-truncated"; chmod +x "$WORK/arm64-truncated"
+for v in class32:'wrong ELF class' bigendian:'not little-endian' dynamic:'dynamically linked' truncated:'header is truncated'; do
+  n="${v%%:*}"; m="${v#*:}"
+  gen haos_dsgw210 "$WORK/arm64-$n" "$WORK/o14-$n" "$WORK/g14-$n.log"; g=$?
+  ok "OTD-14 dsgw210 + aarch64 decoder that is $n: refused ($m), nothing written" "[ $g != 0 ] && grep -q '$m' '$WORK/g14-$n.log' && [ ! -e '$WORK/o14-$n' ]" "rc=$g $(tail -n 1 "$WORK/g14-$n.log")"
+done
+gen haos_dsgw210 "$WORK/arm64-static" "$WORK/o14-static" "$WORK/g14-static.log"; g=$?
+ok "OTD-14 must not flag: the same ELF64 with only a PT_LOAD header builds" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g14-static.log")"
 gen haos_other "$WORK/arm-fake" "$WORK/o14d" "$WORK/g14d.log"; g=$?
 ok "OTD-14 a board without a pinned decoder architecture is refused" "[ $g != 0 ] && grep -q \"no decoder architecture pinned for compatible 'haos-otherboard'\" '$WORK/g14d.log' && [ ! -e '$WORK/o14d' ]" "rc=$g $(tail -n 1 "$WORK/g14d.log")"
 
@@ -343,6 +369,10 @@ if command -v qemu-arm-static >/dev/null 2>&1 && { [ -x "${GA_OTD_ARM_STATIC:-/n
 subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
   ok "OTD-11 armv7 peak RSS of the apply (qemu-user incl. emulator) ${RSS} kB is below 64 MiB" "[ '${RSS:-999999}' -lt 65536 ]"
+  if [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ]; then
+    gen haos_ihost "$GA_OTD_ARM_STATIC" "$WORK/o11" "$WORK/g11.log"; g=$?
+    ok "OTD-11 must not flag: the real static armv7 decoder passes the generator for ihost" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g11.log")"
+  fi
 else
   SKIP "OTD-11 armv7 under qemu: set GA_OTD_ARM_ROOT to a Debian armhf root with usr/bin/xdelta3 (+ qemu-arm-static), or GA_OTD_ARM_STATIC=<static armv7 xdelta3>"
   [ -z "${GA_OTD_REQUIRE_ARM:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_ARM set but no armv7 root" >&2; fail=$((fail+1)); }
@@ -362,6 +392,8 @@ if command -v qemu-aarch64-static >/dev/null 2>&1 && [ -x "${GA_OTD_AARCH64_STAT
 subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm64-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
   ok "OTD-15 aarch64 peak RSS of the apply (qemu-user incl. emulator) ${RSS64} kB is below 64 MiB" "[ '${RSS64:-999999}' -lt 65536 ]"
+  gen haos_dsgw210 "$GA_OTD_AARCH64_STATIC" "$WORK/o15" "$WORK/g15.log"; g=$?
+  ok "OTD-15 must not flag: the real static aarch64 decoder passes the generator for dsgw210" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g15.log")"
 else
   SKIP "OTD-15 aarch64 under qemu: set GA_OTD_AARCH64_STATIC=<static aarch64 xdelta3 from build-xdelta3.sh aarch64> (+ qemu-aarch64-static)"
   [ -z "${GA_OTD_REQUIRE_AARCH64:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_AARCH64 set but no aarch64 decoder/emulator" >&2; fail=$((fail+1)); }

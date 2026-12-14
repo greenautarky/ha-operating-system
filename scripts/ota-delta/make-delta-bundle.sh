@@ -55,14 +55,14 @@ for t in unsquashfs xdelta3 sha256sum awk "$RAUC"; do command -v "$t" >/dev/null
 # e_machine at offset 18 that the board's RAUC compatible pins below.
 [ "$(head -c 4 "$DECODER" | od -An -c | tr -d ' ')" = '177ELF' ] || die "decoder is not an ELF file: $DECODER"
 
-# decoder_machine <compatible> — "<e_machine as od prints it> <name>" for the
+# decoder_machine <compatible> — "<e_machine as od prints it> <EI_CLASS> <name>" for the
 # board, or failure. A pinned table, never derived from the decoder or the
 # bundle (an audit must not take its expectation from what it audits); a board
 # that is not listed gets no delta. Build the decoder with build-xdelta3.sh.
 decoder_machine() {
   case "$1" in
-    haos-ihost)   echo "2800 ARM (EM_ARM, armv7)" ;;
-    haos-dsgw210) echo "b700 ARM64 (EM_AARCH64, aarch64)" ;;
+    haos-ihost)   echo "2800 1 ARM (EM_ARM, armv7)" ;;
+    haos-dsgw210) echo "b700 2 ARM64 (EM_AARCH64, aarch64)" ;;
     *) return 1 ;;
   esac
 }
@@ -86,8 +86,26 @@ FM="$WORK/from/manifest.raucm"; TM="$WORK/to/manifest.raucm"
 [ "$(mf_get "$FM" update compatible)" = "$(mf_get "$TM" update compatible)" ] || die "the two bundles differ in compatible"
 COMPAT="$(mf_get "$TM" update compatible)"
 WANT="$(decoder_machine "$COMPAT")" || die "no decoder architecture pinned for compatible '$COMPAT' - no delta for this board"
+WANT_MACHINE="${WANT%% *}"; WANT="${WANT#* }"; WANT_CLASS="${WANT%% *}"; WANT_NAME="${WANT#* }"
 GOT="$(od -An -tx1 -j18 -N2 "$DECODER" | tr -d ' ')"
-[ "$GOT" = "${WANT%% *}" ] || die "decoder is not an ${WANT#* } binary for $COMPAT (e_machine $GOT): $DECODER"
+[ "$GOT" = "$WANT_MACHINE" ] || die "decoder is not an $WANT_NAME binary for $COMPAT (e_machine $GOT): $DECODER"
+# le <file> <offset> <bytes> - an unsigned little-endian integer (both boards are LE)
+le() { od -An -tu1 -j"$2" -N"$3" "$1" | awk '{ for (i = 1; i <= NF; i++) b[n++] = $i } END { v = 0; for (i = n - 1; i >= 0; i--) v = v * 256 + b[i]; print v }'; }
+[ "$(le "$DECODER" 4 1)" = "$WANT_CLASS" ] || die "decoder has the wrong ELF class for $COMPAT (EI_CLASS $(le "$DECODER" 4 1), want $WANT_CLASS): $DECODER"
+[ "$(le "$DECODER" 5 1)" = 1 ] || die "decoder is not little-endian (EI_DATA $(le "$DECODER" 5 1)): $DECODER"
+# no program interpreter: the device has no loader/libs for it (a dynamic Debian
+# xdelta3 has the right machine and would only fail on the device, after RAUC
+# marked the target slot bad). Walk the program headers for PT_INTERP (3).
+DSIZE="$(size "$DECODER")"
+[ "$DSIZE" -ge $(( WANT_CLASS == 2 ? 64 : 52 )) ] || die "decoder ELF header is truncated ($DSIZE bytes): $DECODER"
+if [ "$WANT_CLASS" = 2 ]; then PHOFF="$(le "$DECODER" 32 8)"; PHENT="$(le "$DECODER" 54 2)"; PHNUM="$(le "$DECODER" 56 2)"
+else PHOFF="$(le "$DECODER" 28 4)"; PHENT="$(le "$DECODER" 42 2)"; PHNUM="$(le "$DECODER" 44 2)"; fi
+[ "$PHNUM" -le 64 ] || die "decoder has $PHNUM program headers - refused: $DECODER"
+[ "$PHNUM" = 0 ] || [ $(( PHOFF + PHNUM * PHENT )) -le "$DSIZE" ] || die "decoder program headers lie outside the file - refused: $DECODER"
+i=0; while [ "$i" -lt "$PHNUM" ]; do
+  [ "$(le "$DECODER" $((PHOFF + i * PHENT)) 4)" != 3 ] || die "decoder is dynamically linked (has a program interpreter); ship a static build (build-xdelta3.sh): $DECODER"
+  i=$((i + 1))
+done
 FROM_REL="$(mf_get "$FM" meta.ga release)"; TO_REL="$(mf_get "$TM" meta.ga release)"
 [ -n "$FROM_REL" ] && [ -n "$TO_REL" ] || die "both bundles must carry [meta.ga] release"
 [ "$FROM_REL" != "$TO_REL" ] || die "from and to are the same release ($FROM_REL)"
