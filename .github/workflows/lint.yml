@@ -960,6 +960,11 @@ jobs:
       - name: DSGW-210 power button - readable, never powers the device off
         run: bash tests/gates/dsgw_power_button/selftest.sh
 
+      # Every board image greets as KiBu (hostname + /etc/issue). The DSGW-210 kept the
+      # upstream HAOS defaults unnoticed (2026-12-14); pinned values, live defconfigs, 4 mutants.
+      - name: Board branding - every defconfig is KiBu (hostname + console greeting)
+        run: bash tests/gates/board_branding/selftest.sh
+
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
       # Odoo #1720). Scans the LIVE device-side tree (rootfs overlays + installed package
