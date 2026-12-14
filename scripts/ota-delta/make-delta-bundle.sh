@@ -122,10 +122,13 @@ done
 # manifest: the target's, with rootfs/kernel swapped for the patches. The
 # build-time keys rauc regenerates (sha256, size, verity-*) are dropped.
 awk '
-  /^\[/ { cls = ""; if ($0 == "[image.rootfs]") cls = "rootfs"; else if ($0 == "[image.kernel]") cls = "kernel"; print; next }
+  /^\[/ { hk = ($0 == "[hooks]"); cls = ""; if ($0 == "[image.rootfs]") cls = "rootfs"; else if ($0 == "[image.kernel]") cls = "kernel"; print; next }
   /^(sha256|size|verity-hash|verity-salt|verity-size)=/ { next }
   cls != "" && /^filename=/ { print "filename=" cls ".xdelta3"; print "hooks=install;"; next }
   cls != "" && /^hooks=/ { next }
+  # the bundle hook must run install-check: the delta hook checks the running
+  # slots there, before RAUC touches a slot or the boot files (#2285 B1)
+  hk && /^hooks=/ { if ($0 !~ /install-check/) { sub(/;?$/, ";install-check;") } print; next }
   { print }
 ' "$TM" > "$D/manifest.raucm"
 printf '\n%s\n' "$META" >> "$D/manifest.raucm"
@@ -139,6 +142,7 @@ BUNDLE_ARGS=(--cert "$CERT" --key "$KEY" --keyring "$KEYRING")
 # the signed result must verify and carry what the device will read
 "$RAUC" info --keyring "$KEYRING" "$OUT/$DNAME" >/dev/null || die "the delta bundle does not verify"
 extract "$OUT/$DNAME" "$WORK/verify"
+mf_get "$WORK/verify/manifest.raucm" hooks hooks | grep -q 'install-check' || die "the signed manifest does not run the install-check hook"
 [ "$(mf_get "$WORK/verify/manifest.raucm" meta.ga-delta rootfs_to_sha256)" = "$(sha "$WORK/to/$(img_file "$TM" rootfs)")" ] || die "the signed manifest does not carry the target hash"
 ga_write_sha_sidecar "$OUT/$DNAME"
 
