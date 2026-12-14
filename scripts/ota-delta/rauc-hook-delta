@@ -11,7 +11,8 @@
 # the shared boot partition (rauc 1.13 install.c: the bundle hook runs before
 # the slot loop). Everything that can be known before writing is checked there
 # for every patched class: the manifest keys, the decoder, the memory cap, the
-# page cache drop, the running slot and its sha256. A refusal there leaves both
+# page cache drop, the running slot and its sha256, and a dry run of the decode
+# under the memory cap whose output must hash to the signed target sha256. A refusal there leaves both
 # slots and the boot files exactly as they were (#2285 B1). The slot-install
 # step checks the base again: the install-check is an early exit, not a
 # replacement for the check right before the write.
@@ -114,7 +115,13 @@ preflight() {
     echo "GA delta: $cls base verified ($from_size bytes of $src)" >&2
 }
 
-# install_check — before anything is touched: every patched class must pass its preflight
+# image_file <class> — the filename of [image.<class>] in the manifest
+image_file() {
+    awk -v g="[image.$1]" '/^\[/ { on = ($0 == g); next } on && /^filename=/ { print substr($0, 10); exit }' "$MANIFEST" | tr -d '\r'
+}
+
+# install_check — before anything is touched: every patched class must pass its
+# preflight and a dry run of its decode (read only, output hashed, not written)
 install_check() {
     MANIFEST="${GA_DELTA_MANIFEST:-$DIR/manifest.raucm}"
     [ -r "$MANIFEST" ] || refuse manifest_invalid "no manifest next to the hook ($MANIFEST)"
@@ -122,8 +129,19 @@ install_check() {
     for c in rootfs kernel; do
         RAUC_SLOT_CLASS="$c"
         preflight "$c"
+        patch="$DIR/$(image_file "$c")"
+        [ -f "$patch" ] || refuse manifest_invalid "no patch for $c in the bundle ($patch)"
+        rcf="$(mktemp "${TMPDIR:-/tmp}/ga-delta-rc.XXXXXX")" || refuse write_failed "no temp file"
+        # shellcheck disable=SC3045
+        got="$( { ( ulimit -v "$MEM_KB"
+                    "$DECODER" -d -c -B "$WINDOW" -s "$src" "$patch"; echo $? > "$rcf" ) \
+                  | head -c "$to_size" | sha256sum | awk '{ print $1 }'; } 2>/dev/null )"
+        dec_rc="$(cat "$rcf" 2>/dev/null)"; rm -f "$rcf"
+        if [ "${dec_rc:-1}" != 0 ]; then refuse decode_failed "dry run: xdelta3 exit ${dec_rc:-?} for $c under the ${MEM_KB} kB cap"; fi
+        [ "$got" = "$to_sha" ] || refuse target_mismatch "dry run: the decoded $c hashes to ${got:-nothing}, expected $to_sha"
+        echo "GA delta: $c dry run decoded to the signed target hash" >&2
     done
-    RAUC_SLOT_CLASS=""
+    unset RAUC_SLOT_CLASS
     rm -f "$REASON_FILE"
 }
 

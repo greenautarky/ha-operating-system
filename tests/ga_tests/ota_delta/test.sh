@@ -26,7 +26,8 @@
 #   OTD-12  hook: the read-back must come from the medium - a page cache that
 #           cannot be dropped refuses (no_cache_drop), before the write if known
 #   OTD-14  hook: install-check refuses a wrong base (rootfs or kernel), a missing
-#           decoder or cache drop before anything is written; a good base passes
+#           decoder or cache drop, a corrupted patch or a too small memory cap
+#           (dry run of the decode) before anything is written; a good base passes
 #   OTD-13  nothing in this repo builds deltas for publishing until the hook
 #           refuses a wrong base in install-check (slots still untouched)
 #   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
@@ -250,16 +251,28 @@ run_cases() {  # <hook> <prefix>
   printf '\377' | dd of="$D/rootfs.A" bs=1 seek=1000000 conv=notrunc 2>/dev/null
   checkhook "$D/bundle/hook"
   ok "$P-14a install-check, wrong rootfs base: refused (>= 10 = rauc rejects), base_mismatch, nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = base_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog' && tail -n 1 '$D/out' | grep -q 'GA delta refused (base_mismatch)'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
-  newdev; cp "$H" "$D/bundle/hook"; printf '\377' | dd of="$D/kernel.A" bs=1 seek=1000 conv=notrunc 2>/dev/null
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; printf '\377' | dd of="$D/kernel.A" bs=1 seek=1000 conv=notrunc 2>/dev/null
   checkhook "$D/bundle/hook"
-  ok "$P-14b install-check, wrong KERNEL base: refused as well (both classes are checked)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = base_mismatch ]" "rc=$(rc) reason=$(reason)"
+  ok "$P-14b install-check, wrong KERNEL base: refused as well (both classes are checked)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = base_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
   # a PATH with the shell tools but no xdelta3 - like the device, whose rootfs has none
-  newdev; cp "$H" "$D/bundle/hook"; mkdir -p "$D/nox"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; mkdir -p "$D/nox"
   for t in sh awk sha256sum head tr sed grep dirname mkdir rm cat dd mktemp; do ln -sf "$(command -v $t)" "$D/nox/$t"; done
   checkhook "$D/bundle/hook" GA_DELTA_DECODER="$D/bundle/none" PATH="$D/nox"
-  ok "$P-14c install-check without a decoder: refused (no_decoder)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_decoder ]" "rc=$(rc) reason=$(reason)"
-  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook" GA_DELTA_DROP_CACHES="$D/nodir/x"
-  ok "$P-14d install-check, page cache cannot be dropped: refused (no_cache_drop)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_cache_drop ]" "rc=$(rc) reason=$(reason)"
+  ok "$P-14c install-check without a decoder: refused (no_decoder)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_decoder ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_DROP_CACHES="$D/nodir/x"
+  ok "$P-14d install-check, page cache cannot be dropped: refused (no_cache_drop)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_cache_drop ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; corrupt "$D/bundle/rootfs.xdelta3"; checkhook "$D/bundle/hook"
+  ok "$P-14e install-check, corrupted patch: refused by the dry run (decode_failed|target_mismatch), nothing written" "[ \$(rc) -ge 10 ] && case \"\$(reason)\" in decode_failed|target_mismatch) true;; *) false;; esac && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_MEM_KB=20000
+  ok "$P-14f install-check, memory cap below the decoder's need: refused by the dry run (decode_failed), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decode_failed ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"
+  sed -i "s/^kernel_to_sha256=.*/kernel_to_sha256=$(printf 'x' | sha256sum | cut -d' ' -f1)/" "$D/bundle/manifest.raucm"
+  checkhook "$D/bundle/hook"
+  ok "$P-14i install-check, the decode works but does not give the signed target: refused (target_mismatch), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = target_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; rm "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
+  ok "$P-14g install-check without a manifest: refused (manifest_invalid)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; echo stale > "$D/reason"; checkhook "$D/bundle/hook"
+  ok "$P-14h a passed install-check removes a stale reason code" "[ \$(rc) = 0 ] && [ ! -e '$D/reason' ]" "rc=$(rc)"
   # 09: the bundle's own `hook` file is the hook under test; hook-full is the target's recorder
   newdev; : > "$D/hooklog"; cp "$H" "$D/bundle/hook"
   env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" RAUC_SLOT_CLASS=boot /bin/sh "$D/bundle/hook" slot-install >/dev/null 2>&1
@@ -357,6 +370,10 @@ mutant cache-post   MUT-12b '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_r
 mutant early-check  MUT-14a '    install-check)
         install_check ;;' '    install-check)
         : ;;'
+mutant kernel-early MUT-14b '    for c in rootfs kernel; do
+        RAUC_SLOT_CLASS="$c"' '    for c in rootfs; do
+        RAUC_SLOT_CLASS="$c"'
+mutant dry-run     MUT-14i '[ "$got" = "$to_sha" ] || refuse target_mismatch "dry run' 'true || refuse target_mismatch "dry run'
 mutant dispatch     MUT-09 'rootfs|kernel) delta_install; exit 0 ;;' 'rootfs) delta_install; exit 0 ;;'
 
 echo
