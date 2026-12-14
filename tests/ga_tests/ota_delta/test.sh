@@ -35,6 +35,14 @@
 #   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
 #           byte-exact; peak RSS reported (needs GA_OTD_ARM_ROOT, else SKIPPED
 #           loudly and counted)
+#   OTD-14  generator: the decoder's architecture is the BOARD's, from a pinned
+#           table keyed on the RAUC compatible: dsgw210 + aarch64 builds, dsgw210
+#           + armv7 is refused, ihost + aarch64 is refused (iHost unchanged),
+#           an unlisted board is refused
+#   OTD-15  aarch64 (qemu-user, the static decoder of build-xdelta3.sh aarch64):
+#           apply is byte-exact; corrupted patch refused; peak RSS reported
+#           (needs GA_OTD_AARCH64_STATIC, else SKIPPED loudly and counted;
+#           GA_OTD_REQUIRE_AARCH64 makes the skip a failure)
 #   OTD-R*  red proofs: each guard is mutated out of a COPY of the hook and the
 #           named case must go red (and only that case)
 set -u
@@ -95,13 +103,13 @@ cat > "$WORK/hook-target" <<'EOF'
 echo "$1 class=${RAUC_SLOT_CLASS:-}" >> "${GA_OTD_LOG:-/dev/null}"
 exit 0
 EOF
-mkfull() {  # <N|N1> <release> <outfile>
+mkfull() {  # <N|N1> <release> <outfile> [compatible, default haos-ihost]
   b="$WORK/full-$1"; rm -rf "$b"; mkdir -p "$b"
   cp "$WORK/img/rootfs.$1" "$b/rootfs.img"; cp "$WORK/img/kernel.$1" "$b/kernel.img"
   cp "$WORK/img/boot.N1" "$b/boot.vfat"; cp "$WORK/hook-target" "$b/hook"
   cat > "$b/manifest.raucm" <<EOM
 [update]
-compatible=haos-ihost
+compatible=${4:-haos-ihost}
 version=18.4.1.$([ "$1" = N ] && echo 5 || echo 6)
 
 [meta.ga]
@@ -134,6 +142,8 @@ mkfull N1 BOSv1.6.4 "$WORK/in/haos_ihost-18.4.1.6.raucb"
 # a stand-in decoder that is an ARM ELF header (the generator checks the
 # machine; the host tests run the hook with the host's xdelta3 instead)
 printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\050\000' > "$WORK/arm-fake"; chmod +x "$WORK/arm-fake"
+# the same for aarch64: ELFCLASS64, e_machine 0xb7 (EM_AARCH64)
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000' > "$WORK/arm64-fake"; chmod +x "$WORK/arm64-fake"
 
 echo "== generator"
 OUT="$WORK/out"
@@ -292,6 +302,27 @@ ok "OTD-10 a host (x86) decoder is refused" "[ $g2 != 0 ] && grep -q 'not an ARM
   --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/evil/ca.pem" --out "$WORK/out3" > "$WORK/g3.log" 2>&1; g3=$?
 ok "OTD-10 inputs that do not verify against the keyring are refused" "[ $g3 != 0 ] && grep -q 'does not verify' '$WORK/g3.log'" "rc=$g3"
 
+echo "== decoder architecture per board (OTD-14)"
+mkfull N BOSv1.6.3 "$WORK/in/haos_dsgw210-18.4.1.5.raucb" haos-dsgw210
+mkfull N1 BOSv1.6.4 "$WORK/in/haos_dsgw210-18.4.1.6.raucb" haos-dsgw210
+mkfull N BOSv1.6.3 "$WORK/in/haos_other-18.4.1.5.raucb" haos-otherboard
+mkfull N1 BOSv1.6.4 "$WORK/in/haos_other-18.4.1.6.raucb" haos-otherboard
+gen() {  # <board file prefix> <decoder> <out> <log>
+  "$GEN" --from "$WORK/in/$1-18.4.1.5.raucb" --to "$WORK/in/$1-18.4.1.6.raucb" --decoder "$2" \
+    --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" --out "$3" > "$4" 2>&1
+}
+gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o14a" "$WORK/g14a.log"; g=$?
+DB14="$WORK/o14a/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb"
+ok "OTD-14 dsgw210 + aarch64 decoder: a delta bundle that verifies" "[ $g = 0 ] && '$GA_RAUC' info --keyring '$WORK/ca/ca.pem' '$DB14' >/dev/null 2>&1" "rc=$g $(tail -n 2 "$WORK/g14a.log" | tr '\n' ' ')"
+rm -rf "$WORK/x14"; unsquashfs -no-progress -f -d "$WORK/x14" "$DB14" >/dev/null 2>&1
+ok "OTD-14 dsgw210: the shipped decoder is the aarch64 one, byte for byte" "cmp -s '$WORK/x14/xdelta3' '$WORK/arm64-fake'"
+gen haos_dsgw210 "$WORK/arm-fake" "$WORK/o14b" "$WORK/g14b.log"; g=$?
+ok "OTD-14 dsgw210 + armv7 decoder refused, nothing written" "[ $g != 0 ] && grep -q 'not an ARM64 (EM_AARCH64, aarch64) binary for haos-dsgw210' '$WORK/g14b.log' && [ ! -e '$WORK/o14b' ]" "rc=$g $(tail -n 1 "$WORK/g14b.log")"
+gen haos_ihost "$WORK/arm64-fake" "$WORK/o14c" "$WORK/g14c.log"; g=$?
+ok "OTD-14 ihost + aarch64 decoder refused, nothing written (iHost unchanged)" "[ $g != 0 ] && grep -q 'not an ARM (EM_ARM, armv7) binary for haos-ihost' '$WORK/g14c.log' && [ ! -e '$WORK/o14c' ]" "rc=$g $(tail -n 1 "$WORK/g14c.log")"
+gen haos_other "$WORK/arm-fake" "$WORK/o14d" "$WORK/g14d.log"; g=$?
+ok "OTD-14 a board without a pinned decoder architecture is refused" "[ $g != 0 ] && grep -q \"no decoder architecture pinned for compatible 'haos-otherboard'\" '$WORK/g14d.log' && [ ! -e '$WORK/o14d' ]" "rc=$g $(tail -n 1 "$WORK/g14d.log")"
+
 echo "== armv7 (qemu-user)"
 if command -v qemu-arm-static >/dev/null 2>&1 && { [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ] || [ -x "${GA_OTD_ARM_ROOT:-/nonexistent}/usr/bin/xdelta3" ]; }; then
   # the static decoder the bundle ships (build-xdelta3-armv7.sh), else a Debian armhf root (Phase A)
@@ -315,6 +346,25 @@ print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm-xdelta
 else
   SKIP "OTD-11 armv7 under qemu: set GA_OTD_ARM_ROOT to a Debian armhf root with usr/bin/xdelta3 (+ qemu-arm-static), or GA_OTD_ARM_STATIC=<static armv7 xdelta3>"
   [ -z "${GA_OTD_REQUIRE_ARM:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_ARM set but no armv7 root" >&2; fail=$((fail+1)); }
+fi
+
+echo "== aarch64 (qemu-user, OTD-15)"
+if command -v qemu-aarch64-static >/dev/null 2>&1 && [ -x "${GA_OTD_AARCH64_STATIC:-/nonexistent}" ]; then
+  printf '#!/bin/sh\nexec qemu-aarch64-static "%s" "$@"\n' "$GA_OTD_AARCH64_STATIC" > "$WORK/arm64-xdelta3"; chmod +x "$WORK/arm64-xdelta3"
+  newdev; DEC="$WORK/arm64-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64 decoder applies the generator's patch byte-exact (rootfs)" "[ \$(rc) = 0 ] && tgt_ok rootfs" "rc=$(rc) $(tail -n 3 "$D/out" | tr '\n' ' ')"
+  DEC="$WORK/arm64-xdelta3" runhook "$HOOK" kernel GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64 decoder applies (kernel)" "[ \$(rc) = 0 ] && tgt_ok kernel"
+  newdev; corrupt "$D/bundle/rootfs.xdelta3"
+  DEC="$WORK/arm64-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64: corrupted patch refused" "[ \$(rc) = 12 ] && [ -n \"\$(reason)\" ]"
+  RSS64="$(python3 -I -c 'import subprocess,resource,sys
+subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm64-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
+  ok "OTD-15 aarch64 peak RSS of the apply (qemu-user incl. emulator) ${RSS64} kB is below 64 MiB" "[ '${RSS64:-999999}' -lt 65536 ]"
+else
+  SKIP "OTD-15 aarch64 under qemu: set GA_OTD_AARCH64_STATIC=<static aarch64 xdelta3 from build-xdelta3.sh aarch64> (+ qemu-aarch64-static)"
+  [ -z "${GA_OTD_REQUIRE_AARCH64:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_AARCH64 set but no aarch64 decoder/emulator" >&2; fail=$((fail+1)); }
 fi
 
 # ── condition before the first published delta (review B1) ───────────────────

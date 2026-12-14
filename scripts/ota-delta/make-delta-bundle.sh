@@ -2,7 +2,7 @@
 # make-delta-bundle.sh — build a SIGNED RAUC delta bundle from two archived,
 # shipped full bundles (ADR-0056).
 #
-#   make-delta-bundle.sh --from <N.raucb> --to <N+1.raucb> --decoder <armv7 xdelta3> \
+#   make-delta-bundle.sh --from <N.raucb> --to <N+1.raucb> --decoder <static xdelta3> \
 #       --key <key.pem> --cert <cert.pem> --keyring <keyring.pem> --out <dir>
 #
 # Output in <dir>:
@@ -50,10 +50,22 @@ for v in FROM TO DECODER KEY CERT KEYRING OUT; do [ -n "${!v}" ] || die "--$(ech
 for f in "$FROM" "$TO" "$DECODER" "$KEY" "$CERT" "$KEYRING"; do [ -f "$f" ] || die "no such file: $f"; done
 for t in unsquashfs xdelta3 sha256sum awk "$RAUC"; do command -v "$t" >/dev/null 2>&1 || die "$t not found"; done
 
-# The decoder must be an ARM executable (a host binary would pass every host
-# test and fail on the device): ELF, e_machine 0x28 at offset 18.
+# The decoder must be an executable for the BOARD the bundle is for (a host
+# binary would pass every host test and fail on the device): ELF, and the
+# e_machine at offset 18 that the board's RAUC compatible pins below.
 [ "$(head -c 4 "$DECODER" | od -An -c | tr -d ' ')" = '177ELF' ] || die "decoder is not an ELF file: $DECODER"
-[ "$(od -An -tx1 -j18 -N2 "$DECODER" | tr -d ' ')" = 2800 ] || die "decoder is not an ARM (EM_ARM) binary: $DECODER"
+
+# decoder_machine <compatible> — "<e_machine as od prints it> <name>" for the
+# board, or failure. A pinned table, never derived from the decoder or the
+# bundle (an audit must not take its expectation from what it audits); a board
+# that is not listed gets no delta. Build the decoder with build-xdelta3.sh.
+decoder_machine() {
+  case "$1" in
+    haos-ihost)   echo "2800 ARM (EM_ARM, armv7)" ;;
+    haos-dsgw210) echo "b700 ARM64 (EM_AARCH64, aarch64)" ;;
+    *) return 1 ;;
+  esac
+}
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 sha() { sha256sum "$1" | awk '{ print $1 }'; }
@@ -72,6 +84,10 @@ extract "$TO" "$WORK/to"
 FM="$WORK/from/manifest.raucm"; TM="$WORK/to/manifest.raucm"
 
 [ "$(mf_get "$FM" update compatible)" = "$(mf_get "$TM" update compatible)" ] || die "the two bundles differ in compatible"
+COMPAT="$(mf_get "$TM" update compatible)"
+WANT="$(decoder_machine "$COMPAT")" || die "no decoder architecture pinned for compatible '$COMPAT' - no delta for this board"
+GOT="$(od -An -tx1 -j18 -N2 "$DECODER" | tr -d ' ')"
+[ "$GOT" = "${WANT%% *}" ] || die "decoder is not an ${WANT#* } binary for $COMPAT (e_machine $GOT): $DECODER"
 FROM_REL="$(mf_get "$FM" meta.ga release)"; TO_REL="$(mf_get "$TM" meta.ga release)"
 [ -n "$FROM_REL" ] && [ -n "$TO_REL" ] || die "both bundles must carry [meta.ga] release"
 [ "$FROM_REL" != "$TO_REL" ] || die "from and to are the same release ($FROM_REL)"

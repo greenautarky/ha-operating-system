@@ -272,7 +272,9 @@ jobs:
         # memory cap, running-slot detection, dispatch to the target's own hook,
         # the generator's refusals, the static armv7 decoder under qemu-user
         # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
-        # it is missing), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and ten mutants of the live hook that must each turn
+        # it is missing), the static aarch64 decoder of the DSGW-210 the same way
+        # (build-xdelta3.sh aarch64; GA_OTD_REQUIRE_AARCH64), the decoder
+        # architecture pinned per board (OTD-14), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and ten mutants of the live hook that must each turn
         # the named case red. The installer side (delta first, full fallback)
         # is OTAR-D01..D15 in ota_resume above.
         timeout-minutes: 20
@@ -285,9 +287,16 @@ jobs:
           if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
             sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
           fi
+          if ! command -v qemu-aarch64-static >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-aarch64)" /usr/local/bin/qemu-aarch64-static
+          fi
           command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
+          command -v qemu-aarch64-static || { echo "::error::no aarch64 qemu emulator after install"; exit 1; }
           scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
-          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 bash tests/ga_tests/ota_delta/test.sh
+          scripts/ota-delta/build-xdelta3.sh aarch64 "$RUNNER_TEMP/xdelta3-aarch64"
+          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 \
+            GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
+            bash tests/ga_tests/ota_delta/test.sh
 
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
