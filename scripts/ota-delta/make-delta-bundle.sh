@@ -130,6 +130,12 @@ REPORT="$WORK/report.kv"; : > "$REPORT"
 # be the one decoder-pins.tsv names for this arch. The ELF checks above catch the wrong
 # kind of file; this catches a different file of the right kind.
 PINS="${GA_DELTA_DECODER_PINS:-$HERE/decoder-pins.tsv}"
+# Test overrides are LOUD (rule: a fallback must be loud): a signing run with either one
+# set does not sign against the repo's pins / does not run the shipped decoder the normal way.
+[ -z "${GA_DELTA_DECODER_PINS:-}" ] || echo "make-delta-bundle: WARNING: GA_DELTA_DECODER_PINS=$GA_DELTA_DECODER_PINS overrides decoder-pins.tsv - not for a release" >&2
+for _v in GA_DELTA_EMU_armv7 GA_DELTA_EMU_aarch64; do
+  [ -z "${!_v:-}" ] || echo "make-delta-bundle: WARNING: $_v=${!_v} overrides the qemu-user emulator for the self-check - not for a release" >&2
+done
 [ -f "$PINS" ] || die "no decoder pin file: $PINS"
 DEC_SHA="$(sha "$DECODER")"
 PIN_SHA="$(awk -F'\t' -v a="$WANT_ARCH" '!/^#/ && $1 == a { print $2; exit }' "$PINS")"

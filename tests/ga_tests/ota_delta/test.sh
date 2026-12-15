@@ -345,8 +345,10 @@ w = sys.argv[1]
 def ehdr64(ident_class=2, data=1, phoff=0, phnum=0):
     ident = b"\x7fELF" + bytes([ident_class, data, 1]) + bytes(9)
     return ident + struct.pack("<HHIQQQIHHHHHH", 2, 0xb7, 1, 0, phoff, 0, 0, 64, 56, phnum, 0, 0, 0)
-open(w + "/arm64-class32", "wb").write(b"\x7fELF" + bytes([1, 1, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7))
-open(w + "/arm64-bigendian", "wb").write(b"\x7fELF" + bytes([2, 2, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7))
+# padded to a full 64-byte header: with only its own guard removed (OTD-R), nothing else
+# may stop the stub - a short stub would trip the truncation guard and prove nothing
+open(w + "/arm64-class32", "wb").write((b"\x7fELF" + bytes([1, 1, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7)).ljust(64, b"\0"))
+open(w + "/arm64-bigendian", "wb").write((b"\x7fELF" + bytes([2, 2, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7)).ljust(64, b"\0"))
 open(w + "/arm64-dynamic", "wb").write(ehdr64(phoff=64, phnum=2) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0) + struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 0, 0, 0))
 open(w + "/arm64-static", "wb").write(ehdr64(phoff=64, phnum=1) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0))
 PYSTUB
@@ -374,6 +376,7 @@ GA_DELTA_EMU_aarch64="$WORK/emu-bad" gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/
 ok "OTD-16 a shipped decoder that decodes wrong is never signed (self-check)" "[ $g != 0 ] && grep -q 'self-check: decoded' '$WORK/g16b.log' && [ ! -e '$WORK/o16b/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb' ]" "rc=$g $(tail -n 1 "$WORK/g16b.log")"
 GA_DELTA_EMU_aarch64="$WORK/no-such-emulator" gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o16c" "$WORK/g16c.log"; g=$?
 ok "OTD-16 no emulator for the shipped decoder: refused, never falls back to the host xdelta3" "[ $g != 0 ] && grep -q 'cannot run the shipped aarch64 decoder' '$WORK/g16c.log'" "rc=$g $(tail -n 1 "$WORK/g16c.log")"
+ok "OTD-16 the test overrides are loud (pins file + emulator)" "grep -q 'WARNING: GA_DELTA_DECODER_PINS=' '$WORK/g16c.log' && grep -q 'WARNING: GA_DELTA_EMU_aarch64=' '$WORK/g16c.log'" "$(grep -c WARNING "$WORK/g16c.log") warnings"
 GW="$(sed -n 's/^WINDOW=\([0-9]*\)$/\1/p' "$GEN")"; HW="$(sed -n 's/^WINDOW="\${GA_DELTA_WINDOW:-\([0-9]*\)}".*/\1/p' "$HOOK_SRC")"
 ok "OTD-17 generator window ($GW) = hook window ($HW)" "[ -n '$GW' ] && [ '$GW' = '$HW' ]"
 
@@ -470,7 +473,14 @@ for v in "class32:wrong ELF class" "bigendian:is not little-endian" "dynamic:dyn
   mkpins "$WORK/arm-fake" "$WORK/arm64-$n"
   "$WORK/mutbin/ota-delta/make-delta-bundle.sh" --from "$WORK/in/haos_dsgw210-18.4.1.5.raucb" --to "$WORK/in/haos_dsgw210-18.4.1.6.raucb" --decoder "$WORK/arm64-$n" \
     --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" --out "$WORK/oR-$n" > "$WORK/gR-$n.log" 2>&1
-  ok "OTD-R without the '$m' guard the $n stub is no longer refused for that reason" "! grep -q '$m' '$WORK/gR-$n.log'" "$(tail -n 1 "$WORK/gR-$n.log")"
+  gr=$?
+  # past the guard means: no longer refused for that reason AND the run got further - a
+  # signed bundle (truncated: the next read fails on the short file, so the reason must change)
+  if [ "$n" = truncated ]; then
+    ok "OTD-R without the '$m' guard the $n stub is no longer refused for that reason" "! grep -q '$m' '$WORK/gR-$n.log'" "$(tail -n 1 "$WORK/gR-$n.log")"
+  else
+    ok "OTD-R without the '$m' guard the $n stub gets past it (a bundle is signed)" "[ $gr = 0 ] && ! grep -q '$m' '$WORK/gR-$n.log' && [ -s '$WORK/oR-$n/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb' ]" "rc=$gr $(tail -n 1 "$WORK/gR-$n.log")"
+  fi
 done
 mkpins "$WORK/arm-fake" "$WORK/arm64-fake"
 
