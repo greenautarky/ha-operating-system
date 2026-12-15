@@ -1541,7 +1541,7 @@ jobs:
       # scripts/check-xz-floor.sh evaluates the EFFECTIVE version with make
       # against a pinned minimum. The self-test drives the live gate over fixture
       # trees and, mandatory here, the real pinned submodule.
-      - name: xz floor (host-xz and xz at >= 5.8.4)
+      - name: xz floor (host-xz and xz at >= 5.8.5)
         run: |
           set -eu
           git submodule update --init --depth 1 haos

@@ -26,10 +26,13 @@ set -euo pipefail
 
 GO="${1:?go binary}" SRC="${2:?source dir}" FLOORS="${3:?floors mk}" SUMS="${4:?sums file}" MODFILE="${5:-}"
 [[ -x "$GO" ]] || { echo "go-modbump: FATAL: $GO is not executable" >&2; exit 1; }
-[[ -f "$FLOORS" && -f "$SUMS" ]] || { echo "go-modbump: FATAL: floors/sums file missing" >&2; exit 1; }
+# FLOORS may be a colon-separated list of floor files (see go-modfloor-netbird.mk).
+IFS=: read -r -a FLOOR_FILES <<<"$FLOORS"
+for ff in "${FLOOR_FILES[@]}"; do [[ -f "$ff" ]] || { echo "go-modbump: FATAL: floors file $ff missing" >&2; exit 1; }; done
+[[ -f "$SUMS" ]] || { echo "go-modbump: FATAL: sums file missing" >&2; exit 1; }
 cd "$SRC"
 
-mapfile -t FL < <(sed -n -E 's/^GA_GO_MODFLOOR[[:space:]]*\+?=[[:space:]]*([^[:space:]@]+@v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' "$FLOORS")
+mapfile -t FL < <(sed -n -E 's/^GA_GO_MODFLOOR[[:space:]]*\+?=[[:space:]]*([^[:space:]@]+@v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' "${FLOOR_FILES[@]}")
 (( ${#FL[@]} > 0 )) || { echo "go-modbump: FATAL: no GA_GO_MODFLOOR lines in $FLOORS" >&2; exit 1; }
 
 export GOTOOLCHAIN=local GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOFLAGS="-mod=mod -modcacherw${MODFILE:+ -modfile=$MODFILE}"

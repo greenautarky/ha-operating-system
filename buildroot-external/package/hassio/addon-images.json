@@ -2,7 +2,11 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.7"
+      "version": "7.2.8",
+      "store_ahead": {
+        "reason": "7.2.8 = Mosquitto 2.1.4 security update (2.1.3: websocket frame handling, out-of-bounds access / potential RCE; MQTT#21), pinned for BOSv1.6.2 FINAL no. 5. The field store keeps 7.2.7 until the store sync (Manager).",
+        "until": "2026-12-18"
+      }
     },
     "ga_ihosthardwarecontrol": {
       "image": "ghcr.io/greenautarky/ga_ihosthardwarecontrol-{arch}",

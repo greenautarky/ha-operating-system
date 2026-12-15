@@ -1059,14 +1059,23 @@ check_uboot_age() {
   [[ "$UBOOT_AGE_REF" =~ ^([0-9]{4})-([0-9]{2})$ ]]; ry=${BASH_REMATCH[1]}; rm=${BASH_REMATCH[2]}
   UBOOT_AGE=$(( (10#$ry * 12 + 10#$rm) - (10#$y * 12 + 10#$m) ))
   if [[ "$UBOOT_AGE" -gt "$UBOOT_MAX_AGE_MONTHS" ]]; then
-    UBOOT_BLOCKING=true
-    echo "  BOOTLOADER: U-Boot ${v} is ${UBOOT_AGE} months old (max ${UBOOT_MAX_AGE_MONTHS}) — BLOCKS (version policy), ${UBOOT_TRACKED} tracked CVE(s) in ${UBOOT_TRACK_FILE:-?}"
+    # The age rule can be acknowledged like a CVE: an entry with the id UBOOT-AGE
+    # (owner, expiry <= ALLOW_MAX_DAYS, reason) in the allowlist. Same rules as every
+    # entry (load_allowlist_file): no reason / too long / expired = no effect. Only
+    # the age rule is covered; the U-Boot CVEs stay TRACK and are never allowlisted.
+    if is_allowed "UBOOT-AGE"; then
+      UBOOT_ACKED=true
+      echo "  BOOTLOADER: U-Boot ${v} is ${UBOOT_AGE} months old (max ${UBOOT_MAX_AGE_MONTHS}) — version policy ACKNOWLEDGED by a valid UBOOT-AGE allowlist entry (time-boxed), ${UBOOT_TRACKED} tracked CVE(s) in ${UBOOT_TRACK_FILE:-?}"
+    else
+      UBOOT_BLOCKING=true
+      echo "  BOOTLOADER: U-Boot ${v} is ${UBOOT_AGE} months old (max ${UBOOT_MAX_AGE_MONTHS}) — BLOCKS (version policy), ${UBOOT_TRACKED} tracked CVE(s) in ${UBOOT_TRACK_FILE:-?}"
+    fi
   else
     echo "  BOOTLOADER: U-Boot ${v} is ${UBOOT_AGE} months old (max ${UBOOT_MAX_AGE_MONTHS}) — ok, ${UBOOT_TRACKED} tracked CVE(s)"
   fi
 }
 
-UBOOT_VERSION=""; UBOOT_AGE=-1; UBOOT_BLOCKING=false; UBOOT_TRACKED=0
+UBOOT_VERSION=""; UBOOT_AGE=-1; UBOOT_BLOCKING=false; UBOOT_ACKED=false; UBOOT_TRACKED=0
 SBOM_COMPONENTS=0; SBOM_SCANNED=0; SBOM_COVERAGE=0; SBOM_FINDINGS=0; SBOM_SUPPRESSED=0; SBOM_TRACKED=0; SBOM_HOSTONLY=0
 SBOM_STATUS="skipped"
 if [[ "$SCAN_SBOM" == "true" ]]; then
@@ -1324,6 +1333,7 @@ jq -n \
   --argjson ub_age "$UBOOT_AGE" \
   --argjson ub_max "$UBOOT_MAX_AGE_MONTHS" \
   --argjson ub_blocking "$UBOOT_BLOCKING" \
+  --argjson ub_acked "$UBOOT_ACKED" \
   --argjson ub_tracked "${UBOOT_TRACKED:-0}" \
   --argjson pkgcov_expected "${PKGCOV_EXPECTED:-0}" \
   --argjson pkgcov_covered "${PKGCOV_COVERED:-0}" \
@@ -1349,7 +1359,7 @@ jq -n \
         coverage_pct:$sbom_coverage, findings:$sbom_findings, suppressed:$sbom_suppressed,
         tracked:$sbom_tracked, host_only:$sbom_hostonly, blocking:$sbom_blocking,
         bootloader:{version:$ub_version, checked:($ub_version != ""), age_months:$ub_age,
-                    max_age_months:$ub_max, blocking:$ub_blocking, tracked_cves:$ub_tracked},
+                    max_age_months:$ub_max, blocking:$ub_blocking, acked:$ub_acked, tracked_cves:$ub_tracked},
         package_coverage:{checked:$pkgcov_on, expected:$pkgcov_expected, covered:$pkgcov_covered,
                           broken:$pkgcov_broken, list:$pkgcov_list}},
     rootfs:{status:$rfs_status, dir:$rfs_dir, go_binaries:$rfs_bin, by_trivy:$rfs_trivy,

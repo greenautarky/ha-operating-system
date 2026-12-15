@@ -29,9 +29,11 @@ GA_GO_MODFLOOR += golang.org/x/net@v0.62.0
 GA_GO_MODFLOOR += golang.org/x/crypto@v0.58.0
 GA_GO_MODFLOOR += golang.org/x/text@v0.43.0
 GA_GO_MODFLOOR += golang.org/x/mod@v0.41.0
-GA_GO_MODFLOOR += github.com/klauspost/compress@v1.18.7
+GA_GO_MODFLOOR += github.com/klauspost/compress@v1.20.2
 GA_GO_MODFLOOR += go.opentelemetry.io/otel@v1.41.0
 GA_GO_MODFLOOR += github.com/go-jose/go-jose/v4@v4.1.6
+# klauspost/compress 1.20.2 (CVE-2026-116591, zstd DecodeAll crash on crafted input): netbird,
+# telegraf, containerd and ctr embedded 1.18.7; dockerd already ships 1.20.2.
 
 # runc IS hooked, but as a PRE_PATCH hook, not POST_PATCH like the others (Odoo #1270).
 # runc carries the HAOS device patches (runc-floor/0001..0006), and
@@ -59,8 +61,14 @@ define GA_GO_MODBUMP_RUN
 		$(GA_GO_MODBUMP_SCRIPT) $(GO_BIN) $(@D) $(GA_GO_MODBUMP_FLOORS) $(GA_GO_MODBUMP_SUMS) $(1)
 endef
 
+# NetBird additionally takes buildroot-external/go-modfloor-netbird.mk (floors that only NetBird
+# needs; applying them to the whole module graph of telegraf/containerd would move dozens of
+# unrelated modules). go-modbump.sh reads a colon-separated list of floor files.
+GA_GO_MODBUMP_FLOORS_NETBIRD = $(GA_GO_MODBUMP_FLOORS):$(BR2_EXTERNAL_GA_HAOS_PATH)/go-modfloor-netbird.mk
 define NETBIRD_GA_MODBUMP
-	$(call GA_GO_MODBUMP_RUN)
+	$(TARGET_MAKE_ENV) $(HOST_GO_COMMON_ENV) GOMODCACHE=$(DL_DIR)/gomod \
+		GOPROXY=https://proxy.golang.org,direct \
+		$(GA_GO_MODBUMP_SCRIPT) $(GO_BIN) $(@D) $(GA_GO_MODBUMP_FLOORS_NETBIRD) $(GA_GO_MODBUMP_SUMS)
 endef
 define TELEGRAF_GA_MODBUMP
 	$(call GA_GO_MODBUMP_RUN)
