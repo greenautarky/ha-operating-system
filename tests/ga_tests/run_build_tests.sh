@@ -198,13 +198,14 @@ else
   _fail "CFG-24: 'files =' is set but there is no [[inputs.file]] section to use it"
 fi
 
-# CFG-25: it must point at the host view of the /share bridge, AND it must be a
+# CFG-25: it must point at the root-only staging copy of the /share bridge
+# (ga-telegraf-share-stage fills it from the host view of /share), AND it must be a
 # DIRECTORY pattern. A single filename is what #346 removed, so this asserts the
 # property that change established rather than the string it happened to use.
 if [[ -z "$_tg_files" ]]; then
   _fail "CFG-25: no 'files =' setting to check"
-elif [[ "$_tg_files" != *"/mnt/data/supervisor/share/telegraf/"* ]]; then
-  _fail "CFG-25: file input is not on the /share addon->host bridge: ${_tg_files##*=}"
+elif [[ "$_tg_files" != *"/run/ga-telegraf-share/"* ]]; then
+  _fail "CFG-25: file input is not the root-only staging copy of the /share bridge: ${_tg_files##*=}"
 elif [[ "$_tg_files" != *"*"* ]]; then
   _fail "CFG-25: file input names ONE file instead of the drop directory — a second writer would be collected by nothing: ${_tg_files##*=}"
 else

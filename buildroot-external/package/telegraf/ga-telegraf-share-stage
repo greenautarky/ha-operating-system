@@ -1,0 +1,87 @@
+#!/bin/sh
+# ga-telegraf-share-stage -- copy the add-on metric drop files into a root-only
+# staging directory that telegraf reads instead of the shared folder.
+#
+# Why
+# ---
+# add-ons write line-protocol drop files (ga-network.influx, ga-heating.influx) into
+# /mnt/data/supervisor/share/telegraf/. telegraf runs as root, and any add-on with the
+# share mapped read-write can put anything in that directory: a symlink to a file only
+# root may read (telegraf would follow it), a FIFO (the read blocks forever), or a huge
+# file (no size cap, no memory limit). So telegraf no longer reads that directory.
+#
+# What
+# ----
+# Each *.influx entry is OPENED once, then judged by what was actually opened (not by a
+# second look at the name, which an add-on can swap in between):
+#   - the opened object must be a regular file                  (FIFO, device, directory: refused)
+#   - its resolved path must be exactly <SRC>/<name>            (symlink, or a symlinked parent: refused)
+#   - at most MAX_BYTES are read; a longer file is refused whole (a cut-off line would be wrong data)
+# An accepted file lands as <DST>/<name>, mode 0600, renamed into place so telegraf never
+# reads a half-written file. A staged file whose source is gone or refused is removed, so
+# a stale value is not reported forever. A refusal is logged at warning priority.
+#
+# Size cap: ga_manager writes ONE line-protocol point of about 150-300 bytes per file
+# (network_telemetry_file.py: one point, at most 5 integer fields); ga_heating the same
+# order. 64 KiB is over 200x that and still nothing against the 100k-metric buffer.
+#
+# Runs as ExecStartPre of telegraf.service (the first read is never of an empty dir) and
+# from ga-telegraf-stage.timer (telegraf re-reads its input every 60 s). Always exits 0:
+# a staging problem must never be the reason telegraf does not start.
+set -u
+
+SRC="${GA_TG_SRC:-/mnt/data/supervisor/share/telegraf}"
+DST="${GA_TG_DST:-/run/ga-telegraf-share}"
+MAX_BYTES="${GA_TG_MAX_BYTES:-65536}"
+MAX_FILES="${GA_TG_MAX_FILES:-16}"
+
+say() { echo "<4>ga-telegraf-share-stage: $*" >&2; }
+
+umask 077
+if [ -L "$DST" ] || { [ -e "$DST" ] && [ ! -d "$DST" ]; }; then rm -f "$DST"; fi
+mkdir -p "$DST" 2>/dev/null && chmod 0700 "$DST" 2>/dev/null || { say "cannot create $DST"; exit 0; }
+
+keep="$DST/.keep.$$"; : > "$keep" || exit 0
+trap 'rm -f "$keep" "$DST"/.stage.$$.* 2>/dev/null' EXIT
+
+n=0
+if [ -d "$SRC" ] && [ ! -L "$SRC" ]; then
+	for f in "$SRC"/*.influx; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		name=${f##*/}
+		case "$name" in .*|*[!A-Za-z0-9._-]*) say "refused $name: unexpected file name"; continue ;; esac
+		n=$((n + 1))
+		[ "$n" -le "$MAX_FILES" ] || { say "refused $name: more than $MAX_FILES drop files"; continue; }
+		# Read-write on purpose: opening a FIFO read-only would block right here; read-write
+		# does not, and the object is judged (and refused) below.
+		if ! { command exec 3<> "$f"; } 2>/dev/null; then say "refused $name: cannot open"; continue; fi
+		real=$(readlink "/proc/$$/fd/3" 2>/dev/null)
+		if [ ! -f "/proc/$$/fd/3" ]; then
+			say "refused $name: not a regular file"
+		elif [ "$real" != "$SRC/$name" ]; then
+			say "refused $name: not at its own path (symlink)"
+		else
+			tmp="$DST/.stage.$$.$n"
+			head -c $((MAX_BYTES + 1)) <&3 > "$tmp" 2>/dev/null
+			size=$(wc -c < "$tmp" 2>/dev/null || echo 0)
+			if [ "$size" -gt "$MAX_BYTES" ]; then
+				say "refused $name: larger than $MAX_BYTES bytes"
+				rm -f "$tmp"
+			elif [ "$size" -eq 0 ]; then
+				rm -f "$tmp"
+			elif chmod 0600 "$tmp" && mv -f "$tmp" "$DST/$name"; then
+				echo "$name" >> "$keep"
+			else
+				rm -f "$tmp"
+			fi
+		fi
+		exec 3<&-
+	done
+fi
+
+# Drop staged files that were not refreshed this run.
+for s in "$DST"/*.influx; do
+	[ -e "$s" ] || continue
+	grep -qxF "${s##*/}" "$keep" || rm -f "$s"
+done
+exit 0

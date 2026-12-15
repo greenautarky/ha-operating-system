@@ -31,6 +31,11 @@ ExecStartPre=-/usr/libexec/ga-telegraf-override-check
 # never touched. Never blocks the start. See the header of ga-telegraf-buffer-check.
 ExecStartPre=-/usr/libexec/ga-telegraf-buffer-check
 
+# Stage the add-on metric drop files into a root-only dir (regular files, size-capped);
+# telegraf reads that copy, never the shared folder. Never blocks the start (exit 0).
+# ga-telegraf-stage.timer keeps it fresh while telegraf runs. See the header of ga-telegraf-share-stage.
+ExecStartPre=/usr/libexec/ga-telegraf-share-stage
+
 # Safe defaults (EnvironmentFile is read BEFORE ExecStartPre, so first boot needs these)
 Environment=GA_ENV=unknown DEVICE_UUID=unknown GATEWAY_IP=unknown DEVICE_LABEL=unknown GA_BUILD_TIMESTAMP=unknown
 
@@ -46,6 +51,11 @@ ExecStart=/bin/sh -c 'if [ -f /mnt/data/telegraf/override.conf ]; then exec /usr
 Restart=always
 RestartSec=5
 Nice=10
+# Hard memory ceiling: a runaway telegraf is killed and restarted (Restart=always) instead
+# of taking the host with it. Judgment value, not measured on a device: the slim armv7
+# build is a ~22 MB binary and runs in tens of MB at the 300 s interval, so 256M leaves a
+# wide margin for a full 500-metric batch plus the Docker input and still bounds it.
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target

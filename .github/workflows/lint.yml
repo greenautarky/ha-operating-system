@@ -829,6 +829,27 @@ jobs:
         # Red on the tree before this change: 29 of 40.
         run: bash tests/gates/root_env_trust/selftest.sh
 
+      - name: telegraf reads add-on metric files from a root-only staging copy
+        # tests/gates/telegraf_share_stage: telegraf.conf/unit/mk statics (staging path, ExecStartPre,
+        # MemoryMax, timer enabled) and the live ga-telegraf-share-stage driven under dash and busybox ash:
+        # symlink, symlinked source dir, FIFO, oversize file, directory, odd name, file-count cap must not
+        # arrive; a normal .influx file must. Red on the tree before this change: 7 of 8 (script absent).
+        run: bash tests/gates/telegraf_share_stage/selftest.sh
+
+      - name: firewall refuses the mesh address range outside the mesh interfaces
+        # tests/gates/fw_mesh_egress: the live ga-firewall-gate in a network namespace with dummy
+        # interfaces; real UDP/TCP sends. Range via eth0/wwan0 refused (and counted), via wt0/tailscale0/lo
+        # and every unrelated destination passes, input/forward chains unchanged. Red before: 6 of 18.
+        timeout-minutes: 5
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/gates/fw_mesh_egress/selftest.sh
+
+      - name: stopping the firewall unit does not delete the table
+        # tests/gates/fw_stop_keeps_table: ga-firewall.service is ordered after docker, so a stop action that
+        # deletes the table removes the firewall while containers still run. Red before: 3 of 7.
+        run: bash tests/gates/fw_stop_keeps_table/selftest.sh
+
       - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
         # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
         # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in

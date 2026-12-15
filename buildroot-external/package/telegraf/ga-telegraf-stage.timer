@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the root-only copy of the add-on metric drop files every 30 s
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
