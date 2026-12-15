@@ -55,14 +55,14 @@ for t in unsquashfs xdelta3 sha256sum awk "$RAUC"; do command -v "$t" >/dev/null
 # e_machine at offset 18 that the board's RAUC compatible pins below.
 [ "$(head -c 4 "$DECODER" | od -An -c | tr -d ' ')" = '177ELF' ] || die "decoder is not an ELF file: $DECODER"
 
-# decoder_machine <compatible> — "<e_machine as od prints it> <EI_CLASS> <name>" for the
+# decoder_machine <compatible> — "<e_machine as od prints it> <EI_CLASS> <arch> <name>" for the
 # board, or failure. A pinned table, never derived from the decoder or the
 # bundle (an audit must not take its expectation from what it audits); a board
 # that is not listed gets no delta. Build the decoder with build-xdelta3.sh.
 decoder_machine() {
   case "$1" in
-    haos-ihost)   echo "2800 1 ARM (EM_ARM, armv7)" ;;
-    haos-dsgw210) echo "b700 2 ARM64 (EM_AARCH64, aarch64)" ;;
+    haos-ihost)   echo "2800 1 armv7 ARM (EM_ARM, armv7)" ;;
+    haos-dsgw210) echo "b700 2 aarch64 ARM64 (EM_AARCH64, aarch64)" ;;
     *) return 1 ;;
   esac
 }
@@ -86,7 +86,8 @@ FM="$WORK/from/manifest.raucm"; TM="$WORK/to/manifest.raucm"
 [ "$(mf_get "$FM" update compatible)" = "$(mf_get "$TM" update compatible)" ] || die "the two bundles differ in compatible"
 COMPAT="$(mf_get "$TM" update compatible)"
 WANT="$(decoder_machine "$COMPAT")" || die "no decoder architecture pinned for compatible '$COMPAT' - no delta for this board"
-WANT_MACHINE="${WANT%% *}"; WANT="${WANT#* }"; WANT_CLASS="${WANT%% *}"; WANT_NAME="${WANT#* }"
+WANT_MACHINE="${WANT%% *}"; WANT="${WANT#* }"; WANT_CLASS="${WANT%% *}"; WANT="${WANT#* }"
+WANT_ARCH="${WANT%% *}"; WANT_NAME="${WANT#* }"
 GOT="$(od -An -tx1 -j18 -N2 "$DECODER" | tr -d ' ')"
 [ "$GOT" = "$WANT_MACHINE" ] || die "decoder is not an $WANT_NAME binary for $COMPAT (e_machine $GOT): $DECODER"
 # le <file> <offset> <bytes> - an unsigned little-endian integer (both boards are LE)
@@ -125,15 +126,34 @@ fi
 
 D="$WORK/delta"; mkdir -p "$D"
 REPORT="$WORK/report.kv"; : > "$REPORT"
+# Only a PINNED decoder is signed (review of #1295): the sha256 of the shipped file must
+# be the one decoder-pins.tsv names for this arch. The ELF checks above catch the wrong
+# kind of file; this catches a different file of the right kind.
+PINS="${GA_DELTA_DECODER_PINS:-$HERE/decoder-pins.tsv}"
+[ -f "$PINS" ] || die "no decoder pin file: $PINS"
+DEC_SHA="$(sha "$DECODER")"
+PIN_SHA="$(awk -F'\t' -v a="$WANT_ARCH" '!/^#/ && $1 == a { print $2; exit }' "$PINS")"
+[ -n "$PIN_SHA" ] || die "no pinned $WANT_ARCH decoder in $PINS"
+[ "$DEC_SHA" = "$PIN_SHA" ] || die "decoder is not the pinned $WANT_ARCH decoder (sha256 $DEC_SHA, pinned $PIN_SHA): $DECODER"
+# The self-check below runs THE SHIPPED decoder, under the board's emulator (qemu-user),
+# not the host xdelta3: a decoder that encodes fine on the host but decodes wrong on the
+# device must never be signed. GA_DELTA_EMU_<arch>=native runs it directly (arm hosts).
+case "$WANT_ARCH" in armv7) EMU="${GA_DELTA_EMU_armv7:-qemu-arm-static}" ;; aarch64) EMU="${GA_DELTA_EMU_aarch64:-qemu-aarch64-static}" ;; esac
+if [ "$EMU" = native ]; then RUN_DEC=("$DECODER"); else
+  command -v "$EMU" >/dev/null 2>&1 || die "$EMU not found - cannot run the shipped $WANT_ARCH decoder for the self-check"
+  RUN_DEC=("$EMU" "$DECODER"); fi
+
 META="[meta.ga-delta]
 format=$DELTA_FORMAT
-from_release=$FROM_REL"
+from_release=$FROM_REL
+decoder_arch=$WANT_ARCH
+decoder_sha256=$DEC_SHA"
 for c in rootfs kernel; do
   src="$WORK/from/$(img_file "$FM" $c)"; dst="$WORK/to/$(img_file "$TM" $c)"
   patch="$D/$c.xdelta3"
   xdelta3 -9 -B "$WINDOW" -e -s "$src" "$dst" "$patch" || die "xdelta3 encode failed for $c"
-  # host check with the device's decode parameters: byte-exact or no bundle
-  xdelta3 -d -c -B "$WINDOW" -s "$src" "$patch" > "$WORK/check.$c" || die "xdelta3 decode failed for $c"
+  # check with THE SHIPPED decoder and the device's decode parameters: byte-exact or no bundle
+  "${RUN_DEC[@]}" -d -c -B "$WINDOW" -s "$src" "$patch" > "$WORK/check.$c" || die "the shipped $WANT_ARCH decoder failed to decode $c"
   [ "$(sha "$WORK/check.$c")" = "$(sha "$dst")" ] || die "self-check: decoded $c differs from the target image"
   rm -f "$WORK/check.$c"
   META="$META

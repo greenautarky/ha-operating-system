@@ -22,7 +22,11 @@ case "$ARCH" in
   aarch64) DEB_ARCH=arm64; TRIPLET=aarch64-linux-gnu;   LONG=8; MACHINE=b700; FILE_RE='ARM aarch64.*statically linked' ;;
   *) echo "build-xdelta3: unknown architecture '$ARCH' (armv7|aarch64)" >&2; exit 2 ;;
 esac
-IMG="debian:trixie-slim"
+# Build environment pinned (review of #1295): the image by digest, every package from
+# one Debian snapshot - so the same commit builds the same decoder next month, and the
+# sha256 pins in decoder-pins.tsv stay true. Measured 2026-12-15.
+IMG="debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"   # trixie-slim
+SNAPSHOT="${GA_XDELTA3_SNAPSHOT:-20261214T000000Z}"
 SRC_URL="https://deb.debian.org/debian/pool/main/x/xdelta3/xdelta3_3.0.11-dfsg.orig.tar.xz"
 SRC_SHA256="${GA_XDELTA3_SRC_SHA256:-c730bf7a526eea39c1a371632c1abc980e7281bf5d1fead79d663de303498f5f}"   # measured 2026-12-02
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
@@ -30,7 +34,16 @@ cat > "$WORK/build.sh" <<'IN'
 set -eux
 export DEBIAN_FRONTEND=noninteractive
 dpkg --add-architecture "$DEB_ARCH"
-apt-get update -qq
+rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
+cat > /etc/apt/sources.list.d/snapshot.sources <<SRC
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT/
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Check-Valid-Until: no
+SRC
+apt-get -o Acquire::Retries=5 update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils make "gcc-$TRIPLET" "libc6-dev-$DEB_ARCH-cross" "liblzma-dev:$DEB_ARCH" >/dev/null
 cd /work
 curl -fsSL -o src.tar.xz "$SRC_URL"
@@ -47,7 +60,7 @@ cd s
 "$TRIPLET-strip" /work/xdelta3
 chown -R "$HOST_UID" /work
 IN
-docker run --rm -e SRC_URL="$SRC_URL" -e SRC_SHA256="$SRC_SHA256" -e DEB_ARCH="$DEB_ARCH" -e TRIPLET="$TRIPLET" -e LONG="$LONG" \
+docker run --rm -e SRC_URL="$SRC_URL" -e SRC_SHA256="$SRC_SHA256" -e SNAPSHOT="$SNAPSHOT" -e DEB_ARCH="$DEB_ARCH" -e TRIPLET="$TRIPLET" -e LONG="$LONG" \
   -e HOST_UID="$(id -u):$(id -g)" -v "$WORK:/work" "$IMG" bash /work/build.sh
 file "$WORK/xdelta3" | grep -q "$FILE_RE" || { echo "result is not a static $ARCH executable: $(file -b "$WORK/xdelta3")" >&2; exit 1; }
 [ "$(od -An -tx1 -j18 -N2 "$WORK/xdelta3" | tr -d ' ')" = "$MACHINE" ] || { echo "result has the wrong ELF machine (want $MACHINE)" >&2; exit 1; }
