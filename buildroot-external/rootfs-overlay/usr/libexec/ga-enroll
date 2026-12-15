@@ -66,6 +66,7 @@ STATE_FILE="${GA_ENROLL_STATE_FILE:-/mnt/data/supervisor/share/ga-enroll-state.j
 NB_ENV="${GA_ENROLL_NB_ENV:-/mnt/data/netbird/netbird.env}"
 HA_UUID_STORE="${GA_ENROLL_HA_UUID_STORE:-/mnt/data/supervisor/homeassistant/.storage/core.uuid}"
 SHARE_PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 SSH_POSTURE="${GA_ENROLL_SSH_POSTURE:-/usr/libexec/ga-ssh-posture}"
 SSH_HOST_PUB="${GA_ENROLL_SSH_HOST_PUB:-/etc/ssh/keys/ssh_host_ed25519_key.pub}"
 GA_BOARD_CONF="${GA_BOARD_CONF:-/usr/share/ga-board.conf}"
@@ -149,7 +150,7 @@ fi
 [ -n "$hw_serial" ] || die "no hardware serial source available"
 
 ha_uuid=""
-[ -r "$HA_UUID_STORE" ] && ha_uuid=$(jq -r '.data.uuid // empty' "$HA_UUID_STORE" 2>/dev/null || true)
+[ -r "$HA_UUID_STORE" ] && ha_uuid=$("$SHARE_READ" "$HA_UUID_STORE" | jq -r '.data.uuid // empty' 2>/dev/null || true)
 
 nb_hostname=$(hostname 2>/dev/null || true)
 if [ -r "$NB_ENV" ]; then

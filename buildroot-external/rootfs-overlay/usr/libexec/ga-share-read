@@ -1,0 +1,68 @@
+#!/bin/sh
+# shellcheck shell=sh
+# ga-share-read - the ONE way a root script reads a file out of a folder that add-ons can write
+# (/mnt/data/supervisor/share, /mnt/data/supervisor/homeassistant). POSIX sh: busybox ash and dash.
+#
+#   ga-share-read <path> [max_bytes]      content to stdout, or nothing
+#   . /usr/libexec/ga-share-read with GA_SHARE_READ_LIB=1   defines ga_share_read <path> [max_bytes]
+#
+# The file is returned only when it is a regular file, not a symlink, and at most max_bytes
+# (default 1 MiB, GA_SHARE_READ_MAX). A FIFO, a device, a directory, a symlink or a file over the cap
+# yields no bytes and a distinct exit code, and a refusal is logged at warning priority.
+#
+#   0   content written to stdout
+#   10  path does not exist (silent: callers keep their own "missing" behaviour)
+#   11  exists but is not a regular, non-symlink file (symlink, FIFO, directory, device, ...)
+#   12  larger than max_bytes
+#   13  read failed or did not finish within the time bound (GA_SHARE_READ_TIMEOUT, default 2 s)
+#   2   bad arguments
+#
+# How it never blocks on a FIFO: the type is decided from the directory entry with test(1) (lstat, it
+# does not open the file), and the single open() happens inside `timeout`, in a child that is killed
+# when the time is up. The shell itself never opens the path.
+#
+# The one window that is accepted: between the type check and the child's open() an add-on can swap the
+# entry. A swap to a FIFO or device is bounded by the timeout (exit 13, no bytes). A swap to a symlink
+# can make the child read the symlink target - at most max_bytes of it, handed only to the caller's
+# parser; busybox has no O_NOFOLLOW to close that window. Growth after the size check is cut at max_bytes.
+
+_gsr_log() { # <message>
+    echo "ga-share-read: $1" >&2
+    logger -t ga-share-read -p daemon.warning "$1" 2>/dev/null || true
+}
+
+ga_share_read() {
+    _gsr_p="${1:-}"
+    _gsr_max="${2:-${GA_SHARE_READ_MAX:-1048576}}"
+    _gsr_to="${GA_SHARE_READ_TIMEOUT:-2}"
+    [ -n "$_gsr_p" ] || { echo "usage: ga-share-read <path> [max_bytes]" >&2; return 2; }
+    case "$_gsr_max" in ''|*[!0-9]*) echo "ga-share-read: max_bytes must be a number" >&2; return 2 ;; esac
+
+    if [ -L "$_gsr_p" ]; then _gsr_log "refused $_gsr_p: it is a symlink"; return 11; fi
+    [ -e "$_gsr_p" ] || return 10
+    if [ ! -f "$_gsr_p" ]; then _gsr_log "refused $_gsr_p: not a regular file"; return 11; fi
+
+    _gsr_size=$(stat -c %s "$_gsr_p" 2>/dev/null) || _gsr_size=
+    case "$_gsr_size" in
+        ''|*[!0-9]*) _gsr_log "could not size $_gsr_p"; return 13 ;;
+    esac
+    if [ "$_gsr_size" -gt "$_gsr_max" ]; then
+        _gsr_log "refused $_gsr_p: $_gsr_size bytes exceed the $_gsr_max byte cap"
+        return 12
+    fi
+
+    if ! command -v timeout >/dev/null 2>&1; then
+        _gsr_log "no timeout(1) available - not reading $_gsr_p"
+        return 13
+    fi
+    if timeout "$_gsr_to" head -c "$_gsr_max" "$_gsr_p"; then
+        return 0
+    fi
+    _gsr_log "read of $_gsr_p failed or took longer than ${_gsr_to}s"
+    return 13
+}
+
+if [ "${GA_SHARE_READ_LIB:-0}" != 1 ]; then
+    ga_share_read "$@"
+    exit $?
+fi

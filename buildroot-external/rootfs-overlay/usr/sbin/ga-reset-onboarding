@@ -18,6 +18,7 @@ GA_ONBOARDING_FILE="$STORAGE_DIR/greenautarky_site"
 # Legacy pre-#574 store: removed on reset so the renamed component never reads
 # stale onboarding state left behind by the greenautarky_onboarding era.
 GA_ONBOARDING_LEGACY_FILE="$STORAGE_DIR/greenautarky_onboarding"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"
 
 DRY_RUN=false
 
@@ -52,7 +53,7 @@ echo "GA Onboarding Reset"
 echo "==================="
 
 if [ -f "$GA_ONBOARDING_FILE" ]; then
-    echo "Current state: $(cat "$GA_ONBOARDING_FILE")"
+    echo "Current state: $("$SHARE_READ" "$GA_ONBOARDING_FILE" || true)"
 else
     echo "Current state: file does not exist (first run)"
 fi

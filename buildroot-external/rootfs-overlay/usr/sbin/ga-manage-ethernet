@@ -113,6 +113,7 @@ set -e
 # (tests/ga_tests/uplink_units). Defaults are the on-device paths, unchanged.
 GA_ENV_FILE="${GA_ENV_FILE:-/mnt/data/ga-env.conf}"
 SHARE_DIR="${GA_SHARE_DIR:-/mnt/data/supervisor/share}"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 STATUS_FILE="$SHARE_DIR/ga-ethernet-status.json"
 # STATUS_FILE is published through ga-share-publish (staged, then renamed into
 # place) — never opened in place, because the shared directory is also mounted
@@ -322,8 +323,8 @@ do_status() {
 # recomputing would report the post-reboot state as if it were the current one.
 prior_status() { # $1 = key
   [ -f "$STATUS_FILE" ] || return 0
-  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}.*/\\1/p" \
-    "$STATUS_FILE" | head -1 | tr -d ' \t'
+  "$SHARE_READ" "$STATUS_FILE" 2>/dev/null \
+    | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}.*/\\1/p" | head -1 | tr -d ' \t'
 }
 
 # --- retire ----------------------------------------------------------------
@@ -467,7 +468,8 @@ UPLINK_PROBE="${GA_UPLINK_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 jstr() { printf '%s' "$1" | tr -d '"\\' | tr -d '\000-\037'; }
 
 conf_last() { # $1 = KEY -> last assignment's value (quotes/comment stripped)
-  sed -n "s/^[[:space:]]*\\(export[[:space:]]\\{1,\\}\\)\\{0,1\\}$1=[[:space:]]*[\"']\\{0,1\\}\\([^\"'#[:space:]]*\\).*/\\2/p" "$NETWORK_CONF" 2>/dev/null | tail -1
+  "$SHARE_READ" "$NETWORK_CONF" 2>/dev/null \
+    | sed -n "s/^[[:space:]]*\\(export[[:space:]]\\{1,\\}\\)\\{0,1\\}$1=[[:space:]]*[\"']\\{0,1\\}\\([^\"'#[:space:]]*\\).*/\\2/p" | tail -1
 }
 
 lte_expected() { # sets LTE_VAL = true|false|unknown and LTE_SRC = default|declared|legacy|unreadable

@@ -50,6 +50,7 @@ GA_SERVICES_CONF_LIB="${GA_SERVICES_CONF_LIB:-/usr/libexec/ga-services-conf.sh}"
 # shellcheck disable=SC1090
 [ -r "$GA_SERVICES_CONF_LIB" ] && . "$GA_SERVICES_CONF_LIB" || { echo "ga-telemetry-env: ERROR: cannot load $GA_SERVICES_CONF_LIB — refusing to guess the endpoint config" >&2; exit 1; }
 ENROLL_STATE="${GA_TENV_ENROLL_STATE:-/mnt/data/supervisor/share/ga-enroll-state.json}"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 
 say() { # say <priority> <message>
     echo "ga-telemetry-env: $2" >&2
@@ -89,10 +90,10 @@ case "$raw" in
         ;;
 esac
 
-# The /share bridge is writable by every share:rw add-on: only a regular file is read
-# (a symlink or FIFO there could point at, or block on, anything), and bounded in time.
-if [ -f "$ENROLL_STATE" ] && [ ! -L "$ENROLL_STATE" ] && [ -r "$ENROLL_STATE" ]; then
-    bridged=$(timeout 2 sed -n 's/.*"fleet_env"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ENROLL_STATE" 2>/dev/null | head -1)
+# The /share bridge is writable by every share:rw add-on: ga-share-read returns only a regular,
+# non-symlink, size-capped file and is bounded in time.
+if [ -f "$ENROLL_STATE" ] && [ -r "$ENROLL_STATE" ]; then
+    bridged=$("$SHARE_READ" "$ENROLL_STATE" 2>/dev/null | sed -n 's/.*"fleet_env"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
     if [ -n "$bridged" ] && [ "$bridged" != "$env" ]; then
         say warning "WARNING: ga-enroll last declared fleet_env='$bridged' but the config now says '$env' — labelling '$env'; the bridge is stale until ga-enroll runs again"
     fi
