@@ -10,6 +10,7 @@
 set -u
 
 GATE="${GATE:-$(dirname "$0")/../../../buildroot-external/rootfs-overlay/usr/sbin/ga-telemetry-gate}"
+export GA_SHARE_READ="${GA_SHARE_READ:-$(dirname "$GATE")/../libexec/ga-share-read}"   # the reader the gate calls
 WORK="$(mktemp -d -t consent-gate-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 

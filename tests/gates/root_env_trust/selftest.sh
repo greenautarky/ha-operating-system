@@ -13,6 +13,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="${GA_ROOTENV_REPO:-$
 FBENV="$ROOT/buildroot-external/package/fluent-bit-config/ga-fluent-bit-env"
 TGENV="$ROOT/buildroot-external/package/telegraf/ga-telegraf-env"
 OV="$ROOT/buildroot-external/rootfs-overlay/usr"
+export GA_SHARE_READ="$OV/libexec/ga-share-read"   # the reader the scripts under test call
 TENV="$OV/libexec/ga-telemetry-env"
 SVCLIB="$OV/libexec/ga-services-conf.sh"
 LADDER="$OV/sbin/ga-uplink-ladder"
