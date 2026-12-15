@@ -26,7 +26,12 @@ check() { # check <defconfig> -> first violated rule, or OK
 }
 expect() { n=$((n+1)); local got; got="$(check "$2")"
   if [[ "$got" == "$1"* ]]; then echo "  ok    $3 ($got)"; else echo "  FAIL  $3: want $1, got '$got'"; fails=$((fails+1)); fi; }
-mapfile -t CONFIGS < <(find "$ROOT" -path "$ROOT/buildroot" -prune -o -path '*/buildroot-*/configs/*_defconfig' -print | sort)
+# OUR boards only: top-level buildroot-<board>/configs/. The haos submodule's own
+# upstream boards (haos/buildroot-external/configs: odroid, ova, ...) are not ours and keep
+# "homeassistant" - CI checks the submodule out, a local tree often does not (2026-12-15).
+shopt -s nullglob
+CONFIGS=( "$ROOT"/buildroot-*/configs/*_defconfig )
+shopt -u nullglob
 [[ "${#CONFIGS[@]}" -ge 2 ]] || { echo "FATAL: found ${#CONFIGS[@]} board defconfigs (expected iHost + DSGW-210 at least)"; exit 1; }
 for f in "${CONFIGS[@]}"; do expect OK "$f" "must-pass: ${f#"$ROOT"/}"; done
 REF=""; for f in "${CONFIGS[@]}"; do [[ "$(check "$f")" == OK ]] && { REF="$f"; break; }; done
