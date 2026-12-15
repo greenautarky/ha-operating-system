@@ -1,0 +1,45 @@
+# Every file in buildroot-ihost/rootfs-overlay, and what the DSGW-210 has instead.
+# kind: counterpart=<path in the DSGW overlay> | ihost-only (why not needed there) | gap (needed or unverified, with the ticket/PR)
+# Reviewed 2026-12-15 (DSGW-vs-iHost gap analysis, Odoo #2176). A new iHost overlay file without a row FAILS the gate.
+data/collect_crash_bundle.sh	ihost-only	iHost crash bundle; the DSGW uses ga-journal-dump + pstore/ramoops
+data/tee	ihost-only	stray file (content '/mnt/data/tee') - cleanup candidate on the iHost, nothing to port
+etc/bluetooth/main.conf	ihost-only	BlueZ config for the iHost's HCI chip; the DSGW Bluetooth is an EFR32 NCP, no bluetoothd
+etc/passwd	ihost-only	root account; the DSGW sets it via post-build.d/80-root-password.sh + the shared ga-root-shadow
+etc/systemd/journald.conf.d/ihost.conf	counterpart=etc/systemd/journald.conf.d/dsgw210.conf	same RAM-only journald policy
+etc/systemd/system/bluetooth.service.d/ga-marker-gate.conf	ihost-only	gates bluetoothd (HCI); the DSGW has no HCI Bluetooth
+etc/systemd/system/ga-bluetooth.service	gap	DSGW gate in PR #1300 (flip to counterpart= when merged)
+etc/systemd/system/ga-bluetooth-status.service	ihost-only	the DSGW gate publishes its own status (PR #1300)
+etc/systemd/system/ga-lte-standby-route.service	ihost-only	OpenStick dongle standby route; the DSGW has a built-in BG96 (ga-uplink-ladder)
+etc/systemd/system/ga-lte-standby-route.timer	ihost-only	OpenStick dongle standby route
+etc/systemd/system/ga-openstick-autoconnect.service	ihost-only	OpenStick dongle
+etc/systemd/system/ga-openstick-autoconnect.timer	ihost-only	OpenStick dongle
+etc/systemd/system/ga-rtw-recover.service	gap	RTL8723DS recovery; whether the DSGW RTL8821CS needs one is not evaluated (build skip WIFI-13)
+etc/systemd/system/ga-wifi-fallback-restore.service	gap	restores the install Wi-Fi profile after a haos-config import; needed on the DSGW too - move to the shared overlay after the iHost cut 08.01.
+etc/systemd/system/ga-wlan0-deauth.service	ihost-only	counts deauths of the OpenStick dongle AP
+etc/systemd/system/ga-wlan0-powersave-assert.service	gap	RTL8723DS power-save fix; not evaluated for the RTL8821CS (WIFI-13)
+etc/systemd/system/multi-user.target.wants/ga-bluetooth.service	gap	DSGW gate in PR #1300
+etc/systemd/system/multi-user.target.wants/ga-bluetooth-status.service	ihost-only	the DSGW gate publishes its own status (PR #1300)
+etc/systemd/system/multi-user.target.wants/ga-openstick-autoconnect.service	ihost-only	OpenStick dongle
+etc/systemd/system/multi-user.target.wants/ga-rtw-recover.service	gap	see ga-rtw-recover.service
+etc/systemd/system/multi-user.target.wants/ga-wifi-fallback-restore.service	gap	see ga-wifi-fallback-restore.service
+etc/systemd/system/multi-user.target.wants/ga-wlan0-deauth.service	ihost-only	OpenStick dongle AP
+etc/systemd/system/multi-user.target.wants/ga-wlan0-powersave-assert.service	gap	see ga-wlan0-powersave-assert.service
+etc/systemd/system/serial-getty@ttyS2.service.d/override.conf	gap	adds 1500000 baud to the UART console login; the DSGW console is ttyS2 at 1500000 too (cmdline.txt) - unverified whether its UART login works
+etc/systemd/system/timers.target.wants/ga-lte-standby-route.timer	ihost-only	OpenStick dongle standby route
+etc/systemd/system/timers.target.wants/ga-openstick-autoconnect.timer	ihost-only	OpenStick dongle
+usr/libexec/ga-bluetooth-gate	gap	DSGW gate (EFR32 NCP) in PR #1300
+usr/libexec/ga-bluetooth-status	ihost-only	the DSGW gate publishes its own status (PR #1300)
+usr/libexec/set-audio.sh	ihost-only	iHost audio; the DSGW has no audio hardware (kernel SOUND/SND off)
+usr/lib/modprobe.d/ga-bluetooth.conf	ihost-only	blocks hci_uart autoload; the DSGW Bluetooth is not hci_uart
+usr/lib/systemd/system/audio-setup.service	ihost-only	iHost audio
+usr/lib/systemd/system.conf.d/zz-runtime-watchdog.conf	gap	DSGW 30 s watchdog in PR #1298 (zz-dsgw210-runtime-watchdog.conf)
+usr/lib/udev/rules.d/81-ga-rtw88-runtime-pm.rules	gap	matches rtw_8723ds; not evaluated for the RTL8821CS (WIFI-13)
+usr/lib/udev/rules.d/99-ch34x.rules	ihost-only	binds CH342/CH343 (iHost MCU) to usb_ch343; the DSGW radios are CH340/ch341
+usr/sbin/ga_flasher	ihost-only	on-device SD-to-eMMC flasher; the DSGW is flashed over rockusb
+usr/sbin/ga-lte-standby-route	ihost-only	OpenStick dongle standby route
+usr/sbin/ga-openstick-autoconnect	ihost-only	OpenStick dongle
+usr/sbin/ga-rtw-recover	gap	see ga-rtw-recover.service
+usr/sbin/ga_test_wdt	gap	watchdog crash test tool; the DSGW crash test was done by hand on 2026-12-15 (PR #1298) - port for the DSGW gate
+usr/sbin/ga-wifi-fallback-restore	gap	see ga-wifi-fallback-restore.service
+usr/sbin/ga-wlan0-deauth	ihost-only	OpenStick dongle AP
+usr/sbin/ga-wlan0-powersave-assert	gap	see ga-wlan0-powersave-assert.service

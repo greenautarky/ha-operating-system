@@ -1024,6 +1024,11 @@ jobs:
       - name: DSGW-210 radio udev names - independent of the USB bus number
         run: bash tests/gates/dsgw_radio_udev/selftest.sh
 
+      # Every iHost rootfs-overlay file has a DSGW counterpart or a reviewed row saying
+      # why not (ihost_only.tsv); a new iHost-only file fails until someone decides.
+      - name: Board overlay parity - no iHost-only file without a decision for the DSGW
+        run: bash tests/gates/board_overlay_parity/selftest.sh
+
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
       # Odoo #1720). Scans the LIVE device-side tree (rootfs overlays + installed package
