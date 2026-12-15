@@ -14,7 +14,7 @@ run_test "HW-00" "board expectations known ($(uname -m))" "[ $_hw_known -eq 0 ]"
 # expectation differs per board branch on it; an unknown board FAILS those tests rather
 # than passing them on another board's assumption (HW-09 and HW-10b passed on a DSGW-210
 # for the wrong reason until 2026-12-15: it has a /dev/ttyS4 placeholder and an mmcblk1).
-HW_BOARD="${HW_FORCE_BOARD:-$(sed -n 's/^VARIANT_ID=//p' /etc/os-release 2>/dev/null | tr -d '\"')}"
+HW_BOARD="${HW_FORCE_BOARD:-$(hw_board_id)}"
 DSGW_ZIGBEE=/dev/serial/by-path/platform-ff5c0000.usb-usb-0:1.3:1.0-port0
 
 # --- WiFi (RTL8723DS via SDIO) ---
@@ -119,7 +119,7 @@ case "$HW_BOARD" in
   ihost)   run_test "HW-09" "Zigbee serial device present (internal UART)" \
              "[ -c /dev/ttyS4 ]" ;;
   dsgw210) run_test "HW-09" "Zigbee serial device present (CH340 on hub port 1.3, by-path)" \
-             "[ -c \"\$(readlink -f $DSGW_ZIGBEE)\" ] && [ \"\$(readlink -f $DSGW_ZIGBEE)\" != $DSGW_ZIGBEE ]" ;;
+             "hw_dsgw_zigbee_ok $DSGW_ZIGBEE" ;;
   *)       run_test "HW-09" "Zigbee serial device present (unknown board '$HW_BOARD')" "false" ;;
 esac
 
@@ -160,7 +160,7 @@ case "$HW_BOARD" in
     # (measured on DUT2 2026-12-15: /dev/mmcblk1p4, type MMC).
     _rd=$(echo "$ROOT_DEV" | sed -n 's|^/dev/\(mmcblk[0-9]*\)p[0-9]*$|\1|p')
     run_test_show "HW-10b" "Root filesystem on the eMMC (${ROOT_DEV}, type $(cat /sys/block/${_rd:-none}/device/type 2>/dev/null))" \
-      "[ -n \"$_rd\" ] && [ \"\$(cat /sys/block/$_rd/device/type 2>/dev/null)\" = MMC ]" ;;
+      "hw_dsgw_root_ok \"$ROOT_DEV\"" ;;
   *)
     run_test_show "HW-10b" "Root filesystem medium (unknown board '$HW_BOARD')" "false" ;;
 esac
