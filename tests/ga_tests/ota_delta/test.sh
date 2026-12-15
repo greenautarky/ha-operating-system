@@ -36,7 +36,7 @@
 #   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
 #           byte-exact; peak RSS reported (needs GA_OTD_ARM_ROOT, else SKIPPED
 #           loudly and counted)
-#   OTD-14  generator: the decoder's architecture is the BOARD's, from a pinned
+#   OTD-18  generator: the decoder's architecture is the BOARD's, from a pinned
 #           table keyed on the RAUC compatible: dsgw210 + aarch64 builds, dsgw210
 #           + armv7 is refused, ihost + aarch64 is refused (iHost unchanged),
 #           an unlisted board is refused; a decoder with the board's machine but
@@ -348,7 +348,7 @@ ok "OTD-10 a host (x86) decoder is refused" "[ $g2 != 0 ] && grep -q 'not an ARM
   --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/evil/ca.pem" --out "$WORK/out3" > "$WORK/g3.log" 2>&1; g3=$?
 ok "OTD-10 inputs that do not verify against the keyring are refused" "[ $g3 != 0 ] && grep -q 'does not verify' '$WORK/g3.log'" "rc=$g3"
 
-echo "== decoder architecture per board (OTD-14)"
+echo "== decoder architecture per board (OTD-18)"
 mkfull N BOSv1.6.3 "$WORK/in/haos_dsgw210-18.4.1.5.raucb" haos-dsgw210
 mkfull N1 BOSv1.6.4 "$WORK/in/haos_dsgw210-18.4.1.6.raucb" haos-dsgw210
 mkfull N BOSv1.6.3 "$WORK/in/haos_other-18.4.1.5.raucb" haos-otherboard
@@ -359,13 +359,13 @@ gen() {  # <board file prefix> <decoder> <out> <log>
 }
 gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o14a" "$WORK/g14a.log"; g=$?
 DB14="$WORK/o14a/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb"
-ok "OTD-14 dsgw210 + aarch64 decoder: a delta bundle that verifies" "[ $g = 0 ] && '$GA_RAUC' info --keyring '$WORK/ca/ca.pem' '$DB14' >/dev/null 2>&1" "rc=$g $(tail -n 2 "$WORK/g14a.log" | tr '\n' ' ')"
+ok "OTD-18 dsgw210 + aarch64 decoder: a delta bundle that verifies" "[ $g = 0 ] && '$GA_RAUC' info --keyring '$WORK/ca/ca.pem' '$DB14' >/dev/null 2>&1" "rc=$g $(tail -n 2 "$WORK/g14a.log" | tr '\n' ' ')"
 rm -rf "$WORK/x14"; unsquashfs -no-progress -f -d "$WORK/x14" "$DB14" >/dev/null 2>&1
-ok "OTD-14 dsgw210: the shipped decoder is the aarch64 one, byte for byte" "cmp -s '$WORK/x14/xdelta3' '$WORK/arm64-fake'"
+ok "OTD-18 dsgw210: the shipped decoder is the aarch64 one, byte for byte" "cmp -s '$WORK/x14/xdelta3' '$WORK/arm64-fake'"
 gen haos_dsgw210 "$WORK/arm-fake" "$WORK/o14b" "$WORK/g14b.log"; g=$?
-ok "OTD-14 dsgw210 + armv7 decoder refused, nothing written" "[ $g != 0 ] && grep -q 'not an ARM64 (EM_AARCH64, aarch64) binary for haos-dsgw210' '$WORK/g14b.log' && [ ! -e '$WORK/o14b' ]" "rc=$g $(tail -n 1 "$WORK/g14b.log")"
+ok "OTD-18 dsgw210 + armv7 decoder refused, nothing written" "[ $g != 0 ] && grep -q 'not an ARM64 (EM_AARCH64, aarch64) binary for haos-dsgw210' '$WORK/g14b.log' && [ ! -e '$WORK/o14b' ]" "rc=$g $(tail -n 1 "$WORK/g14b.log")"
 gen haos_ihost "$WORK/arm64-fake" "$WORK/o14c" "$WORK/g14c.log"; g=$?
-ok "OTD-14 ihost + aarch64 decoder refused, nothing written (iHost unchanged)" "[ $g != 0 ] && grep -q 'not an ARM (EM_ARM, armv7) binary for haos-ihost' '$WORK/g14c.log' && [ ! -e '$WORK/o14c' ]" "rc=$g $(tail -n 1 "$WORK/g14c.log")"
+ok "OTD-18 ihost + aarch64 decoder refused, nothing written (iHost unchanged)" "[ $g != 0 ] && grep -q 'not an ARM (EM_ARM, armv7) binary for haos-ihost' '$WORK/g14c.log' && [ ! -e '$WORK/o14c' ]" "rc=$g $(tail -n 1 "$WORK/g14c.log")"
 # stubs with the dsgw210 machine (0xb7) but a defect each: class 32, big-endian,
 # and an ELF64 with one program header of type PT_INTERP (a dynamic binary)
 python3 -I - "$WORK" <<'PYSTUB'
@@ -386,14 +386,14 @@ head -c 40 "$WORK/arm64-static" > "$WORK/arm64-truncated"; chmod +x "$WORK/arm64
 for v in class32:'wrong ELF class' bigendian:'not little-endian' dynamic:'dynamically linked' truncated:'header is truncated'; do
   n="${v%%:*}"; m="${v#*:}"
   gen haos_dsgw210 "$WORK/arm64-$n" "$WORK/o14-$n" "$WORK/g14-$n.log"; g=$?
-  ok "OTD-14 dsgw210 + aarch64 decoder that is $n: refused ($m), nothing written" "[ $g != 0 ] && grep -q '$m' '$WORK/g14-$n.log' && [ ! -e '$WORK/o14-$n' ]" "rc=$g $(tail -n 1 "$WORK/g14-$n.log")"
+  ok "OTD-18 dsgw210 + aarch64 decoder that is $n: refused ($m), nothing written" "[ $g != 0 ] && grep -q '$m' '$WORK/g14-$n.log' && [ ! -e '$WORK/o14-$n' ]" "rc=$g $(tail -n 1 "$WORK/g14-$n.log")"
 done
 mkpins "$WORK/arm-fake" "$WORK/arm64-static"
 gen haos_dsgw210 "$WORK/arm64-static" "$WORK/o14-static" "$WORK/g14-static.log"; g=$?
 mkpins "$WORK/arm-fake" "$WORK/arm64-fake"
-ok "OTD-14 must not flag: the same ELF64 with only a PT_LOAD header builds" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g14-static.log")"
+ok "OTD-18 must not flag: the same ELF64 with only a PT_LOAD header builds" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g14-static.log")"
 gen haos_other "$WORK/arm-fake" "$WORK/o14d" "$WORK/g14d.log"; g=$?
-ok "OTD-14 a board without a pinned decoder architecture is refused" "[ $g != 0 ] && grep -q \"no decoder architecture pinned for compatible 'haos-otherboard'\" '$WORK/g14d.log' && [ ! -e '$WORK/o14d' ]" "rc=$g $(tail -n 1 "$WORK/g14d.log")"
+ok "OTD-18 a board without a pinned decoder architecture is refused" "[ $g != 0 ] && grep -q \"no decoder architecture pinned for compatible 'haos-otherboard'\" '$WORK/g14d.log' && [ ! -e '$WORK/o14d' ]" "rc=$g $(tail -n 1 "$WORK/g14d.log")"
 
 echo "== pinned decoder, shipped-decoder self-check (OTD-16), window pin (OTD-17)"
 M14="$WORK/x14/manifest.raucm"
