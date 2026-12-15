@@ -27,7 +27,8 @@
 #           cannot be dropped refuses (no_cache_drop), before the write if known
 #   OTD-14  hook: install-check refuses a wrong base (rootfs or kernel), a missing
 #           decoder or cache drop, a corrupted patch or a too small memory cap
-#           (dry run of the decode) before anything is written; a good base passes
+#           (dry run of the decode), a decoder of the wrong architecture or not the
+#           signed one, before anything is written; a good base passes
 #   OTD-13  nothing in this repo builds deltas for publishing until the hook
 #           refuses a wrong base in install-check (slots still untouched)
 #   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
@@ -185,12 +186,14 @@ EOC
   echo "console=ttyS2 root=/dev/x rauc.slot=A quiet" > "$D/cmdline"; : > "$D/drop_caches"
   cp -a "$WORK/x" "$D/bundle"
 }
+# the host decoder's e_machine: the tests decode with the host xdelta3
+HOSTMACH="$(od -An -tx1 -j18 -N2 "$(readlink -f "$(command -v xdelta3)")" | tr -d ' \n')"
 # checkhook <hook> [extra env...] — as rauc runs the bundle's install-check
 checkhook() {
   _h="$1"; shift
   env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" GA_DELTA_DROP_CACHES="$D/drop_caches" \
     GA_DELTA_DECODER="${DEC:-$(command -v xdelta3)}" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" RAUC_SYSTEM_COMPATIBLE=haos-ihost \
-    "$@" /bin/sh "$_h" install-check > "$D/out" 2>&1
+    GA_DELTA_WANT_MACHINE="$HOSTMACH" "$@" /bin/sh "$_h" install-check > "$D/out" 2>&1
   echo $? > "$D/rc"
 }
 # runhook <hook> <class> [extra env...] — as rauc runs a slot hook
@@ -273,6 +276,16 @@ run_cases() {  # <hook> <prefix>
   ok "$P-14g install-check without a manifest: refused (manifest_invalid)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
   newdev; cp "$H" "$D/bundle/hook"; echo stale > "$D/reason"; checkhook "$D/bundle/hook"
   ok "$P-14h a passed install-check removes a stale reason code" "[ \$(rc) = 0 ] && [ ! -e '$D/reason' ]" "rc=$(rc)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE=b700
+  ok "$P-14j install-check, decoder of another architecture: refused (decoder_arch), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-other
+  ok "$P-14k install-check on a board with no known decoder architecture: refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_sha256=%s\n' "$(printf x | sha256sum | cut -d' ' -f1)" >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
+  ok "$P-14l install-check, decoder differs from the signed decoder_sha256: refused (decoder_sha256)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_sha256 ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_sha256=%s\n' "$(sha256sum "$(readlink -f "$(command -v xdelta3)")" | cut -d' ' -f1)" >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
+  ok "$P-14m install-check, decoder matches the signed decoder_sha256: passes" "[ \$(rc) = 0 ]" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_arch=aarch64\n' >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-ihost GA_DELTA_DECODER="$WORK/arm-fake"
+  ok "$P-14n install-check on an iHost, the signed manifest names decoder_arch aarch64: refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && grep -q \"names decoder_arch 'aarch64'\" '$D/out'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
   # 09: the bundle's own `hook` file is the hook under test; hook-full is the target's recorder
   newdev; : > "$D/hooklog"; cp "$H" "$D/bundle/hook"
   env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" RAUC_SLOT_CLASS=boot /bin/sh "$D/bundle/hook" slot-install >/dev/null 2>&1
@@ -374,6 +387,8 @@ mutant kernel-early MUT-14b '    for c in rootfs kernel; do
         RAUC_SLOT_CLASS="$c"' '    for c in rootfs; do
         RAUC_SLOT_CLASS="$c"'
 mutant dry-run     MUT-14i '[ "$got" = "$to_sha" ] || refuse target_mismatch "dry run' 'true || refuse target_mismatch "dry run'
+mutant decoder-arch MUT-14j '[ "$got" = "$want" ] || refuse decoder_arch' 'true || refuse decoder_arch'
+mutant decoder-sha  MUT-14l '[ "$have_sha" = "$want_sha" ] || refuse decoder_sha256' 'true || refuse decoder_sha256'
 mutant dispatch     MUT-09 'rootfs|kernel) delta_install; exit 0 ;;' 'rootfs) delta_install; exit 0 ;;'
 
 echo
