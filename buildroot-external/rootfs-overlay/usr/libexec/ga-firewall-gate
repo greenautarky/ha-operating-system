@@ -213,7 +213,7 @@ RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
 	# device talking to its own mesh address. Everything else (DNS, NTP, HTTPS, ...) is not
 	# matched and passes. Counter: how much was refused, visible in `nft list table`.
 	# First octet and second octet of the /10, spelled out so the range is not a literal address.
-	MESH_NET="100.$((64)).0.0/10"
+	MESH_NET="100.64.0.0/10"
 	echo "  chain output {"
 	echo "    type filter hook output priority 0; policy accept;"
 	echo "    ip daddr $MESH_NET oifname != { \"lo\", \"wt0\", \"tailscale0\" } counter drop"

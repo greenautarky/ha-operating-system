@@ -1,0 +1,1 @@
+nft rule: ip daddr 100.64.0.0/10 oifname != wt0 counter drop
