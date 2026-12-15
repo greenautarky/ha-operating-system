@@ -278,8 +278,11 @@ run_cases() {  # <hook> <prefix>
   ok "$P-14h a passed install-check removes a stale reason code" "[ \$(rc) = 0 ] && [ ! -e '$D/reason' ]" "rc=$(rc)"
   newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE=b700
   ok "$P-14j install-check, decoder of another architecture: refused (decoder_arch), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
-  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-other
-  ok "$P-14k install-check on a board with no known decoder architecture: refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ]" "rc=$(rc) reason=$(reason)"
+  # an unknown board AND a decoder too short to have an ELF header: both sides of the compare are
+  # empty, so only the unknown-board refusal catches it
+  newdev; cp "$H" "$D/bundle/hook"; printf '#!/bin/sh\n' > "$D/tiny"; chmod +x "$D/tiny"
+  checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-other GA_DELTA_DECODER="$D/tiny"
+  ok "$P-14k install-check on a board with no known decoder architecture (and a decoder without an ELF header): refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ]" "rc=$(rc) reason=$(reason)"
   newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_sha256=%s\n' "$(printf x | sha256sum | cut -d' ' -f1)" >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
   ok "$P-14l install-check, decoder differs from the signed decoder_sha256: refused (decoder_hash)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_hash ]" "rc=$(rc) reason=$(reason)"
   newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_sha256=%s\n' "$(sha256sum "$(readlink -f "$(command -v xdelta3)")" | cut -d' ' -f1)" >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
