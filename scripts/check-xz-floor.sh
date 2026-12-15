@@ -8,9 +8,9 @@
 #
 # WHY
 #   The buildroot submodule pins xz 5.6.4, which sits inside three published
-#   advisories fixed in 5.8.4. buildroot-external/xz-floor.mk lifts it (override
+#   advisories fixed in 5.8.4 (three more in 5.8.5). buildroot-external/xz-floor.mk lifts it (override
 #   before package/*/*.mk, same mechanism as go-floor.mk) and points the package
-#   dir at xz-floor/ so the submodule's own patches (already inside 5.8.4) are
+#   dir at xz-floor/ so the submodule's own patches (already inside 5.8.5) are
 #   not applied. Ways it rots silently: the floor line is edited down, the hash
 #   file names another version (the build then fails late), the PKGDIR redirect
 #   is lost (patches then fail to apply), or the override stops taking effect.
@@ -23,7 +23,7 @@
 # Exit: 0 all hold · 1 a check failed · 2 cannot check (never a pass).
 set -uo pipefail
 
-MIN_XZ=5.8.4
+MIN_XZ=5.8.5
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
