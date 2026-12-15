@@ -16,8 +16,12 @@ After=network-online.target docker.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/ga-firewall-gate
-# Re-flush on stop so disabling/removing the unit reliably reopens the ports.
-ExecStop=/bin/sh -c 'command -v nft >/dev/null 2>&1 && nft list table inet ga_firewall >/dev/null 2>&1 && nft delete table inet ga_firewall || true'
+# No ExecStop, on purpose. The unit is ordered After=docker.service, so at shutdown it is
+# stopped BEFORE docker: a table-deleting ExecStop removed the firewall while the containers
+# still ran. The table lives in the kernel and vanishes with it at power-off; nothing needs to
+# remove it earlier. A restart re-runs the gate, which flushes and reloads the table itself;
+# the explicit off switch is the /mnt/boot/ga-firewall-off marker, which the gate honours by
+# flushing the table at its next run.
 
 [Install]
 WantedBy=multi-user.target
