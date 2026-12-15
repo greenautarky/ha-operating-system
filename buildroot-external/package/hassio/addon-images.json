@@ -2,7 +2,11 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.7"
+      "version": "7.2.8",
+      "store_ahead": {
+        "reason": "7.2.8 = Mosquitto 2.1.4 security update (websocket frame out-of-bounds/potential RCE, FIPS auth bypass, will-delay; greenautarky/MQTT #21), published 2026-12-15; the field store keeps 7.2.7 until the store sync (vibe_addons #453, with Store #444).",
+        "until": "2026-12-18"
+      }
     },
     "ga_ihosthardwarecontrol": {
       "image": "ghcr.io/greenautarky/ga_ihosthardwarecontrol-{arch}",
