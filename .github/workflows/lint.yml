@@ -274,7 +274,7 @@ jobs:
         # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
         # it is missing), the static aarch64 decoder of the DSGW-210 the same way
         # (build-xdelta3.sh aarch64; GA_OTD_REQUIRE_AARCH64), the decoder
-        # architecture pinned per board (OTD-14), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and sixteen mutants of the live hook that must each turn
+        # architecture pinned per board (OTD-18), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and sixteen mutants of the live hook that must each turn
         # the named case red. The installer side (delta first, full fallback)
         # is OTAR-D01..D15 in ota_resume above.
         timeout-minutes: 20
