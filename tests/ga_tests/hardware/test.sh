@@ -1,5 +1,5 @@
 #!/bin/sh
-# Hardware driver integration tests - runs ON the device (iHost)
+# Hardware driver integration tests - runs ON the device (iHost, DSGW-210)
 # Verifies that all critical hardware drivers probe successfully.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
@@ -9,6 +9,13 @@ suite_start "Hardware"
 . "$SCRIPT_DIR/board_expect.sh"
 hw_board_expect "${HW_FORCE_ARCH:-$(uname -m)}"; _hw_known=$?
 run_test "HW-00" "board expectations known ($(uname -m))" "[ $_hw_known -eq 0 ]"
+
+# The board, from the image itself (the same source ga-rauc-install uses). Tests whose
+# expectation differs per board branch on it; an unknown board FAILS those tests rather
+# than passing them on another board's assumption (HW-09 and HW-10b passed on a DSGW-210
+# for the wrong reason until 2026-12-15: it has a /dev/ttyS4 placeholder and an mmcblk1).
+HW_BOARD="${HW_FORCE_BOARD:-$(hw_board_id)}"
+DSGW_ZIGBEE=/dev/serial/by-path/platform-ff5c0000.usb-usb-0:1.3:1.0-port0
 
 # --- WiFi (RTL8723DS via SDIO) ---
 
@@ -108,8 +115,13 @@ fi
 
 # --- Zigbee (internal EFR32 on UART4 = /dev/ttyS4; ttyS3 is the LED MCU) ---
 
-run_test "HW-09" "Zigbee serial device present (internal UART)" \
-  "[ -c /dev/ttyS4 ]"
+case "$HW_BOARD" in
+  ihost)   run_test "HW-09" "Zigbee serial device present (internal UART)" \
+             "[ -c /dev/ttyS4 ]" ;;
+  dsgw210) run_test "HW-09" "Zigbee serial device present (CH340 on hub port 1.3, by-path)" \
+             "hw_dsgw_zigbee_ok $DSGW_ZIGBEE" ;;
+  *)       run_test "HW-09" "Zigbee serial device present (unknown board '$HW_BOARD')" "false" ;;
+esac
 
 # Zigbee dongle firmware version (from Z2M coordinator info)
 if command -v docker >/dev/null 2>&1; then
@@ -137,13 +149,27 @@ fi
 run_test "HW-10" "eMMC block device present" \
   "ls /dev/mmcblk* >/dev/null 2>&1"
 
-# Verify root filesystem is on SD card, not eMMC (eMMC should be erased)
 ROOT_DEV=$(mount | grep 'on / ' | awk '{print $1}')
-run_test_show "HW-10b" "Root filesystem on SD card (not eMMC)" \
-  "echo \"$ROOT_DEV\" | grep -qv 'mmcblk0' || mount | grep 'on / ' | grep -q '/dev/sd\|/dev/vd\|loop'"
+case "$HW_BOARD" in
+  ihost)
+    # Verify root filesystem is on SD card, not eMMC (eMMC should be erased)
+    run_test_show "HW-10b" "Root filesystem on SD card (not eMMC)" \
+      "echo \"$ROOT_DEV\" | grep -qv 'mmcblk0' || mount | grep 'on / ' | grep -q '/dev/sd\|/dev/vd\|loop'" ;;
+  dsgw210)
+    # The DSGW-210 boots from its soldered eMMC: the root disk must report media type MMC
+    # (measured on DUT2 2026-12-15: /dev/mmcblk1p4, type MMC).
+    _rd=$(echo "$ROOT_DEV" | sed -n 's|^/dev/\(mmcblk[0-9]*\)p[0-9]*$|\1|p')
+    run_test_show "HW-10b" "Root filesystem on the eMMC (${ROOT_DEV}, type $(cat /sys/block/${_rd:-none}/device/type 2>/dev/null))" \
+      "hw_dsgw_root_ok \"$ROOT_DEV\"" ;;
+  *)
+    run_test_show "HW-10b" "Root filesystem medium (unknown board '$HW_BOARD')" "false" ;;
+esac
 
-# Check eMMC first sector is zeroed (erased during provisioning)
-if [ -b /dev/mmcblk0 ]; then
+# Check eMMC first sector is zeroed (erased during provisioning; iHost only - the
+# DSGW-210 boots from its eMMC)
+if [ "$HW_BOARD" = dsgw210 ]; then
+  skip_test "HW-10c" "eMMC first sector is zeroed" "dsgw210 boots from its eMMC (not erased by design)"
+elif [ -b /dev/mmcblk0 ]; then
   # Count non-zero bytes in first 512 bytes (wc -c includes trailing newline, so ≤1 = all zeros)
   NONZERO=$(dd if=/dev/mmcblk0 bs=512 count=1 2>/dev/null | od -A n -t x1 | tr -d ' \n' | sed 's/00//g' | wc -c)
   run_test_show "HW-10c" "eMMC first sector is zeroed (non-zero bytes: ${NONZERO})" \

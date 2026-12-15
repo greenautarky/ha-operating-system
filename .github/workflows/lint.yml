@@ -449,6 +449,11 @@ jobs:
         # stable slot regardless of what runs fails three cases.
         run: sh tests/ga_tests/config_verify/selftest.sh
 
+      - name: hardware suite selftest (HW-12 taint verdict, per-board HW-09/HW-10b decisions)
+        # The LIVE board_expect.sh / taint.sh functions on fixtures and fake /sys,/dev trees.
+        # Existed since HW-12 but was never wired into CI (found 2026-12-15).
+        run: sh tests/ga_tests/hardware/selftest.sh
+
       - name: DR no OS file hard-codes Supervisor's add-on data root; the resolver follows the running Supervisor
         # Supervisor 2026.10 renamed /mnt/data/supervisor/addons/ to apps/ and 15 OS
         # files still named the old one (Odoo #1610, BOSv1.6.0-rc6). Gate = scripts/check-data-root.py
