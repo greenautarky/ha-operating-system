@@ -939,6 +939,11 @@ jobs:
         # and stub spi-tools (Odoo #2183 c).
         run: sh tests/ga_tests/lora_gate/test.sh
 
+      - name: DSGW-210 Bluetooth gate (default OFF, consent powers the EFR32 NCP)
+        # Drives the real ga-bluetooth-gate (DSGW overlay) against a stub sysfs GPIO tree
+        # and a stub BGAPI probe; checks the boot GPIO setup holds BT off (GDPR).
+        run: sh tests/ga_tests/dsgw_bluetooth_gate/test.sh
+
       - name: rtw88 single blob (DSGW-210 ships exactly rtw8821c_fw.bin)
         # Drives the real post-build hook against a fake TARGET_DIR (Odoo #2186).
         run: sh tests/ga_tests/rtw88_blob/test.sh

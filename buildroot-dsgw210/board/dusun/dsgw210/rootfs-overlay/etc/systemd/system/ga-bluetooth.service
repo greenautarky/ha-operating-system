@@ -1,0 +1,16 @@
+[Unit]
+Description=Gate the DSGW-210 Bluetooth radio at boot (default OFF, fleet-managed or manual)
+# The radio GPIOs are driven LOW by dsgw210-radio-gpio.service; this gate powers the
+# EFR32 Bluetooth NCP only with consent (ga_manager's ga-bluetooth-enabled or
+# /mnt/boot/ga-bluetooth) and publishes /share/ga-bluetooth-status.json.
+RequiresMountsFor=/mnt/data /mnt/boot
+After=dsgw210-radio-gpio.service
+Wants=dsgw210-radio-gpio.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ga-bluetooth-gate
+
+[Install]
+WantedBy=multi-user.target
