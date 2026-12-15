@@ -37,7 +37,7 @@
 # marks it bootable only after every image installed (rauc 1.13 install.c
 # launch_and_wait_default_handler; a failed hook leaves it bad).
 #
-# Reason codes: manifest_invalid no_decoder decoder_arch decoder_sha256 no_memcap base_unknown base_mismatch
+# Reason codes: manifest_invalid no_decoder decoder_arch decoder_hash no_memcap base_unknown base_mismatch
 #               no_cache_drop decode_failed target_mismatch write_failed
 #
 # GA_DELTA_* variables relocate files / tune limits (host tests only).
@@ -66,6 +66,10 @@ mf_get() {
         /^\[/ { in_g = ($0 == "[meta.ga-delta]"); next }
         in_g { i = index($0, "="); if (i && substr($0, 1, i - 1) == k) { print substr($0, i + 1); exit } }
     ' "$MANIFEST" | tr -d '\r'
+}
+# mf_has <key> — the key is in [meta.ga-delta], whatever its value
+mf_has() {
+    awk -v k="$1" '/^\[/ { in_g = ($0 == "[meta.ga-delta]"); next } in_g && index($0, k "=") == 1 { f = 1 } END { exit !f }' "$MANIFEST"
 }
 is_num() { case "$1" in "" | *[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 is_sha() { printf '%s' "$1" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'; }
@@ -143,10 +147,12 @@ decoder_check() {
         case "$want" in 2800) arch=armv7 ;; b700) arch=aarch64 ;; *) arch="" ;; esac
         [ -z "$arch" ] || [ "$want_arch" = "$arch" ] || refuse decoder_arch "the signed manifest names decoder_arch '$want_arch', this board needs '$arch'"
     fi
-    want_sha="$(mf_get decoder_sha256)"
-    if [ -n "$want_sha" ]; then
+    # present means checked: an empty or malformed value is not "no value"
+    if mf_has decoder_sha256; then
+        want_sha="$(mf_get decoder_sha256)"
+        is_sha "$want_sha" || refuse manifest_invalid "[meta.ga-delta] decoder_sha256 is not a sha256: '$want_sha'"
         have_sha="$(sha256sum "$DECODER" 2>/dev/null | awk '{ print $1 }')"
-        [ "$have_sha" = "$want_sha" ] || refuse decoder_sha256 "decoder $DECODER has sha256 ${have_sha:-unreadable}, the signed manifest says $want_sha"
+        [ "$have_sha" = "$want_sha" ] || refuse decoder_hash "decoder $DECODER has sha256 ${have_sha:-unreadable}, the signed manifest says $want_sha"
     fi
 }
 

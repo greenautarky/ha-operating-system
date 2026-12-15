@@ -33,5 +33,5 @@ support. Fixture: `delta-info-fallback.json`; `ota_resume` OTAR-D10 asserts the 
 | version, ga_release | string | the accepted request |
 | running_release | string | the release the device runs ("" when unreadable) |
 | payload | string | `delta` or `full`: what is being / was installed |
-| fallback_reason | string | "" when the delta is in use; else why the full bundle is used: `disabled`, `running_release_unknown`, `previously_failed:<reason>`, `no_delta`, `fetch_failed`, `delta_bundle_refused`, `rauc_install_failed`, or the hook's code: `manifest_invalid`, `no_decoder`, `no_memcap`, `base_unknown`, `base_mismatch`, `decode_failed`, `target_mismatch`, `write_failed` |
+| fallback_reason | string | "" when the delta is in use; else why the full bundle is used: `disabled`, `running_release_unknown`, `previously_failed:<reason>`, `no_delta`, `fetch_failed`, `delta_bundle_refused`, `rauc_install_failed`, or the hook's code: `manifest_invalid`, `no_decoder`, `decoder_arch`, `decoder_hash`, `no_memcap`, `no_cache_drop`, `base_unknown`, `base_mismatch`, `decode_failed`, `target_mismatch`, `write_failed` (letters and `_` only: the installer keeps nothing else) |
 | updated | int | epoch seconds |
