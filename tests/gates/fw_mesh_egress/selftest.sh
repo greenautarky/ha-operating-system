@@ -84,8 +84,8 @@ try: s.connect(("203.0.113.8",443))
 except OSError: pass' 2>/dev/null; c1=$(cnt)
 chk "a TCP connect to an unrelated address is not counted (${c0:-?} -> ${c1:-?})" '[ "${c1:-0}" = "${c0:-0}" ]'
 inp=$(nft list chain inet ga_firewall input 2>/dev/null); fwd=$(nft list chain inet ga_firewall forward 2>/dev/null)
-chk "input chain still accepts wt0/tailscale0 first, and has no oifname rule" 'grep -q "iifname { \"wt0\", \"tailscale0\" } accept" <<<"$inp" && ! grep -q oifname <<<"$inp"'
-chk "forward chain still accepts wt0/tailscale0 first, and has no oifname rule" 'grep -q "iifname { \"wt0\", \"tailscale0\" } accept" <<<"$fwd" && ! grep -q oifname <<<"$fwd"'
+chk "input chain accepts wt0/tailscale0 first (unchanged), and has no oifname rule" 'grep -q "iifname { \"wt0\", \"tailscale0\" } accept" <<<"$inp" && ! grep -q oifname <<<"$inp"'
+chk "forward chain accepts wt0/tailscale0 first (unchanged), and has no oifname rule" 'grep -q "iifname { \"wt0\", \"tailscale0\" } accept" <<<"$fwd" && ! grep -q oifname <<<"$fwd"'
 chk "input and forward end the way they did (LAN drop / dnat drop)" 'grep -q "^[[:space:]]*drop$" <<<"$inp" && grep -q "ct status dnat drop" <<<"$fwd"'
 [ "$ran" -ge 18 ] || { echo "FAIL: only $ran checks ran"; exit 1; }
 echo "$ran checks, $bad failed"; exit $((bad > 0))
