@@ -147,8 +147,9 @@ decoder_check() {
         case "$want" in 2800) arch=armv7 ;; b700) arch=aarch64 ;; *) arch="" ;; esac
         [ -z "$arch" ] || [ "$want_arch" = "$arch" ] || refuse decoder_arch "the signed manifest names decoder_arch '$want_arch', this board needs '$arch'"
     fi
-    # present means checked: an empty or malformed value is not "no value"
-    if mf_has decoder_sha256; then
+    # mandatory since the generator writes it (OS #1295): a delta without it is refused
+    mf_has decoder_sha256 || refuse manifest_invalid "[meta.ga-delta] has no decoder_sha256"
+    if true; then
         want_sha="$(mf_get decoder_sha256)"
         is_sha "$want_sha" || refuse manifest_invalid "[meta.ga-delta] decoder_sha256 is not a sha256: '$want_sha'"
         have_sha="$(sha256sum "$DECODER" 2>/dev/null | awk '{ print $1 }')"
