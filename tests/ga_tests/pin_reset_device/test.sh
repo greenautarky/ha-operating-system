@@ -65,9 +65,15 @@ b64url() { base64 -w0 2>/dev/null | tr '+/' '-_' | tr -d '='; }
 TOKEN=""
 if [ -r "$SECRET_FILE" ]; then
   PJ="{\"exp\":$(( $(date +%s) + 60 )),\"nonce\":\"prst-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')\"}"
-  SN=$(tr '_-' '/+' < "$SECRET_FILE" | tr -d '\n')
-  case $(( (4 - ${#SN} % 4) % 4 )) in 1) PAD="=" ;; 2) PAD="==" ;; 3) PAD="===" ;; *) PAD="" ;; esac
-  SH=$(printf '%s%s' "$SN" "$PAD" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  # Same order as the server (console_login._read_console_secret): hex first, then base64url.
+  RAW=$(tr -d '[:space:]' < "$SECRET_FILE")
+  if [ "${#RAW}" -ge 64 ] && [ $(( ${#RAW} % 2 )) -eq 0 ] && printf '%s' "$RAW" | grep -qE '^[0-9a-fA-F]+$'; then
+    SH="$RAW"
+  else
+    SN=$(printf '%s' "$RAW" | tr '_-' '/+')
+    case $(( (4 - ${#SN} % 4) % 4 )) in 1) PAD="=" ;; 2) PAD="==" ;; 3) PAD="===" ;; *) PAD="" ;; esac
+    SH=$(printf '%s%s' "$SN" "$PAD" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  fi
   SG=$(printf '%s' "$PJ" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$SH" -binary 2>/dev/null | b64url)
   TOKEN=$(curl -s --max-time 20 "$HA_BASE/api/ga_remote_login?t=$(printf '%s' "$PJ" | b64url)&s=$SG" 2>/dev/null \
     | sed -n "s/.*access_token[\"']:[ ]*[\"']\\([^\"']*\\).*/\\1/p" | head -1)
@@ -160,7 +166,7 @@ show_verdict "PRST-05" "the NEW password logs in, the OLD one does not" "$_rc" "
 NEW_NOTES=""
 for _id in $(note_ids); do printf '%s\n' "$NOTES_BEFORE" | grep -qxF "$_id" || NEW_NOTES="$NEW_NOTES $_id"; done
 N=$(ws '{"type":"persistent_notification/get"}')
-if printf '%s' "$N" | jq -e --arg ids "$NEW_NOTES" '[ .[] | select(.notification_id as $i | ($ids | split(" ") | index($i)) != null) | .message ] | any(test("^Your password was reset on .*If this was not you, contact support\\.$"; "s"))' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
+if printf '%s' "$N" | jq -e --arg ids "$NEW_NOTES" '[ .[] | select(.notification_id as $i | ($ids | split(" ") | index($i)) != null) | .message ] | any(startswith("Your password was reset on ") and endswith("If this was not you, contact support."))' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
 show_verdict "PRST-06" "a NEW persistent notification tells the residents (\"Your password was reset on ...\")" "$_rc" "new notifications: $(printf '%s' "$NEW_NOTES" | wc -w | tr -d ' ')"
 
 # the whole Core log since the run began: the audit line is looked for, secrets are looked for on EVERY line
