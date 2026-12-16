@@ -1,0 +1,80 @@
+#!/bin/sh
+# Host-side selftest of pin_reset_device (PRST): the LIVE suite against stubs of curl, docker,
+# openssl and a fake device tree. Known-good (site 2.17.3) must PASS; the old behaviour (reset
+# disabled, 2.17.2) and every broken state must FAIL the named check; without the flag: SKIP.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/../lib/devsuite_selftest.sh"
+ds_init
+F="$W/f"; D="$W/dev"; mkdir -p "$F" "$D/cc/greenautarky_site" "$D/sec"
+# fake state in $D: users (one line "<user> <password>"), notes, log
+cat > "$W/bin/curl" <<'STUB'
+#!/bin/sh
+url=""; for a; do case "$a" in http*) url="$a" ;; esac; done
+body=""; case " $* " in *" -d @- "*) body=$(cat) ;; esac
+mode=$(cat "$FAKE/mode")
+case "$url" in
+  *ga_remote_login*) cat "$FAKE/login" ;;
+  */auth/login_flow) echo '{"flow_id":"f1"}' ;;
+  */auth/login_flow/f1)
+    u=$(printf '%s' "$body" | jq -r .username); p=$(printf '%s' "$body" | jq -r .password)
+    if grep -qxF "$u $p" "$DEV/users" 2>/dev/null; then echo '{"result":"code123"}'; else echo '{"errors":{"base":"invalid_auth"}}'; fi ;;
+  */password_reset/users)
+    if [ "$mode" = old ]; then printf '{"code":"password_reset_disabled"}\n403\n'; exit 0; fi
+    printf '%s' "$body" | jq -e '.pin=="123456"' >/dev/null || { printf '{}\n401\n'; exit 0; }
+    printf '{"status":"ok","users":[{"name":"x","username":"%s"}]}\n200\n' "$(cut -d' ' -f1 "$DEV/users" | head -1)" ;;
+  */password_reset)
+    if [ "$mode" = old ]; then printf '{"code":"password_reset_disabled"}\n403\n'; exit 0; fi
+    u=$(printf '%s' "$body" | jq -r .username); np=$(printf '%s' "$body" | jq -r .new_password)
+    echo "$u $np" > "$DEV/users"
+    [ "$mode" = nonote ] || echo '{"n1":{"message":"Your password was reset on 2026-12-16 10:00. If this was not you, contact support."}}' > "$DEV/notes"
+    [ "$mode" = noaudit ] || echo "WARNING greenautarky_site GA-AUDIT password_reset action=reset outcome=ok user_id=uid-1 source=192.0.2.7 time=2026-12-16T10:00:00+00:00" >> "$DEV/log"
+    [ "$mode" = leak ] && echo "INFO greenautarky_site new_password=$np" >> "$DEV/log"
+    printf '{"status":"ok"}\n200\n' ;;
+  *) exit 22 ;;
+esac
+STUB
+cat > "$W/bin/docker" <<'STUB'
+#!/bin/sh
+case "$1" in
+  logs) cat "$DEV/log" 2>/dev/null; exit 0 ;;
+  exec) ;;
+  *) exit 0 ;;
+esac
+in=$(cat); cmd=$(printf '%s' "$in" | tail -n 1)
+case "$cmd" in
+  *config/auth/create*) [ "$(cat "$FAKE/create")" = ok ] && echo '{"user":{"id":"uid-1"}}' || echo '{"error":"x"}' ;;
+  *auth_provider/homeassistant/create*) printf '%s %s\n' "$(printf '%s' "$cmd" | jq -r .username)" "$(printf '%s' "$cmd" | jq -r .password)" > "$DEV/users"; echo '{}' ;;
+  *config/auth/delete*) [ "$(cat "$FAKE/mode")" = nodelete ] || : > "$DEV/users"; echo '{}' ;;
+  *persistent_notification/get*) cat "$DEV/notes" 2>/dev/null || echo '{}' ;;
+esac
+STUB
+printf '#!/bin/sh\ncat >/dev/null; printf "sig"\n' > "$W/bin/openssl"
+chmod +x "$W/bin/"*
+printf 'c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0' > "$F/secret"
+good() { echo good > "$F/mode"; echo ok > "$F/create"
+  printf '<script>{"access_token": "tok-123", "x": 1}</script>' > "$F/login"
+  rm -rf "$D"; mkdir -p "$D/cc/greenautarky_site" "$D/sec"; : > "$D/users"
+  echo '{"version":"2.17.3"}' > "$D/cc/greenautarky_site/manifest.json"; printf '123-456\n' > "$D/sec/onboarding_pin"; cp "$F/secret" "$D/sec/console_login_secret"; }
+run() { ds_run pin_reset_device FAKE="$F" DEV="$D" GA_TEST_DESTRUCTIVE="${1:-1}" GA_PRST_BASE=http://127.0.0.1:80 \
+  GA_PRST_CC_DIR="$D/cc" GA_PRST_SECRETS_DIR="$D/sec"; }
+ALL="PRST-01 PRST-02 PRST-03 PRST-04 PRST-05 PRST-06 PRST-07 PRST-08"
+
+echo "== known-good (site 2.17.3)"
+good; run; for i in $ALL; do ds_expect "$i" PASS "forgot password -> PIN reset -> new password logs in"; done
+echo "== 2.17.2 behaviour: the reset is switched off (403 password_reset_disabled)"
+good; echo old > "$F/mode"; echo '{"version":"2.17.2"}' > "$D/cc/greenautarky_site/manifest.json"; run
+ds_expect PRST-01 FAIL "old site version"; ds_expect PRST-02 PASS "the disposable resident is still created"
+for i in PRST-03 PRST-04 PRST-05 PRST-06 PRST-07; do ds_expect "$i" FAIL "403: nothing was reset"; done
+ds_expect PRST-08 PASS "the resident is cleaned up even when the reset failed"
+echo "== must-fail, one property each"
+good; echo nonote > "$F/mode"; run; ds_expect PRST-06 FAIL "no notification for the residents"; ds_expect PRST-05 PASS "reset itself works"
+good; echo noaudit > "$F/mode"; run; ds_expect PRST-07 FAIL "no audit line"
+good; echo leak > "$F/mode"; run; ds_expect PRST-07 FAIL "a password in the Core log"
+good; echo nodelete > "$F/mode"; run; ds_expect PRST-08 FAIL "the disposable resident is left behind"
+good; echo broken > "$F/create"; run; for i in PRST-02 PRST-03 PRST-04 PRST-05 PRST-06 PRST-07 PRST-08; do ds_expect "$i" FAIL "no resident: nothing proven, never a pass"; done
+good; printf '<html>no token</html>' > "$F/login"; run; ds_expect PRST-02 FAIL "no token: nothing proven"
+good; rm -f "$D/sec/onboarding_pin"; run; ds_expect PRST-02 FAIL "no PIN readable: nothing changed"
+echo "== not destructive: everything skipped, nothing touched"
+good; run 0; for i in $ALL; do ds_expect "$i" SKIP "flag not set"; done
+[ ! -s "$D/users" ] && { DS_PASS=$((DS_PASS + 1)); echo "  ok    nothing touched without the flag"; } || { DS_FAIL=$((DS_FAIL + 1)); echo "  FAIL  touched without the flag"; }
+ds_done
