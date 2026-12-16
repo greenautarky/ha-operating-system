@@ -46,6 +46,8 @@
 #   --force              Install even if device is already on target version
 #                        (useful for canary re-install of same-version dev iterations)
 #   --version VER        Version string (auto-detected from bundle if omitted)
+#   --delta PATH         also stage this OS delta bundle (haos_<board>-<version>.delta-from-<release>.raucb)
+#                        into the same per-rc slot, after the full bundle is verified there
 #   --board BOARD        Optional cross-check only (ihost | dsgw210). The board is
 #                        ALWAYS read from the bundle's RAUC manifest
 #                        (compatible=haos-<board>); a --board that disagrees is
@@ -107,6 +109,7 @@ while [[ $# -gt 0 ]]; do
     --version)   VERSION="$2"; shift 2 ;;
     --ga-release) GA_RELEASE="$2"; shift 2 ;;
     --board)     BOARD_ARG="$2"; shift 2 ;;
+    --delta)     DELTA="$2"; shift 2 ;;
     *) echo "Unknown: $1"; exit 1 ;;
   esac
 done
@@ -141,8 +144,8 @@ SSH_CMD="ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o UserKnownHostsF
 SCP_CMD="scp -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -P $SSH_PORT -i $SSH_KEY"
 
 # OTA-server SSH (ga-tools host alias — uses ~/.ssh/config, no port/key override)
-OTA_SSH="ssh -o ConnectTimeout=15 $OTA_SSH_HOST"
-OTA_SCP="scp -o ConnectTimeout=15"
+OTA_SSH="${PUSH_OTA_SSH:-ssh -o ConnectTimeout=15 $OTA_SSH_HOST}"   # PUSH_OTA_SSH/SCP: host tests only
+OTA_SCP="${PUSH_OTA_SCP:-scp -o ConnectTimeout=15}"
 
 # Board of a bundle, read from its RAUC manifest. A verity bundle starts with a
 # squashfs that holds manifest.raucm; `compatible=haos-<board>` is set by the
@@ -168,6 +171,32 @@ bundle_board() {
   esac
 }
 
+DELTA="${DELTA:-}"
+DELTA_ERR=""
+# stage_delta — upload $DELTA next to the full bundle; false + DELTA_ERR on any problem
+stage_delta() {
+  local name dsha rsha tmp
+  name="$(basename "$DELTA")"
+  [[ "$name" =~ ^haos_${BOARD}-${VERSION//./\\.}\.delta-from-BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?\.raucb$ ]] \
+    || { DELTA_ERR="delta name '$name' is not haos_${BOARD}-${VERSION}.delta-from-<release>.raucb"; return 1; }
+  [[ -f "$DELTA" ]] || { DELTA_ERR="delta file not found: $DELTA"; return 1; }
+  dsha="$(sha256sum "$DELTA" | awk '{print $1}')"
+  tmp="$DEST_DIR/.$name.part"
+  echo "  Uploading delta $name ($(du -h "$DELTA" | cut -f1))..."
+  $OTA_SCP "$DELTA" "$OTA_SSH_HOST:$tmp" || { DELTA_ERR="upload of $name failed"; $OTA_SSH "rm -f '$tmp'"; return 1; }
+  rsha="$($OTA_SSH "sha256sum '$tmp'" | awk '{print $1}')"
+  [[ "$rsha" == "$dsha" ]] || { DELTA_ERR="delta sha mismatch on the server (local $dsha, remote ${rsha:-none})"; $OTA_SSH "rm -f '$tmp'"; return 1; }
+  $OTA_SSH "printf '%s  %s\n' '$dsha' '$name' > '$tmp.sha256' && mv -f '$tmp' '$DEST_DIR/$name' && mv -f '$tmp.sha256' '$DEST_DIR/$name.sha256'" \
+    || { DELTA_ERR="could not move $name into place"; $OTA_SSH "rm -f '$tmp' '$tmp.sha256'"; return 1; }
+  echo "  Delta staged: $DEST_DIR/$name (sha256 $dsha) ✓"
+}
+
+# delta_failed <reason> — the full bundle is staged and verified; the delta is not.
+delta_failed() {
+  echo "  WARNING: DELTA NOT STAGED: $1 - the full bundle is staged and verified" >&2
+  # TODO(human): decide what push-ota returns here (see the PR discussion)
+}
+
 # --- Server mode: upload to the OTA server ---
 if [[ "$MODE" == "server" ]]; then
   # Expected filename for the device pull: haos_<board>-{version}.raucb. The
@@ -188,6 +217,11 @@ if [[ "$MODE" == "server" ]]; then
   #   by a targeted ota-update dispatch that carries the same ga_release, so a
   #   canary build never occupies the prod slot. (ga-rauc-install falls back to
   #   the prod slot on a 404, so pre-per-rc hosts still resolve.)
+  # In BOSv1.6.3 deltas go only into per-rc slots (bench/staging); the prod slot
+  # gets a delta only through a later, explicit promotion.
+  if [[ -n "$DELTA" && -z "$GA_RELEASE" ]]; then
+    echo "ERROR: --delta needs --ga-release (deltas are staged into per-rc slots only)" >&2; exit 1
+  fi
   if [[ -n "$GA_RELEASE" ]]; then
     case "$GA_RELEASE" in
       *[!A-Za-z0-9.-]* | "") echo "ERROR: --ga-release must match [A-Za-z0-9.-]"; exit 1 ;;
@@ -215,6 +249,7 @@ if [[ "$MODE" == "server" ]]; then
     echo "    3. scp $RAUCB → $OTA_SSH_HOST:$REMOTE_PATH"
     echo "    4. write sidecar $REMOTE_SHA_PATH with: $LOCAL_SHA  $OTA_FILENAME"
     echo "    5. verify remote SHA matches"
+    [[ -z "$DELTA" ]] || echo "    6. then stage delta $(basename "$DELTA") + sidecar (temporary name, verified, renamed)"
     exit 0
   fi
 
@@ -246,6 +281,16 @@ if [[ "$MODE" == "server" ]]; then
     exit 1
   fi
   echo "  SHA verified ✓"
+
+  # Optional OS delta bundle (ADR-0056), staged ONLY after the full bundle is
+  # verified in the slot, and never instead of it: devices fall back to the full
+  # bundle for any delta problem. It goes in under a temporary name, is checked
+  # on the server, and only then renamed into place - file first, sidecar last,
+  # because a device asks for the sidecar first. A failure removes only the
+  # delta's own temporary files; the full bundle stays as staged.
+  if [[ -n "$DELTA" ]]; then
+    stage_delta || delta_failed "$DELTA_ERR"
+  fi
 
   URL_SUBPATH="$VERSION"
   [[ -n "$GA_RELEASE" ]] && URL_SUBPATH="$VERSION/$GA_RELEASE"
