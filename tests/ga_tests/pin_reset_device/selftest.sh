@@ -2,6 +2,11 @@
 # Host-side selftest of pin_reset_device (PRST): the LIVE suite against stubs of curl, docker,
 # openssl and a fake device tree. Known-good (site 2.17.3) must PASS; the old behaviour (reset
 # disabled, 2.17.2) and every broken state must FAIL the named check; without the flag: SKIP.
+# The device's jq is built without ONIGURUMA (found on K31, 2026-12-16): a regex function works in CI
+# and fails on the device. Keep test.sh free of them.
+if grep -nE '(\||^|\()[[:space:]]*(test|match|sub|gsub|scan|capture)\("' "$(dirname "$0")/test.sh"; then
+  echo "FAIL: test.sh uses a jq regex function - the device jq has no ONIGURUMA"; exit 1
+fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/devsuite_selftest.sh"
 ds_init
