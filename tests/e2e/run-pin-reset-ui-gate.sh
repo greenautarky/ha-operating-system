@@ -9,7 +9,7 @@
 # release-gate.sh (ga_gate_auto_check) refuses a release without a PASS line naming the image.
 #
 # Usage: GA_IMAGE_SHA256=<64 hex> tests/e2e/run-pin-reset-ui-gate.sh --device-ip <ip> [--shots DIR]
-# Env:   PINRESET_SSH_ARGS (ssh options + target, pinned known_hosts; see the spec header),
+# Env:   PINRESET_BROWSER_HOST (required on a mesh-IP bench, see the spec), PINRESET_SSH_ARGS (ssh options + target, pinned known_hosts; see the spec header),
 #        GA_FM_URL (via run-with-device-secrets.sh: admin credential), DEVICE_IP/DEVICE_URL.
 # DESTRUCTIVE on a disposable resident only (RESET_UI_DESTRUCTIVE=1 is set here). Canary only.
 set -uo pipefail
