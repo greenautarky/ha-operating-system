@@ -20,13 +20,13 @@
 #   PRST-06  the residents were told: a NEW persistent notification (not one left by an earlier
 #            run) "Your password was reset on ..."; it is dismissed again afterwards
 #   PRST-07  the Core log has the GA-AUDIT line for this reset (outcome ok, this user id) and
-#            neither PIN nor either password on ANY line of the Core log since the run began
+#            neither PIN (non-hex boundaries) nor either password nor the username on ANY line of the Core log since the run began
 #   PRST-08  the disposable resident is gone (checked in the user list, not inferred from a login)
 #
 # Secrets: the PIN, both passwords and the token travel on stdin or in the environment of the
 # one process that needs them, never in argv. Same exception as the sibling suites (RIN-10,
 # TEL-54): the console-login request carries the signed token in its URL (valid 60 s) and
-# openssl gets the HMAC key as -macopt - the mechanism e2e_user_flows CON-02 uses. A trap
+# openssl gets the HMAC key as -macopt - the mechanism e2e_user_flows CON-02 uses. A trap (EXIT, INT, TERM, HUP)
 # removes the disposable resident when the run is interrupted.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
@@ -106,16 +106,19 @@ OLDPW="old-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 NEWPW="new-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 START="$(date -u +%Y-%m-%dT%H:%M:%S)Z"
 RUID=""; NEW_NOTES=""
-cleanup() {   # also on INT/TERM: never leave the disposable resident or its notice behind
+CLEANED=0
+cleanup() {   # on EXIT/INT/TERM/HUP, once: never leave the disposable resident or its notice behind
+  [ "$CLEANED" = 1 ] && return
   [ -n "$RUID" ] && ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null 2>&1
   for _n in $NEW_NOTES; do
     printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -s --max-time 20 --config - -X POST \
       -H 'Content-Type: application/json' -d "{\"notification_id\":\"$_n\"}" \
       "$HA_BASE/api/services/persistent_notification/dismiss" >/dev/null 2>&1
   done
-  NEW_NOTES=""
+  NEW_NOTES=""; CLEANED=1
 }
-trap 'cleanup; exit 1' INT TERM
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 note_ids() { ws '{"type":"persistent_notification/get"}' | jq -r 'if type=="array" then .[].notification_id elif type=="object" then (.[] | .notification_id? // empty) else empty end' 2>/dev/null | sort; }
 NOTES_BEFORE=$(note_ids)
 
@@ -163,9 +166,15 @@ show_verdict "PRST-06" "a NEW persistent notification tells the residents (\"You
 # the whole Core log since the run began: the audit line is looked for, secrets are looked for on EVERY line
 LOG=$(docker logs --since "$START" "$CORE" 2>&1)
 AUDIT_N=$(printf '%s\n' "$LOG" | grep -c "GA-AUDIT password_reset action=reset outcome=ok user_id=$RUID ")
-LEAK_N=$(printf '%s\n' "$LOG" | P="$PIN" O="$OLDPW" W="$NEWPW" awk 'index($0,ENVIRON["P"])||index($0,ENVIRON["O"])||index($0,ENVIRON["W"]){n++} END{print n+0}')
+# The PIN (6 digits) is matched only with non-hex boundaries: it must not false-red on a hex id
+# that happens to contain those digits. The passwords carry 24 random hex digits, the username
+# 8: plain substring. The typed username must not be in the log either (PII-ish, attacker text).
+LEAK_N=$(printf '%s\n' "$LOG" | P="$PIN" O="$OLDPW" W="$NEWPW" U="$RUSER" awk '
+  BEGIN { re = "(^|[^0-9a-fA-F])" ENVIRON["P"] "([^0-9a-fA-F]|$)" }
+  $0 ~ re || index($0,ENVIRON["O"]) || index($0,ENVIRON["W"]) || index($0,ENVIRON["U"]) { n++ }
+  END { print n+0 }')
 if [ "$AUDIT_N" -ge 1 ] && [ "$LEAK_N" -eq 0 ]; then _rc=0; else _rc=1; fi
-show_verdict "PRST-07" "Core log: GA-AUDIT line for this reset, no PIN or password on any line" "$_rc" "audit lines: $AUDIT_N; lines with a secret: $LEAK_N"
+show_verdict "PRST-07" "Core log: GA-AUDIT line for this reset, no PIN, password or username on any line" "$_rc" "audit lines: $AUDIT_N; lines with a secret: $LEAK_N"
 
 cleanup_resident_only() { ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null 2>&1; }
 cleanup_resident_only

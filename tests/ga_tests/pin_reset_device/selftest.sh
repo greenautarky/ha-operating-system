@@ -19,6 +19,10 @@ case "$url" in
     u=$(printf '%s' "$body" | jq -r .username); p=$(printf '%s' "$body" | jq -r .password)
     if grep -qxF "$u $p" "$DEV/users" 2>/dev/null; then echo '{"result":"code123"}'; else echo '{"errors":{"base":"invalid_auth"}}'; fi ;;
   */password_reset/users)
+    if [ "$mode" = hup ]; then p=$PPID; top=""; while [ "$p" -gt 1 ]; do
+        tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q 'pin_reset_device/test.sh' && top=$p
+        p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status); done
+      [ -n "$top" ] && kill -HUP "$top"; sleep 1; fi
     if [ "$mode" = old ]; then printf '{"code":"password_reset_disabled"}\n403\n'; exit 0; fi
     printf '%s' "$body" | jq -e '.pin=="123456"' >/dev/null || { printf '{}\n401\n'; exit 0; }
     printf '{"status":"ok","users":[{"name":"x","username":"%s"}]}\n200\n' "$(cut -d' ' -f1 "$DEV/users" | head -1)" ;;
@@ -37,6 +41,8 @@ NOTE
     [ "$mode" = noaudit ] || echo "WARNING greenautarky_site GA-AUDIT password_reset action=reset outcome=ok user_id=$uid source=192.0.2.7 time=2026-12-16T10:00:00+00:00" >> "$DEV/log"
     [ "$mode" = leak ] && echo "INFO greenautarky_site new_password=$np" >> "$DEV/log"
     [ "$mode" = leakpin ] && echo "INFO aiohttp.access POST body pin=123456" >> "$DEV/log"
+    [ "$mode" = hexid ] && echo "INFO other id=4a123456b9 ok" >> "$DEV/log"
+    [ "$mode" = leakuser ] && echo "INFO somewhere user=$u" >> "$DEV/log"
     [ "$mode" = leakold ] && echo "DEBUG somewhere.else old=$oldp" >> "$DEV/log"
     printf '{"status":"ok"}\n200\n' ;;
   */services/persistent_notification/dismiss)
@@ -91,6 +97,11 @@ good; echo leakold > "$F/mode"; run; ds_expect PRST-07 FAIL "the OLD password in
 good; echo otheruser > "$F/mode"; run; ds_expect PRST-07 FAIL "audit line names another user id"
 good; echo nonote > "$F/mode"; echo '{"old1":{"notification_id":"old1","message":"Your password was reset on 2026-12-01 09:00. If this was not you, contact support."}}' > "$D/notes"; run
 ds_expect PRST-06 FAIL "only a notification of an EARLIER run exists"
+good; echo hexid > "$F/mode"; run; ds_expect PRST-07 PASS "the PIN digits inside a hex id are not a leak"
+good; echo leakuser > "$F/mode"; run; ds_expect PRST-07 FAIL "the typed username in the log"
+echo "== interrupted (HUP) between create and delete: the resident is removed by the trap"
+good; echo hup > "$F/mode"; run
+if [ ! -s "$D/users" ]; then DS_PASS=$((DS_PASS + 1)); echo "  ok    resident removed after HUP"; else DS_FAIL=$((DS_FAIL + 1)); echo "  FAIL  resident left after HUP: $(cat "$D/users")"; fi
 echo "== dismiss: the run removes the notice it created, never an older one"
 good; echo '{"old1":{"notification_id":"old1","message":"x"}}' > "$D/notes"; run; ds_expect PRST-06 PASS "a new notification next to an old one"
 [ "$(jq -r 'keys|join(",")' "$D/notes")" = old1 ] && { DS_PASS=$((DS_PASS + 1)); echo "  ok    own notice dismissed, the older one kept"; } || { DS_FAIL=$((DS_FAIL + 1)); echo "  FAIL  notifications left: $(cat "$D/notes")"; }
