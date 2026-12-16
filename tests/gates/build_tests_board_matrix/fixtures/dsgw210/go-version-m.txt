@@ -40,7 +40,7 @@ target/usr/bin/containerd: go1.27.3
 	dep	github.com/grpc-ecosystem/go-grpc-middleware/v2	v2.1.0	
 	dep	github.com/grpc-ecosystem/grpc-gateway/v2	v2.28.0	
 	dep	github.com/intel/goresctrl	v0.12.0	
-	dep	github.com/klauspost/compress	v1.18.7	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/knqyf263/go-plugin	v0.9.0	
 	dep	github.com/mdlayher/socket	v0.5.1	
 	dep	github.com/mdlayher/vsock	v1.2.1	
@@ -180,7 +180,7 @@ target/usr/bin/ctr: go1.27.3
 	dep	github.com/gogo/protobuf	v1.3.2	
 	dep	github.com/google/uuid	v1.6.0	
 	dep	github.com/intel/goresctrl	v0.12.0	
-	dep	github.com/klauspost/compress	v1.18.7	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/mdlayher/socket	v0.5.1	
 	dep	github.com/mdlayher/vsock	v1.2.1	
 	dep	github.com/moby/locker	v1.0.1	
@@ -262,7 +262,7 @@ target/usr/bin/docker: go1.27.3
 	dep	github.com/google/uuid	v1.6.0	
 	dep	github.com/gorilla/mux	v1.8.1	
 	dep	github.com/grpc-ecosystem/grpc-gateway/v2	v2.30.0	
-	dep	github.com/klauspost/compress	v1.19.2	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/mattn/go-runewidth	v0.0.29	
 	dep	github.com/moby/docker-image-spec	v1.3.1	
 	dep	github.com/moby/go-archive	v0.3.3	
@@ -490,7 +490,7 @@ target/usr/bin/dockerd: go1.27.3
 	dep	github.com/intel/goresctrl	v0.12.0	
 	dep	github.com/ishidawataru/sctp	v0.0.0-20251114114122-19ddcbc6aae2	
 	dep	github.com/jmoiron/sqlx	v1.4.0	
-	dep	github.com/klauspost/compress	v1.19.2	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/knqyf263/go-plugin	v0.9.0	
 	dep	github.com/mdlayher/socket	v0.6.1	
 	dep	github.com/mdlayher/vsock	v1.3.0	
@@ -686,7 +686,7 @@ target/usr/bin/netbird: go1.27.3
 	dep	github.com/kardianos/service	v1.2.3-0.20240613133416-becf2eb62b83
 	=>	github.com/netbirdio/service	v0.0.0-20240911161631-f62744f42502	
 	
-	dep	github.com/klauspost/compress	v1.18.7	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/klauspost/cpuid/v2	v2.3.0	
 	dep	github.com/koron/go-ssdp	v0.0.4	
 	dep	github.com/kr/fs	v0.1.0	
@@ -869,7 +869,7 @@ target/usr/bin/telegraf: go1.27.3
 	dep	github.com/influxdata/toml	v0.0.0-20251106153700-c381e153d076	
 	dep	github.com/jedib0t/go-pretty/v6	v6.7.8	
 	dep	github.com/kballard/go-shellquote	v0.0.0-20180428030007-95032a82bc51	
-	dep	github.com/klauspost/compress	v1.18.7	
+	dep	github.com/klauspost/compress	v1.20.2	
 	dep	github.com/klauspost/pgzip	v1.2.6	
 	dep	github.com/mattn/go-colorable	v0.1.14	
 	dep	github.com/mattn/go-isatty	v0.0.20	

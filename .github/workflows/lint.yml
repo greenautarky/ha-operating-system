@@ -654,6 +654,11 @@ jobs:
         # (named), tampered download refused, three mutants of the hook caught.
         run: bash tests/ga_tests/build/go_toolchain/hook_selftest.sh
 
+      # Go module floors name each module once; an override file may only raise a floor
+      # (Thomas 2026-12-16; NetBird had otel twice). Live files, 4 mutants.
+      - name: Go module floors - no duplicate module, overrides only raise
+        run: bash tests/gates/go_modfloor_dupes/selftest.sh
+
       - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.26.9 (Odoo #1231) and carry the vendored-module floors hook
         # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9; the buildroot
         # upstream HAOS pins (haos/buildroot) has 1.26.8. buildroot-external/go-floor.mk (loaded through

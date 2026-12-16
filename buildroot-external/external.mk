@@ -55,6 +55,7 @@ LIBGLIB2_IGNORE_CVES += CVE-2026-58016
 # which is not compiled on Linux. Not affected, no patch.
 LIBGLIB2_IGNORE_CVES += CVE-2025-4056
 
-# xz: lifted to 5.8.4 by buildroot-external/xz-floor.mk (version floor, no
-# patches: the three advisories GHSA-5qpq-xqfv-j9pg, GHSA-6cc8-p5mm-29w2 and
-# GHSA-x872-m794-cxhv are fixed in 5.8.4 and have no CVE id to list here).
+# xz: lifted to 5.8.5 by buildroot-external/xz-floor.mk (version floor, no
+# patches: the advisories GHSA-5qpq-xqfv-j9pg, GHSA-6cc8-p5mm-29w2, GHSA-x872-m794-cxhv
+# (fixed in 5.8.4) and GHSA-vhhh-g38j-pr8q, GHSA-6237-3fq8-r2hg, GHSA-jvh7-x64f-69mg
+# (fixed in 5.8.5) have no CVE id to list here).
