@@ -44,7 +44,7 @@ declare -A BEST=(); ORDER=()
 for f in "${FL[@]}"; do
   mod="${f%@*}" fv="${f#*@}"
   if [[ -z "${BEST[$mod]:-}" ]]; then ORDER+=("$mod"); BEST[$mod]="$fv"
-  elif [[ "$(printf '%s\n%s\n' "${BEST[$mod]#v}" "${fv#v}" | sort -V | tail -n1)" == "${fv#v}" ]]; then
+  elif [[ "${BEST[$mod]}" != "$fv" && "$(printf '%s\n%s\n' "${BEST[$mod]#v}" "${fv#v}" | sort -V | tail -n1)" == "${fv#v}" ]]; then
     echo "go-modbump: $mod floor ${BEST[$mod]} raised to $fv by a later floor file"; BEST[$mod]="$fv"
   fi
 done
