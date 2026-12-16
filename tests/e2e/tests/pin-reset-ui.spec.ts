@@ -17,8 +17,8 @@ import { adminAccessToken } from '../helpers/auth';
  *   PRUI-05  the resident (non-admin) SEES "Your password was reset on ..." in the UI
  *
  * DESTRUCTIVE (canary only): needs RESET_UI_DESTRUCTIVE=1. Creates ONE disposable non-admin
- * resident ("PRSTUI <hex>"), random passwords, deleted again in afterAll (and by the wrapper
- * run-pin-reset-ui-gate.sh, which sweeps leftovers). Never sends a wrong PIN: the PIN is read
+ * resident ("PRSTUI <hex>"), random passwords, deleted again in afterAll (afterAll asserts it is gone; a
+ * killed run can leave one "PRSTUI" user: no sweep exists yet). Never sends a wrong PIN: the PIN is read
  * from the device over SSH and only the real one is ever typed. PIN, passwords and tokens
  * never reach argv, stdout or a committed file; screenshots mask every secret field.
  *
@@ -33,6 +33,8 @@ const PIN_FILE = process.env.PINRESET_PIN_FILE ||
   '/mnt/data/supervisor/homeassistant/.storage/greenautarky_secrets/onboarding_pin';
 const SHOTS = process.env.PINRESET_SHOTS || path.join(__dirname, '..', 'test-results', 'pin-reset-ui');
 const RESET_PATH = '/greenautarky-password-reset';
+/** Core refuses a client_id without a port on a mesh IP; the browser drops :80 from the origin. */
+const clientIdFor = (u: string) => { const x = new URL(u); return `${x.protocol}//${x.hostname}:${x.port || (x.protocol === 'https:' ? '443' : '80')}/`; };
 const hex = (n: number) => randomBytes(n).toString('hex');
 
 function readPinOverSsh(): string {
@@ -85,7 +87,7 @@ test.describe.serial('PRUI - resident password reset through the browser', () =>
   test.beforeAll(async ({ deviceUrl }) => {
     pin = readPinOverSsh();
     wsUrl = deviceUrl.replace(/^http/, 'ws') + '/api/websocket';
-    adminTok = await adminAccessToken(deviceUrl);
+    adminTok = await adminAccessToken(deviceUrl, clientIdFor(deviceUrl));
     const before = (await ws(wsUrl, adminTok, [{ type: 'persistent_notification/get' }]))[0];
     noteIdsBefore = Object.keys(before ?? {});
     const [c] = await ws(wsUrl, adminTok, [{ type: 'config/auth/create', name, group_ids: ['system-users'] }]);
@@ -116,7 +118,7 @@ test.describe.serial('PRUI - resident password reset through the browser', () =>
     }
 
     // PRUI-01: start where a resident starts
-    const cid = `${deviceUrl}/`;
+    const cid = clientIdFor(deviceUrl);
     await page.goto(`${deviceUrl}/auth/authorize?response_type=code&client_id=${encodeURIComponent(cid)}&redirect_uri=${encodeURIComponent(cid + '?auth_callback=1')}`);
     const link = page.locator('a.forgot-password');
     await link.waitFor({ timeout: 30_000 });
@@ -129,10 +131,10 @@ test.describe.serial('PRUI - resident password reset through the browser', () =>
 
     // PRUI-02: the real PIN
     await page.locator('#pin').fill(pin);
-    await shot(page, '03-pin-entered', secrets());
-    await page.locator('#btn-pin').click();
+    // the page submits by itself at the 6th digit (a resident just types): one request, no click
     await page.locator('#step-password:not(.hidden)').waitFor({ timeout: 20_000 });
     const sel = page.locator('#user-select');
+    await shot(page, '03-pin-accepted-user-list', secrets());
     await expect(sel.locator('option', { hasText: user })).toHaveCount(1);
     await sel.selectOption({ label: `${name} (${user})` });
     await shot(page, '04-user-picked', secrets());
@@ -161,6 +163,13 @@ test.describe.serial('PRUI - resident password reset through the browser', () =>
 
     // PRUI-05: the resident SEES the notice. The frontend lists persistent notifications behind
     // the sidebar bell; open it when the text is not already on screen.
+    // A device whose customer onboarding is not completed sends EVERY resident into the wizard
+    // ("Willkommen bei Ihrem KI-Butler"), where no notification is shown: that is a precondition
+    // failure of the gate ordering (run this step after the onboarding step), named as such.
+    if (await page.getByText(/Meinen KI-Butler einrichten/).first().isVisible().catch(() => false)) {
+      await shot(page, '09-resident-in-onboarding-wizard');
+      throw new Error('PRUI-05: the resident lands in the onboarding wizard (device onboarding not completed) - the notification cannot be seen there; run this gate step AFTER onboarding');
+    }
     const notice = page.getByText(/Your password was reset on /);
     if (!(await notice.first().isVisible().catch(() => false))) {
       const bell = page.locator('ha-sidebar .notifications, ha-sidebar [id="notifications"], ha-sidebar [class*="notifications"]').first();

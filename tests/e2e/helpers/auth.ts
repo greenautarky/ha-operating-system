@@ -54,13 +54,13 @@ export async function haLogin(page: Page, hassUrl: string): Promise<void> {
  * login with HA_ADMIN_USER + HA_ADMIN_PASS/HA_ADMIN_PASSWORD. Throws when
  * neither is set, so a caller can never run unauthenticated by omission.
  */
-export async function adminAccessToken(hassUrl: string): Promise<string> {
+export async function adminAccessToken(hassUrl: string, clientId?: string): Promise<string> {
   if (process.env.HA_TOKEN) return process.env.HA_TOKEN;
   const password = process.env.HA_ADMIN_PASS || process.env.HA_ADMIN_PASSWORD;
   if (!password) {
     throw new Error('Authentication required: set HA_TOKEN or HA_ADMIN_USER + HA_ADMIN_PASS (or HA_ADMIN_PASSWORD)');
   }
-  const tokens = await loginWithCredentials(hassUrl, process.env.HA_ADMIN_USER || 'admin', password);
+  const tokens = await loginWithCredentials(hassUrl, process.env.HA_ADMIN_USER || 'admin', password, clientId);
   return tokens.access_token;
 }
 
@@ -68,8 +68,10 @@ async function loginWithCredentials(
   hassUrl: string,
   username: string,
   password: string,
+  clientIdOverride?: string,
 ): Promise<HassTokens> {
-  const clientId = `${hassUrl}/`;
+  // Core refuses a mesh-IP client_id without a port (HTTP 400): callers on :80 pass one with it.
+  const clientId = clientIdOverride ?? `${hassUrl}/`;
 
   // Step 1: start the login flow
   const flowRes = await fetch(`${hassUrl}/auth/login_flow`, {
