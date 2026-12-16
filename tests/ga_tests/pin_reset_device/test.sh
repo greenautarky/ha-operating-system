@@ -17,10 +17,17 @@
 #   PRST-03  POST /password_reset/users with the real PIN answers 200 and lists the resident
 #   PRST-04  POST /password_reset answers 200
 #   PRST-05  the NEW password logs in, the OLD one no longer does
-#   PRST-06  the residents were told: a persistent notification "Your password was reset on ..."
+#   PRST-06  the residents were told: a NEW persistent notification (not one left by an earlier
+#            run) "Your password was reset on ..."; it is dismissed again afterwards
 #   PRST-07  the Core log has the GA-AUDIT line for this reset (outcome ok, this user id) and
-#            neither PIN nor either password anywhere in the Core log since the run began
-#   PRST-08  the disposable resident is deleted again
+#            neither PIN nor either password on ANY line of the Core log since the run began
+#   PRST-08  the disposable resident is gone (checked in the user list, not inferred from a login)
+#
+# Secrets: the PIN, both passwords and the token travel on stdin or in the environment of the
+# one process that needs them, never in argv. Same exception as the sibling suites (RIN-10,
+# TEL-54): the console-login request carries the signed token in its URL (valid 60 s) and
+# openssl gets the HMAC key as -macopt - the mechanism e2e_user_flows CON-02 uses. A trap
+# removes the disposable resident when the run is interrupted.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
 
@@ -38,7 +45,6 @@ if ! ga_destructive "PRST" "PIN password reset on a disposable resident"; then
   for i in $IDS; do skip_test "$i" "part of PRST" "destructive - runs only with GA_TEST_DESTRUCTIVE=1"; done
   suite_end; exit 0
 fi
-if [ -n "${GA_PRST_BASE:-}" ]; then HA_BASE="$GA_PRST_BASE"; else require_ha_port "PRST-00" || { suite_end; exit 1; }; fi
 
 abort() {   # abort <first id> <why>: every remaining check is a FAIL, never a skip
   _go=0
@@ -46,12 +52,14 @@ abort() {   # abort <first id> <why>: every remaining check is a FAIL, never a s
   suite_end; exit 1
 }
 
+if [ -n "${GA_PRST_BASE:-}" ]; then HA_BASE="$GA_PRST_BASE"; else require_ha_port "PRST-00" || abort PRST-01 "Home Assistant port unresolved - nothing was changed"; fi
+
 SITE_V=$(jq -r '.version // empty' "$CC_DIR/greenautarky_site/manifest.json" 2>/dev/null)
 if ga_ver_ge "${SITE_V:-0}" "$MIN_SITE"; then _rc=0; else _rc=1; fi
 show_verdict "PRST-01" "greenautarky_site >= $MIN_SITE installed (PIN reset on again)" "$_rc" "installed: ${SITE_V:-unknown}"
 
 PIN=$(tr -d '[:space:]-' < "$PIN_FILE" 2>/dev/null)
-[ -n "$PIN" ] || abort PRST-02 "no sticker PIN readable at $PIN_FILE - nothing was changed"
+printf '%s' "$PIN" | grep -qE '^[0-9]{6}$' || abort PRST-02 "no 6-digit sticker PIN readable at $PIN_FILE - nothing was changed (a malformed PIN would arm the real backoff)"
 
 b64url() { base64 -w0 2>/dev/null | tr '+/' '-_' | tr -d '='; }
 TOKEN=""
@@ -96,17 +104,30 @@ SUFFIX=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 RNAME="PRST $SUFFIX"; RUSER="prst-$SUFFIX"
 OLDPW="old-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 NEWPW="new-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-START=$(date -u +%Y-%m-%dT%H:%M:%S)
+START="$(date -u +%Y-%m-%dT%H:%M:%S)Z"
+RUID=""; NEW_NOTES=""
+cleanup() {   # also on INT/TERM: never leave the disposable resident or its notice behind
+  [ -n "$RUID" ] && ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null 2>&1
+  for _n in $NEW_NOTES; do
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -s --max-time 20 --config - -X POST \
+      -H 'Content-Type: application/json' -d "{\"notification_id\":\"$_n\"}" \
+      "$HA_BASE/api/services/persistent_notification/dismiss" >/dev/null 2>&1
+  done
+  NEW_NOTES=""
+}
+trap 'cleanup; exit 1' INT TERM
+note_ids() { ws '{"type":"persistent_notification/get"}' | jq -r 'if type=="array" then .[].notification_id elif type=="object" then (.[] | .notification_id? // empty) else empty end' 2>/dev/null | sort; }
+NOTES_BEFORE=$(note_ids)
 
 CR=$(ws "{\"type\":\"config/auth/create\",\"name\":\"$RNAME\",\"group_ids\":[\"system-users\"]}")
 RUID=$(printf '%s' "$CR" | jq -r '.user.id // empty' 2>/dev/null)
 if [ -n "$RUID" ]; then
-  PR=$(ws "{\"type\":\"config/auth_provider/homeassistant/create\",\"user_id\":\"$RUID\",\"username\":\"$RUSER\",\"password\":\"$OLDPW\"}")
+  ws "{\"type\":\"config/auth_provider/homeassistant/create\",\"user_id\":\"$RUID\",\"username\":\"$RUSER\",\"password\":\"$OLDPW\"}" >/dev/null
   login "$RUSER" "$OLDPW" && _rc=0 || _rc=1
 else _rc=1; fi
 show_verdict "PRST-02" "a disposable resident exists and logs in with its OLD password" "$_rc" "user id: ${RUID:-none}; create: $(printf '%s' "${CR:-}" | head -c 100)"
 if [ "$_rc" != 0 ]; then
-  [ -n "$RUID" ] && ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null
+  cleanup
   abort PRST-03 "no disposable resident - nothing else was changed"
 fi
 
@@ -114,28 +135,43 @@ fi
 R=$(printf '{"pin":"%s"}' "$PIN" | post /api/greenautarky_site/password_reset/users)
 C=$(printf '%s\n' "$R" | tail -n 1); B=$(printf '%s\n' "$R" | sed '$d')
 if [ "$C" = 200 ] && printf '%s' "$B" | jq -e --arg u "$RUSER" '.users | map(.username) | index($u) != null' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
+C3="$C"
 show_verdict "PRST-03" "the real PIN lists the resident (200, not 403 password_reset_disabled)" "$_rc" "HTTP $C $(printf '%s' "$B" | jq -r '.code // .status // empty' 2>/dev/null)"
 
+if [ "$_rc" != 0 ]; then
+  # PRST-03 was refused: do not send the PIN again (a 401 would count toward the real backoff)
+  C="-"; B="{}"; _rc=1
+  show_verdict "PRST-04" "the reset answers 200 status ok" 1 "not sent: PRST-03 failed (HTTP $C3)"
+else
 R=$(printf '{"pin":"%s","username":"%s","new_password":"%s"}' "$PIN" "$RUSER" "$NEWPW" | post /api/greenautarky_site/password_reset)
 C=$(printf '%s\n' "$R" | tail -n 1); B=$(printf '%s\n' "$R" | sed '$d')
 if [ "$C" = 200 ] && [ "$(printf '%s' "$B" | jq -r '.status // empty' 2>/dev/null)" = ok ]; then _rc=0; else _rc=1; fi
 show_verdict "PRST-04" "the reset answers 200 status ok" "$_rc" "HTTP $C $(printf '%s' "$B" | jq -r '.code // .error // .status // empty' 2>/dev/null)"
+fi
 
-if login "$RUSER" "$NEWPW" && ! login "$RUSER" "$OLDPW"; then _rc=0; else _rc=1; fi
-show_verdict "PRST-05" "the NEW password logs in, the OLD one does not" "$_rc" "new: $(login "$RUSER" "$NEWPW" && echo ok || echo refused); old: $(login "$RUSER" "$OLDPW" && echo ok || echo refused)"
+login "$RUSER" "$NEWPW" && NEW_OK=ok || NEW_OK=refused
+login "$RUSER" "$OLDPW" && OLD_OK=ok || OLD_OK=refused
+if [ "$NEW_OK" = ok ] && [ "$OLD_OK" = refused ]; then _rc=0; else _rc=1; fi
+show_verdict "PRST-05" "the NEW password logs in, the OLD one does not" "$_rc" "new: $NEW_OK; old: $OLD_OK"
 
+NEW_NOTES=""
+for _id in $(note_ids); do printf '%s\n' "$NOTES_BEFORE" | grep -qxF "$_id" || NEW_NOTES="$NEW_NOTES $_id"; done
 N=$(ws '{"type":"persistent_notification/get"}')
-if printf '%s' "$N" | jq -e '[.. | .message? // empty | strings] | any(test("^Your password was reset on .*If this was not you, contact support\\.$"))' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
-show_verdict "PRST-06" "a persistent notification tells the residents (\"Your password was reset on ...\")" "$_rc" "notifications: $(printf '%s' "$N" | jq -r '[.. | .notification_id? // empty] | length' 2>/dev/null)"
+if printf '%s' "$N" | jq -e --arg ids "$NEW_NOTES" '[ .[] | select(.notification_id as $i | ($ids | split(" ") | index($i)) != null) | .message ] | any(test("^Your password was reset on .*If this was not you, contact support\\.$"; "s"))' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
+show_verdict "PRST-06" "a NEW persistent notification tells the residents (\"Your password was reset on ...\")" "$_rc" "new notifications: $(printf '%s' "$NEW_NOTES" | wc -w | tr -d ' ')"
 
-LOG=$(docker logs --since "$START" "$CORE" 2>&1 | grep -i "greenautarky_site\|GA-AUDIT")
-if printf '%s' "$LOG" | grep -q "GA-AUDIT password_reset action=reset outcome=ok user_id=$RUID " \
-   && ! printf '%s' "$LOG" | grep -qF -e "$PIN" -e "$OLDPW" -e "$NEWPW"; then _rc=0; else _rc=1; fi
-show_verdict "PRST-07" "Core log: GA-AUDIT line for this reset, no PIN or password in the log" "$_rc" \
-  "audit line: $(printf '%s' "$LOG" | grep -c "GA-AUDIT password_reset action=reset outcome=ok user_id=$RUID "); secrets in log: $(printf '%s' "$LOG" | grep -cF -e "$PIN" -e "$OLDPW" -e "$NEWPW")"
+# the whole Core log since the run began: the audit line is looked for, secrets are looked for on EVERY line
+LOG=$(docker logs --since "$START" "$CORE" 2>&1)
+AUDIT_N=$(printf '%s\n' "$LOG" | grep -c "GA-AUDIT password_reset action=reset outcome=ok user_id=$RUID ")
+LEAK_N=$(printf '%s\n' "$LOG" | P="$PIN" O="$OLDPW" W="$NEWPW" awk 'index($0,ENVIRON["P"])||index($0,ENVIRON["O"])||index($0,ENVIRON["W"]){n++} END{print n+0}')
+if [ "$AUDIT_N" -ge 1 ] && [ "$LEAK_N" -eq 0 ]; then _rc=0; else _rc=1; fi
+show_verdict "PRST-07" "Core log: GA-AUDIT line for this reset, no PIN or password on any line" "$_rc" "audit lines: $AUDIT_N; lines with a secret: $LEAK_N"
 
-ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null
-if login "$RUSER" "$NEWPW"; then _rc=1; else _rc=0; fi
-show_verdict "PRST-08" "the disposable resident is deleted again (its login no longer works)" "$_rc" "user id: $RUID"
+cleanup_resident_only() { ws "{\"type\":\"config/auth/delete\",\"user_id\":\"$RUID\"}" >/dev/null 2>&1; }
+cleanup_resident_only
+LST=$(ws '{"type":"config/auth/list"}')
+if printf '%s' "$LST" | jq -e --arg id "$RUID" 'type=="array" and (map(.id) | index($id) == null)' >/dev/null 2>&1; then _rc=0; else _rc=1; fi
+show_verdict "PRST-08" "the disposable resident is gone from the user list" "$_rc" "user id: $RUID"
+RUID=""; cleanup   # dismisses the notification(s) this run created
 
 suite_end

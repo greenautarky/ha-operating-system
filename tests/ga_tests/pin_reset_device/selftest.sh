@@ -25,11 +25,23 @@ case "$url" in
   */password_reset)
     if [ "$mode" = old ]; then printf '{"code":"password_reset_disabled"}\n403\n'; exit 0; fi
     u=$(printf '%s' "$body" | jq -r .username); np=$(printf '%s' "$body" | jq -r .new_password)
+    oldp=$(cut -d' ' -f2 "$DEV/users" | head -1)
     echo "$u $np" > "$DEV/users"
-    [ "$mode" = nonote ] || echo '{"n1":{"message":"Your password was reset on 2026-12-16 10:00. If this was not you, contact support."}}' > "$DEV/notes"
-    [ "$mode" = noaudit ] || echo "WARNING greenautarky_site GA-AUDIT password_reset action=reset outcome=ok user_id=uid-1 source=192.0.2.7 time=2026-12-16T10:00:00+00:00" >> "$DEV/log"
+    if [ "$mode" != nonote ]; then
+      jq -s add "$DEV/notes" - > "$DEV/notes.n" <<NOTE
+{"n1":{"notification_id":"n1","message":"Your password was reset on 2026-12-16 10:00. If this was not you, contact support."}}
+NOTE
+      mv "$DEV/notes.n" "$DEV/notes"
+    fi
+    uid=uid-1; [ "$mode" = otheruser ] && uid=uid-9
+    [ "$mode" = noaudit ] || echo "WARNING greenautarky_site GA-AUDIT password_reset action=reset outcome=ok user_id=$uid source=192.0.2.7 time=2026-12-16T10:00:00+00:00" >> "$DEV/log"
     [ "$mode" = leak ] && echo "INFO greenautarky_site new_password=$np" >> "$DEV/log"
+    [ "$mode" = leakpin ] && echo "INFO aiohttp.access POST body pin=123456" >> "$DEV/log"
+    [ "$mode" = leakold ] && echo "DEBUG somewhere.else old=$oldp" >> "$DEV/log"
     printf '{"status":"ok"}\n200\n' ;;
+  */services/persistent_notification/dismiss)
+    id=$(printf '%s' "$*" | sed -n 's/.*"notification_id":"\([^"]*\)".*/\1/p')
+    jq --arg i "$id" 'del(.[$i])' "$DEV/notes" > "$DEV/notes.n" && mv "$DEV/notes.n" "$DEV/notes"; echo '[]' ;;
   *) exit 22 ;;
 esac
 STUB
@@ -44,16 +56,17 @@ in=$(cat); cmd=$(printf '%s' "$in" | tail -n 1)
 case "$cmd" in
   *config/auth/create*) [ "$(cat "$FAKE/create")" = ok ] && echo '{"user":{"id":"uid-1"}}' || echo '{"error":"x"}' ;;
   *auth_provider/homeassistant/create*) printf '%s %s\n' "$(printf '%s' "$cmd" | jq -r .username)" "$(printf '%s' "$cmd" | jq -r .password)" > "$DEV/users"; echo '{}' ;;
-  *config/auth/delete*) [ "$(cat "$FAKE/mode")" = nodelete ] || : > "$DEV/users"; echo '{}' ;;
-  *persistent_notification/get*) cat "$DEV/notes" 2>/dev/null || echo '{}' ;;
+  *config/auth/delete*) [ -e "$FAKE/nodelete" ] || : > "$DEV/users"; echo '{}' ;;
+  *config/auth/list*) [ -s "$DEV/users" ] && echo '[{"id":"uid-1"}]' || echo '[]' ;;
+  *persistent_notification/get*) cat "$DEV/notes" ;;
 esac
 STUB
 printf '#!/bin/sh\ncat >/dev/null; printf "sig"\n' > "$W/bin/openssl"
 chmod +x "$W/bin/"*
 printf 'c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0' > "$F/secret"
-good() { echo good > "$F/mode"; echo ok > "$F/create"
+good() { rm -f "$F/nodelete"; echo good > "$F/mode"; echo ok > "$F/create"
   printf '<script>{"access_token": "tok-123", "x": 1}</script>' > "$F/login"
-  rm -rf "$D"; mkdir -p "$D/cc/greenautarky_site" "$D/sec"; : > "$D/users"
+  rm -rf "$D"; mkdir -p "$D/cc/greenautarky_site" "$D/sec"; : > "$D/users"; echo '{}' > "$D/notes"
   echo '{"version":"2.17.3"}' > "$D/cc/greenautarky_site/manifest.json"; printf '123-456\n' > "$D/sec/onboarding_pin"; cp "$F/secret" "$D/sec/console_login_secret"; }
 run() { ds_run pin_reset_device FAKE="$F" DEV="$D" GA_TEST_DESTRUCTIVE="${1:-1}" GA_PRST_BASE=http://127.0.0.1:80 \
   GA_PRST_CC_DIR="$D/cc" GA_PRST_SECRETS_DIR="$D/sec"; }
@@ -70,7 +83,17 @@ echo "== must-fail, one property each"
 good; echo nonote > "$F/mode"; run; ds_expect PRST-06 FAIL "no notification for the residents"; ds_expect PRST-05 PASS "reset itself works"
 good; echo noaudit > "$F/mode"; run; ds_expect PRST-07 FAIL "no audit line"
 good; echo leak > "$F/mode"; run; ds_expect PRST-07 FAIL "a password in the Core log"
-good; echo nodelete > "$F/mode"; run; ds_expect PRST-08 FAIL "the disposable resident is left behind"
+good; : > "$F/nodelete"; run; ds_expect PRST-08 FAIL "the disposable resident is left behind"
+good; echo old > "$F/mode"; : > "$F/nodelete"; echo '{"version":"2.17.2"}' > "$D/cc/greenautarky_site/manifest.json"; run
+ds_expect PRST-08 FAIL "resident left behind AND the reset failed (no login can vouch for the delete)"
+good; echo leakpin > "$F/mode"; run; ds_expect PRST-07 FAIL "the PIN on a line that is not a greenautarky line"
+good; echo leakold > "$F/mode"; run; ds_expect PRST-07 FAIL "the OLD password in the log"
+good; echo otheruser > "$F/mode"; run; ds_expect PRST-07 FAIL "audit line names another user id"
+good; echo nonote > "$F/mode"; echo '{"old1":{"notification_id":"old1","message":"Your password was reset on 2026-12-01 09:00. If this was not you, contact support."}}' > "$D/notes"; run
+ds_expect PRST-06 FAIL "only a notification of an EARLIER run exists"
+echo "== dismiss: the run removes the notice it created, never an older one"
+good; echo '{"old1":{"notification_id":"old1","message":"x"}}' > "$D/notes"; run; ds_expect PRST-06 PASS "a new notification next to an old one"
+[ "$(jq -r 'keys|join(",")' "$D/notes")" = old1 ] && { DS_PASS=$((DS_PASS + 1)); echo "  ok    own notice dismissed, the older one kept"; } || { DS_FAIL=$((DS_FAIL + 1)); echo "  FAIL  notifications left: $(cat "$D/notes")"; }
 good; echo broken > "$F/create"; run; for i in PRST-02 PRST-03 PRST-04 PRST-05 PRST-06 PRST-07 PRST-08; do ds_expect "$i" FAIL "no resident: nothing proven, never a pass"; done
 good; printf '<html>no token</html>' > "$F/login"; run; ds_expect PRST-02 FAIL "no token: nothing proven"
 good; rm -f "$D/sec/onboarding_pin"; run; ds_expect PRST-02 FAIL "no PIN readable: nothing changed"
