@@ -421,6 +421,37 @@ MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-p
 grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-10 dead modem refused, Ethernet restored" || FAIL "SW-2358-10" "$(tr '\n' ';' < "$WORK/nm.all")"
 rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
 
+# DUT2 third run (2026-12-17): switch end0 -> LTE, LTE strikes, eth parked, cooldown over,
+# "modem fallback in use - trying end0 again" -> back on the dead Ethernet, every cooldown.
+dsgw_replay() {   # <eth probe verdict> ; leaves the ladder one tick after the modem-back window
+    reset_state; dsgw_env; rm -f "$WORK"/pv.* "$WORK/logger.out"; : > "$WORK/logger.out"
+    printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+    echo "$1" > "$WORK/pv.end0"; echo unclean > "$WORK/pv.ppp0"
+    for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+    printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+    for t in 1000480 1000600 1000720 1000840; do PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" $t; done
+    : > "$WORK/nm.all"
+    PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1001100   # park window (600 s) is over
+}
+echo "--- SW-2358-11 replay of the DUT2 loop: dead Ethernet is NOT tried again while the modem passes probes ---"
+dsgw_replay dead
+{ ! grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ -f "$WORK/parked/Wired connection 1" ]; } \
+    && PASS "SW-2358-11 cooldown over: Ethernet stays parked, the modem keeps the route" || FAIL "SW-2358-11" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q "daemon.warning Odoo #2358: staying on 'DSGW-210 LTE' (ppp0) - it passes 1/3 probes, 'Wired connection 1' (end0) scored only 0/3" "$WORK/logger.out" \
+    && PASS "SW-2358-12 the keep-the-modem decision is logged at warning with both scores" || FAIL "SW-2358-12" "$(grep 2358 "$WORK/logger.out" | tail -3)"
+echo "--- SW-2358-13 must-not-flag: the Ethernet last scored clean -> it is tried again as before ---"
+dsgw_replay dead; for _sf in "$WORK"/state.scores.d/*; do echo "end0 3 3 1000360" > "$_sf"; done
+echo 1000700 > "$WORK/parked/Wired connection 1"; : > "$WORK/nm.all"
+PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1001200
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-13 Ethernet (3/3) vs modem (1/3): returned to Ethernet" || FAIL "SW-2358-13" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-14 must-not-flag: no score for the Ethernet (e.g. after a reboot) -> tried again, skip logged ---"
+dsgw_replay dead; rm -rf "$WORK/state.scores.d"; rm -f "$WORK/parked/Wired connection 1"; mkdir -p "$WORK/parked"; echo 1000700 > "$WORK/parked/Wired connection 1"
+: > "$WORK/logger.out"; : > "$WORK/nm.all"
+PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1001200
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358 comparison skipped: no last score for 'Wired connection 1'" "$WORK/logger.out" \
+    && PASS "SW-2358-14 unknown score: old behaviour and a warning that says why" || FAIL "SW-2358-14" "$(tr '\n' ';' < "$WORK/nm.all") $(grep 2358 "$WORK/logger.out" | tail -2)"
+rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+
 echo "--- DSGW: Ethernet back and full -> stays, nothing is switched back and forth ---"
 reset_state; dsgw_env
 printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
