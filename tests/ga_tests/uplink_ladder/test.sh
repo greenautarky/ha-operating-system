@@ -38,7 +38,9 @@ case "$*" in
       for _a in "$@"; do :; done
       awk -F: -v n="$_a" '$1==n {print "connection.type:" $2; exit}' "$NM_PROFILES" ;;
   *"-g gsm.apn connection show "*)         cat "${NM_APN:-/dev/null}" ;;
-  *"-g GENERAL.IP-IFACE device show "*)    echo "${NM_IPIFACE:-ppp0}" ;;
+  *"-g GENERAL.IP-IFACE device show "*)    # a gsm profile's DEVICE is the control port, the IP lives on ppp0 (real DSGW)
+      for _a in "$@"; do :; done
+      case "$_a" in ttyUSB2|cdc-wdm0) echo "${NM_IPIFACE:-ppp0}" ;; *) echo "$_a" ;; esac ;;
   *"-f NAME,TYPE,AUTOCONNECT connection show") cat "$NM_PROFILES" ;;
   *"-f connection.interface-name connection show "*) echo "connection.interface-name:${NM_IFACE:-eth0}" ;;
   *"-f 802-11-wireless.ssid connection show "*)
@@ -325,7 +327,7 @@ swtest clean clean
 grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-06 3/3 vs 3/3 falls back (no attempt-count asymmetry)" || FAIL "SW-2358-06" "$(tr '\n' ';' < "$WORK/nm.all")"
 echo "--- SW-2358-07 must-not-flag: a metered previous rung is not scored (no probe, unknown -> fall back) ---"
 GA_UPLINK_METERED_RE='^home-wifi$' swtest dead unclean
-grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-07 metered previous: old behaviour" || FAIL "SW-2358-07" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q "connection up home-wifi" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358 comparison skipped: no score for the previous rung" "$WORK/logger.out" && PASS "SW-2358-07 metered previous: old behaviour, and the skip is logged at warning" || FAIL "SW-2358-07" "$(tr '\n' ';' < "$WORK/nm.all")"
 rm -f "$WORK"/pv.*
 printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
 
@@ -387,7 +389,7 @@ MM_OUT="$WORK/mm-nosim" dead3 "$WORK/dev-no-sim"
 
 echo "--- DSGW: back to Ethernet when its park window ends, verified, modem restored if it is still dead ---"
 reset_state; dsgw_env
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
 mkdir -p "$WORK/parked"; echo 1000500 > "$WORK/parked/Wired connection 1"; : > "$WORK/booted"
 mtick full 1000400
 { [ -f "$WORK/parked/Wired connection 1" ] && ! grep -q "connection up Wired connection 1" "$WORK/nm.all"; } && PASS "before the window ends Ethernet stays parked (no flapping)" || FAIL "park holds" "released early"
@@ -405,7 +407,7 @@ reset_state; dsgw_env; rm -f "$WORK"/pv.*
 printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
 echo dead > "$WORK/pv.end0"; echo unclean > "$WORK/pv.ppp0"
 for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
 { ! grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ ! -e "$WORK/tried/$LTE" ]; } \
     && PASS "SW-2358-09 the modem candidate (1/3 probes) is kept over the dead Ethernet, not barred" || FAIL "SW-2358-09" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
@@ -414,14 +416,14 @@ reset_state; rm -f "$WORK"/pv.*
 printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
 echo unclean > "$WORK/pv.end0"; echo dead > "$WORK/pv.ppp0"
 for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
 grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-10 dead modem refused, Ethernet restored" || FAIL "SW-2358-10" "$(tr '\n' ';' < "$WORK/nm.all")"
 rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
 
 echo "--- DSGW: Ethernet back and full -> stays, nothing is switched back and forth ---"
 reset_state; dsgw_env
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
 mkdir -p "$WORK/parked"; echo 1000500 > "$WORK/parked/Wired connection 1"; : > "$WORK/booted"
 mtick full 1000600
 printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
@@ -458,7 +460,7 @@ grep -q "gsm.auto-config yes" "$WORK/nm.log" && ! grep -q "rm -rf" "$WORK/nm.log
 rm -f "$WORK/apn-file"; : > "$WORK/apn-have"
 GA_LTE_APN_DEFAULT=iot.board.invalid NM_APN="$WORK/apn-have" mtick full 1000480 "$WORK/dev-modem-ok"
 grep -q "gsm.apn iot.board.invalid" "$WORK/nm.log" && PASS "no file: the board default (GA_LTE_APN_DEFAULT) is used" || FAIL "board default apn" "$(tr '\n' ';' < "$WORK/nm.log")"
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"
 printf 'apn.test.invalid\n' > "$WORK/apn-file"; : > "$WORK/apn-have"
 GA_LTE_APN_FILE="$WORK/apn-file" NM_APN="$WORK/apn-have" mtick full 1000600
 grep -q "connection up $LTE" "$WORK/nm.log" && PASS "a profile that is up is re-dialled so the new APN takes effect" || FAIL "re-dial on apn change" "$(tr '\n' ';' < "$WORK/nm.log")"

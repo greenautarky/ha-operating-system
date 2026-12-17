@@ -236,8 +236,18 @@ forced_verdict() { $NMCLI networking connectivity check 2>/dev/null | head -1; }
 active_connection() {
     _dev=$($IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
     [ -n "$_dev" ] || return 0
-    $NMCLI -t -f NAME,DEVICE connection show --active 2>/dev/null \
-        | awk -F: -v d="$_dev" '$2==d {print $1; exit}'
+    _list=$($NMCLI -t -f NAME,DEVICE connection show --active 2>/dev/null)
+    _hit=$(printf '%s\n' "$_list" | awk -F: -v d="$_dev" '$2==d {print $1; exit}')
+    if [ -z "$_hit" ]; then
+        # A gsm profile's DEVICE is the control port (ttyUSB2 / cdc-wdm0); the default
+        # route sits on its IP interface (ppp0 / wwan0). Match that too (Odoo #2358,
+        # DUT2 2026-12-17: the modem was invisible here, so the DSGW decisions skipped it).
+        _hit=$(printf '%s\n' "$_list" | while IFS=: read -r _n _d; do
+            [ -n "$_d" ] && [ "$_d" != "$_dev" ] || continue
+            [ "$($NMCLI -g GENERAL.IP-IFACE device show "$_d" 2>/dev/null | head -1)" = "$_dev" ] && { echo "$_n"; break; }
+        done)
+    fi
+    printf '%s\n' "$_hit"
 }
 
 # Can this profile actually carry traffic if we fall to it?
@@ -765,21 +775,27 @@ check_switch() {
     # Odoo #2358: "not full" on both sides is not a reason to go back to a rung that
     # answers fewer probes (typically none). Fall back only if the previous rung
     # is not strictly worse; unknown scores keep the old behaviour.
-    if [ -n "$_p" ] && read -r _pif _pok _pof < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
+    _why=""
+    if [ -z "$_p" ]; then _why="no previous rung"
+    elif ! read -r _pif _pok _pof < "$PREVPATH" 2>/dev/null; then _why="no score for the previous rung '$_p' (metered/modem, probe gave no answer, or not a strike-path switch)"
+    elif [ "$(active_connection)" != "$_cand" ]; then _why="candidate '$_cand' is not the connection on the default route ('$(active_connection)')"
+    elif [ -z "$(default_dev)" ]; then _why="no default-route interface for the candidate"
+    fi
+    if [ -n "$_why" ]; then
+        log warning "Odoo #2358 comparison skipped: $_why - judging by NM alone ('$1')"
+    else
         _cif=$(default_dev)
         # The candidate IS often the SIM (DSGW modem, iHost dongle): it gets ONE probe
         # per switch (a switch is rare; this runs once, the record is removed after).
         # Never a periodic one - path_probe_tick keeps its metered cadence.
-        if [ -n "$_cif" ]; then
-            probe_now "$_cif" "$SCORE_N" >/dev/null
-            _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
-            _cof=$(path_of "$_cif"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
-            if [ $((_cok * _pof)) -gt $((_pok * _cof)) ]; then
-                log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) only $_pok/$_pof - staying on the candidate, not falling back (Odoo #2358)"
-                rm -f "$SWITCH_REC" "$PREVPATH"; return 2
-            fi
-            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) $_pok/$_pof - not better, falling back (Odoo #2358)"
+        probe_now "$_cif" "$SCORE_N" >/dev/null
+        _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+        _cof=$(path_of "$_cif"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+        if [ $((_cok * _pof)) -gt $((_pok * _cof)) ]; then
+            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) only $_pok/$_pof - staying on the candidate, not falling back (Odoo #2358)"
+            rm -f "$SWITCH_REC" "$PREVPATH"; return 2
         fi
+        log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) $_pok/$_pof - not better, falling back (Odoo #2358)"
     fi
     mkdir -p "$TRIED_DIR"; echo $((NOW + TRIED_COOLDOWN_S)) > "$TRIED_DIR/$_cand"
     rm -f "$SWITCH_REC"
