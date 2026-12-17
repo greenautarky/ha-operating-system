@@ -68,7 +68,7 @@ test.describe('Onboarding wizard — Siezen copy (read-only)', () => {
 
     // getByText pierces open shadow DOM — assert the exact Siezen headline + subtitle.
     await expect(
-      page.getByText('Lassen Sie uns Ihr Smart Home einrichten', { exact: false }),
+      page.getByText('Lassen Sie uns Ihren KI-Butler einrichten', { exact: false }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(
       page.getByText('Willkommen bei Ihrem KI-Butler', { exact: false }),
@@ -76,7 +76,7 @@ test.describe('Onboarding wizard — Siezen copy (read-only)', () => {
 
     // Negative Siezen guard: the welcome copy must not slip into informal address.
     const text = await panelDeepText(page);
-    expect(text).toContain('Lassen Sie uns Ihr Smart Home einrichten');
+    expect(text).toContain('Lassen Sie uns Ihren KI-Butler einrichten');
     expect(/\bLass uns\b|\bDein Smart Home\b|\bDeinen KI-Butler\b/.test(text), 'no informal Du-address').toBe(false);
   });
 });
