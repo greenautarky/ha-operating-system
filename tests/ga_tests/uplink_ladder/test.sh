@@ -72,7 +72,7 @@ STUB
 # (tests/ga_tests/uplink_path_probe); here it is a stub that records the call
 cat > "$WORK/path-probe" <<'STUB'
 #!/bin/sh
-for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); o=0; [ "$v" = clean ] && o=3; [ "$v" = unclean ] && o=1; printf '{"iface":"%s","verdict":"%s","ok":%s,"of":3,"ms_median":null,"reason":"stub"}\n' "$i" "$v" "$o"; done
+for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); n=${GA_UPLINK_PROBE_ATTEMPTS:-3}; o=0; [ "$v" = clean ] && o=$n; [ "$v" = unclean ] && o=1; printf '{"iface":"%s","verdict":"%s","ok":%s,"of":'"$n"',"ms_median":null,"reason":"stub"}\n' "$i" "$v" "$o"; done
 STUB
 chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
@@ -308,7 +308,7 @@ echo "--- SW-2358-01 previous rung dead, candidate partly working: stay on the c
 swtest dead unclean
 { ! grep -q "connection up home-wifi" "$WORK/nm.all" && [ ! -e "$WORK/tried/openstick-auto" ] && [ ! -f "$WORK/state.switch" ]; } \
     && PASS "SW-2358-01 candidate (1/3 probes) kept over a dead previous rung, not barred" || FAIL "SW-2358-01" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
-grep -q "daemon.warning.*passes 1 probes, previous 'home-wifi' (wlan0) only 0.*Odoo #2358" "$WORK/logger.out" \
+grep -q "daemon.warning.*passes 1/3 probes, previous 'home-wifi' (wlan0) only 0/3.*Odoo #2358" "$WORK/logger.out" \
     && PASS "SW-2358-02 the decision is logged at warning with both scores" || FAIL "SW-2358-02" "$(tail -3 "$WORK/logger.out")"
 echo "--- SW-2358-03 must-not-flag: candidate really worse (dead) still falls back ---"
 swtest unclean dead
@@ -320,6 +320,12 @@ grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-04 equal (0 vs
 echo "--- SW-2358-05 must-not-flag: previous clearly better than a partly working candidate -> fall back ---"
 swtest clean unclean
 grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-05 previous (3/3) beats candidate (1/3): fell back" || FAIL "SW-2358-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-06 must-not-flag: both perfectly clean (same attempt count) is a tie -> fall back ---"
+swtest clean clean
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-06 3/3 vs 3/3 falls back (no attempt-count asymmetry)" || FAIL "SW-2358-06" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-07 must-not-flag: a metered previous rung is not scored (no probe, unknown -> fall back) ---"
+GA_UPLINK_METERED_RE='^home-wifi$' swtest dead unclean
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-07 metered previous: old behaviour" || FAIL "SW-2358-07" "$(tr '\n' ';' < "$WORK/nm.all")"
 rm -f "$WORK"/pv.*
 printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
 
@@ -662,6 +668,16 @@ for k in 0 1 2 3 4 5; do rtick $((T+k*200)); done
 ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
 for k in 0 1 2 3 4 5; do rtick $((T+k*400)); done
 [ "$(ret_ups)" = 0 ] && ! grep -q "wifi rescan" "$WORK/nm.all" && PASS "RET-06 on the highest-ranked Wi-Fi: nothing probed, nothing switched" || FAIL "RET-06" "acted on the best rung"
+echo "--- SW-2358-08 must-not-flag: a RETURN switch (previous rung was NM-full) still falls back ---"
+ret_reset; rm -f "$WORK"/pv.*; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+echo dead > "$WORK/pv.wlan0"
+rtick 2000000; rtick 2000120; rtick 2000240; rtick 2000600     # return switch openstick-auto -> site-wifi
+echo unclean > "$WORK/pv.wlan0"; : > "$WORK/nm.all"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+tick limited "$WORK/ret-rungs" 2000800
+grep -q "connection up openstick-auto" "$WORK/nm.all" && PASS "SW-2358-08 after a return the limited candidate is judged as before: fell back" || FAIL "SW-2358-08" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*; printf 'openstick-auto:wlan0\n' > "$WORK/active"
+
 printf 'openstick-auto:wlan0\n' > "$WORK/active"
 
 # a failed return is undone and not repeated inside the gap
