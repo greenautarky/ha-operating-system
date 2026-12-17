@@ -605,7 +605,7 @@ unpark() {
 # could come up with a rung disabled by a decision taken before the reboot.
 unpark_all_on_boot() {
     [ -f "$BOOT_MARK" ] && return 0
-    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH"
+    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH" "$SCORE_D"
     [ -d "$PARK_DIR" ] && for _f in "$PARK_DIR"/*; do
         [ -e "$_f" ] || continue
         unpark "$(basename "$_f")"
@@ -621,6 +621,13 @@ release_expired() {
         _until=$(cat "$_f" 2>/dev/null || echo 0)
         if [ "$NOW" -ge "$_until" ] 2>/dev/null; then
             _r=$(basename "$_f")
+            # Standing on the modem and the parked rung last scored worse than the modem
+            # does now: do not hand the default route back to it (Odoo #2358).
+            if [ "$BUILTIN_MODEM" = 1 ] && [ -n "${_ACTIVE_NOW:-}" ] && ! is_modem_profile "$_r" \
+               && is_modem_profile "$_ACTIVE_NOW" && [ ! -f "$SWITCH_REC" ] && rung_stay "$_ACTIVE_NOW" "$_r"; then
+                echo $((NOW + COOLDOWN_S)) > "$_f"
+                continue
+            fi
             unpark "$_r"
             # Built-in modem board, standing on the modem: go BACK through the same
             # verified switch every candidate gets, instead of leaving it to NM
@@ -771,6 +778,8 @@ path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null
 # its cached score is not used: unknown -> old behaviour (no PREVPATH). A SIM
 # CANDIDATE is probed once per switch in check_switch (that is the case #2358 is about).
 SCORE_N=3
+SCORE_D="$STATE.scores.d"
+SCORE_MAX_AGE_S="${GA_UPLINK_SCORE_MAX_AGE_S:-1800}"
 no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
 save_prev_score() {   # $1 = previous profile, $2 = its interface
     rm -f "$PREVPATH"
@@ -780,6 +789,43 @@ save_prev_score() {   # $1 = previous profile, $2 = its interface
     _po=$(path_ok "$2"); _pf=$(path_of "$2")
     case "$_po" in ''|*[!0-9]*) return 0 ;; esac; case "$_pf" in ''|*[!0-9]*|0) return 0 ;; esac
     echo "$2 $_po $_pf" > "$PREVPATH"
+    # keep it: the modem-return and the strike path decide on it later, long after
+    # this switch record is gone (Odoo #2358, DUT2 third run)
+    mkdir -p "$SCORE_D" 2>/dev/null && echo "$2 $_po $_pf $NOW" > "$(score_file "$1")"
+}
+
+# Last measured score of a rung we LEFT (profile -> "iface ok of at"), and the
+# decision "stay on the rung we are on rather than go to that one".
+score_file() { echo "$SCORE_D/$(park_key "$1")"; }
+# rc 0 = STAY on $1 (it passes strictly more probes than $2 did when we left it);
+# rc 1 = go. Always logs at warning with both scores or the reason it could not compare.
+rung_stay() {   # $1 = rung we are on, $2 = rung we would go to
+    if ! read -r _ti _tok _tof _tat < "$(score_file "$2")" 2>/dev/null; then
+        log warning "Odoo #2358 comparison skipped: no last score for '$2' - judging by NM alone"; return 1
+    fi
+    case "$_tat" in ''|*[!0-9]*) _tat=0 ;; esac
+    if [ $((NOW - _tat)) -gt "$SCORE_MAX_AGE_S" ]; then
+        log warning "Odoo #2358 comparison skipped: last score of '$2' is $((NOW - _tat))s old (> ${SCORE_MAX_AGE_S}s) - trying it again"; return 1
+    fi
+    _ci=$(default_dev)
+    [ -n "$_ci" ] || { log warning "Odoo #2358 comparison skipped: no default-route interface for '$1'"; return 1; }
+    # the rung we are on is measured by path_probe_tick anyway: use that while fresh,
+    # otherwise ONE probe (this runs once per cooldown / third strike, never per minute)
+    _cts=$(cat "$PATHS_DIR/$_ci.ts" 2>/dev/null || echo 0); case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
+    if [ $((NOW - _cts)) -gt "$SCORE_MAX_AGE_S" ]; then
+        if printf '%s' "$1" | grep -Eq "$METERED_RE"; then
+            log warning "Odoo #2358 comparison skipped: '$1' is metered and has no fresh path score"; return 1
+        fi
+        probe_now "$_ci" "$SCORE_N" >/dev/null
+    fi
+    _cok=$(path_ok "$_ci"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+    _cof=$(path_of "$_ci"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+    if [ $((_cok * _tof)) -gt $((_tok * _cof)) ]; then
+        log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes, '$2' ($_ti) scored only $_tok/$_tof when it was left $((NOW - _tat))s ago; not going back to it"
+        return 0
+    fi
+    log warning "Odoo #2358: '$1' ($_ci) passes $_cok/$_cof probes, '$2' ($_ti) scored $_tok/$_tof - not better, going to '$2'"
+    return 1
 }
 
 switch_to() {
@@ -1041,7 +1087,8 @@ main_body() {
                 rm -f "$SWITCH_REC"
             fi
         fi
-        [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
+        [ -n "$_active" ] && rm -f "$(score_file "$_active")"   # a rung that works again has no stale "dead" score
+                [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
         rm -f "$RET_PENDING"
         if [ "$_had_switch" = 0 ] && return_check "$_active"; then
@@ -1082,6 +1129,11 @@ main_body() {
             log warning "'$_active' is the LAST uplink ('$_verdict') — keeping it, but OFFLINE searching continues every tick. Parking it would take the device off the network entirely."
         fi
         write_status "${_active:-none}" "$_verdict" "$_strikes"
+        return 0
+    fi
+    if [ -n "$_active" ] && rung_stay "$_active" "$SPARE"; then
+        echo 0 > "$STATE"
+        write_status "$_active" "$_verdict" 0
         return 0
     fi
     SW_VERDICT="$_verdict"; SW_REASON="'${_active:-none}' not full after $_strikes checks ($_verdict)"
