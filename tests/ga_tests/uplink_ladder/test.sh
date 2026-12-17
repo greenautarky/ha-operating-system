@@ -71,7 +71,7 @@ STUB
 # (tests/ga_tests/uplink_path_probe); here it is a stub that records the call
 cat > "$WORK/path-probe" <<'STUB'
 #!/bin/sh
-for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); printf '{"iface":"%s","verdict":"%s","ok":0,"of":3,"ms_median":null,"reason":"stub"}\n' "$i" "$v"; done
+for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); o=0; [ "$v" = clean ] && o=3; [ "$v" = unclean ] && o=1; printf '{"iface":"%s","verdict":"%s","ok":%s,"of":3,"ms_median":null,"reason":"stub"}\n' "$i" "$v" "$o"; done
 STUB
 chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
@@ -287,6 +287,40 @@ ups=$(grep -c "connection up openstick-auto" "$WORK/nm.all")
 grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "the previous rung was restored when the candidate was not full" || FAIL "fallback to previous" "never restored"
 grep -q "connection modify home-wifi connection.autoconnect yes" "$WORK/nm.all" && PASS "and it is un-parked, so NM may keep it" || FAIL "previous unparked" "missing"
 printf 'home-wifi:wlan0\n' > "$WORK/active"
+
+# ── Odoo #2358: judge a not-full candidate against the rung it replaced ──────
+# NM's verdict is one flag for the device. Observed on DUT2 (2026-12-17): eth with
+# zero internet was kept, LTE with working HTTPS (only NetBird blocked) was barred.
+# The existing scenario above (both probes clean -> fall back) stays correct: a tie
+# is not "better". Only the cases below are new.
+swtest() {   # <prev-probe-verdict> <candidate-probe-verdict>; leaves the ladder after the settle time
+    reset_state; rm -f "$WORK"/pv.*
+    printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+    printf '%s\n' "$1" > "$WORK/pv.wlan0"; printf '%s\n' "$2" > "$WORK/pv.ppp0"
+    : > "$WORK/logger.out"
+    for t in 1000120 1000240 1000360; do PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" $t; done
+    printf 'openstick-auto:ppp0\n' > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+    : > "$WORK/nm.all"
+    PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" 1000480
+}
+echo "--- SW-2358-01 previous rung dead, candidate partly working: stay on the candidate ---"
+swtest dead unclean
+{ ! grep -q "connection up home-wifi" "$WORK/nm.all" && [ ! -e "$WORK/tried/openstick-auto" ] && [ ! -f "$WORK/state.switch" ]; } \
+    && PASS "SW-2358-01 candidate (1/3 probes) kept over a dead previous rung, not barred" || FAIL "SW-2358-01" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
+grep -q "daemon.warning.*passes 1 probes, previous 'home-wifi' (wlan0) only 0.*Odoo #2358" "$WORK/logger.out" \
+    && PASS "SW-2358-02 the decision is logged at warning with both scores" || FAIL "SW-2358-02" "$(tail -3 "$WORK/logger.out")"
+echo "--- SW-2358-03 must-not-flag: candidate really worse (dead) still falls back ---"
+swtest unclean dead
+{ grep -q "connection up home-wifi" "$WORK/nm.all" && [ -e "$WORK/tried/openstick-auto" ]; } \
+    && PASS "SW-2358-03 dead candidate refused, previous restored, candidate barred" || FAIL "SW-2358-03" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-04 must-not-flag: both dead -> old behaviour (fall back), nothing better to stay for ---"
+swtest dead dead
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-04 equal (0 vs 0) falls back as before" || FAIL "SW-2358-04" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-05 must-not-flag: previous clearly better than a partly working candidate -> fall back ---"
+swtest clean unclean
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-05 previous (3/3) beats candidate (1/3): fell back" || FAIL "SW-2358-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*
+printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
 
 # ── Odoo #2176: the built-in modem rung (DSGW-210) ───────────────────────────
 #
