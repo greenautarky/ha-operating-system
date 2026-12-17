@@ -44,7 +44,7 @@ S
 chmod +x "$W/bin/nft"
 CONF="$T/usr/share/ga-board.conf"; [ -r "$CONF" ] || CONF="$W/none.conf"
 if [ -x "$GATE" ]; then
-  env -u GA_LAN_IFACES PATH="$W/bin:$PATH" NFT_CAPTURE="$W/rules" GA_BOARD_CONF="$CONF" sh "$GATE" >/dev/null 2>&1
+  env -u GA_LAN_IFACES TMPDIR="$W" PATH="$W/bin:$PATH" NFT_CAPTURE="$W/rules" GA_BOARD_CONF="$CONF" sh "$GATE" >/dev/null 2>&1
 fi
 R="$W/rules"
 if [ ! -s "$R" ]; then

@@ -5,6 +5,7 @@
 # ga-firewall-gate with each board's own board file. Expected names are literals HERE.
 # TREE=<checkout> runs the same scenarios against another tree and prints the verdicts only (before/after).
 set -uo pipefail
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="${TREE:-$(cd "$HERE/../../.." && pwd)}"; T="$ROOT/tests/ga_tests"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT; mkdir -p "$W/bin"
 ran=0; fails=0

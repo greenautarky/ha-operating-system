@@ -12,6 +12,17 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (feat/1.6-haos18): /tmp is watched, cleaned up and larger (Odoo #2112)
+
+- **Why:** on K181 (2026-12-11) one forgotten 15 MB file filled `/tmp`. runc writes there, so every container health check failed and the Supervisor restarted Zigbee2MQTT every 5 minutes. `ga_disk_guard` only looked at `/mnt/data`.
+- **`ga_disk_guard`:** own limits for `/tmp`. From 70 % it reports once; from 90 % it deletes regular files older than 1 h (10 min when nothing fits any more) that no process has open or mapped, largest first, until it is below 70 %. Each deleted file is logged with name, size and age. It never touches `systemd-private-*`, `lost+found`, sockets or the journal, and never restarts anything.
+- **Docker and containerd have their own temp directory** (`TMPDIR=/run/ga-docker-tmp`), so a full `/tmp` no longer stops containers from starting. The GA scripts that used `/tmp` use `/run` now.
+- **`ga-firewall-gate`** replaces the ruleset in one nft transaction; if the new one does not load, the active one stays.
+- **Reported:** a cleanup is one entry in the common watchdog log (`ga-watchdog-log`), which ga_manager reads.
+- **`ga-host-stats`:** new field `tmp` with the usage and the biggest file, for ga_manager's check `system.tmp`.
+- **`/tmp` is 64 MB instead of 16 MB**, through a drop-in for `zram-tmp.service`, no upstream patch. zram uses memory only for what is written.
+- Tests: `tests/ga_tests/disk_guard_tmp` (DGT-01..39). The guard was proven on K10 (2026-12-11); the rest not yet on a device.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): OS delta bundles in the installer (ADR-0056, Odoo #1322)
 
 `ga-rauc-install` first asks the store for `haos_<board>-<version>.delta-from-<running release>.raucb`: a signed bundle with xdelta3 patches against the running rootfs and kernel. Without one (404) the update runs as before. A probe that fails for any other reason gets one try, then the full bundle follows without a pause. A delta is only taken from the slot of the requested release, its download resumes after a reboot, and a refused delta is skipped only until another file is published under its name. Any delta failure installs the full bundle in the same run; `ga-rauc-install.delta.json` says which payload was used and why. `GA_OTA_DELTA=0` switches it off. The first possible delta is 1.6.3 to the next release; no release publishes delta bundles yet. Generator: `scripts/ota-delta/make-delta-bundle.sh`. The delta hook now checks both running slots, the decoder, the memory cap and the page cache in `install-check`, and decodes each patch once under the memory cap to the signed target hash (nothing is written), all before RAUC marks a slot bad or touches the boot files; a wrong base or a broken patch no longer costs the device its second slot (#2285). It also refuses a decoder that is not built for the board (ELF machine by the RAUC compatible) or that differs from the `decoder_sha256` / `decoder_arch` of the signed manifest (reasons `decoder_arch`, `decoder_hash`).

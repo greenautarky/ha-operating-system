@@ -66,7 +66,13 @@ main() {
         printf '{"name":"%s","cpu_usec":%s,"mem_bytes":%s}\n' "$cname" "$usec" "$mem"
     done | paste -sd, -)
 
+    # /tmp: full = every container health check fails (runc writes there). The
+    # biggest file names the cause. null when /tmp cannot be read.
+    tmp_line=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 && ($3+$4)>0 {printf "%d %d %d", $3, $4, ($3*100+$3+$4-1)/($3+$4)}')
+    tmp_big=$(find /tmp -xdev -type f -exec stat -c '%s %Y %n' {} \; 2>/dev/null | sort -rn | head -n 1)
+
     jq -n \
+        --arg tmp "$tmp_line" --arg big "$tmp_big" \
         --argjson ts "$(date +%s)" \
         --arg boot_id "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)" \
         --argjson oom_24h "$oom_24h" \
@@ -78,6 +84,13 @@ main() {
           netdev: ($netdev | map({(.iface): {rx_bytes, tx_bytes}}) | add // {}),
           containers: ($containers | map({(.name): {restart_count, status, started_at}}) | add // {}),
           container_cpu: ($ccpu | map({(.name): {cpu_usec, mem_bytes}}) | add // {}),
+          tmp: (if $tmp == "" then null else
+                 ($tmp | split(" ") | map(tonumber)) as $t
+                 | {used_kb: $t[0], free_kb: $t[1], used_pct: $t[2],
+                    largest: (if $big == "" then null else
+                      ($big | split(" ")) as $b
+                      | {path: ($b[2:] | join(" ")), kb: (($b[0] | tonumber) / 1024 | floor),
+                         age_s: ($ts - ($b[1] | tonumber))} end)} end),
           nproc: $nproc}' \
         | /usr/libexec/ga-share-publish "$OUT"
 }

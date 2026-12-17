@@ -24,6 +24,7 @@
 # Fully offline: fixture trees in a temp dir, no device, no build.
 # -----------------------------------------------------------------------------
 set -uo pipefail
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"

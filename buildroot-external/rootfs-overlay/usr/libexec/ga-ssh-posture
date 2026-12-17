@@ -146,7 +146,7 @@ reporting 'shared'. This is a fail-closed guess, not a measurement."
     shared
 fi
 
-tmp=$(mktemp) || shared
+tmp=$(mktemp "${TMPDIR:-/run}/ga-ssh-posture.XXXXXX") || shared
 # shellcheck disable=SC2064
 trap "rm -f '$tmp'" EXIT INT TERM
 

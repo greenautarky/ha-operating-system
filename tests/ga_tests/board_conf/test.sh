@@ -16,6 +16,7 @@
 #
 # Host-side: sh + coreutils; commands that reach the system are stubs.
 set -u
+export TMPDIR="${TMPDIR:-/tmp}"   # the scripts under test use /run on the device, which needs root
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 export GA_DATA_ROOT_LIB="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-data-root.sh"
