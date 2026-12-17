@@ -400,6 +400,25 @@ grep -q "connection up $LTE" "$WORK/nm.all" && PASS "Ethernet came back but is n
 [ -f "$WORK/parked/Wired connection 1" ] && PASS "and the dead Ethernet is parked again, so it cannot hold the default route" || FAIL "eth re-parked" "not parked"
 printf 'Wired connection 1:end0\n' > "$WORK/active"
 
+echo "--- SW-2358-09 DSGW (real two-path failure 2026-12-17): eth has no internet, the built-in LTE candidate partly works -> stay on the modem ---"
+reset_state; dsgw_env; rm -f "$WORK"/pv.*
+printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+echo dead > "$WORK/pv.end0"; echo unclean > "$WORK/pv.ppp0"
+for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
+{ ! grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ ! -e "$WORK/tried/$LTE" ]; } \
+    && PASS "SW-2358-09 the modem candidate (1/3 probes) is kept over the dead Ethernet, not barred" || FAIL "SW-2358-09" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
+echo "--- SW-2358-10 must-not-flag: modem candidate dead -> Ethernet restored as before ---"
+reset_state; rm -f "$WORK"/pv.*
+printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+echo unclean > "$WORK/pv.end0"; echo dead > "$WORK/pv.ppp0"
+for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-10 dead modem refused, Ethernet restored" || FAIL "SW-2358-10" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+
 echo "--- DSGW: Ethernet back and full -> stays, nothing is switched back and forth ---"
 reset_state; dsgw_env
 printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"

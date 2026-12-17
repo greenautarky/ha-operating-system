@@ -758,7 +758,8 @@ path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null
 # Strike path ONLY (the previous rung was not full): score it while it is still up,
 # before park() drops its route. Same attempt count as the candidate probe, and
 # ok/of is compared. A metered SIM or a built-in modem rung is never probed here and
-# its cached score is not used: unknown -> old behaviour (no PREVPATH).
+# its cached score is not used: unknown -> old behaviour (no PREVPATH). A SIM
+# CANDIDATE is probed once per switch in check_switch (that is the case #2358 is about).
 SCORE_N=3
 no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
 save_prev_score() {   # $1 = previous profile, $2 = its interface
@@ -801,8 +802,9 @@ check_switch() {
     # is not strictly worse; unknown scores keep the old behaviour.
     if [ -n "$_p" ] && read -r _pif _pok _pof < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
         _cif=$(default_dev)
-        # a metered SIM candidate is never probed here: unknown -> the old behaviour
-        no_extra_probe "$_cand" && _cif=""
+        # The candidate IS often the SIM (DSGW modem, iHost dongle): it gets ONE probe
+        # per switch (a switch is rare; this runs once, the record is removed after).
+        # Never a periodic one - path_probe_tick keeps its metered cadence.
         if [ -n "$_cif" ]; then
             probe_now "$_cif" "$SCORE_N" >/dev/null
             _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
