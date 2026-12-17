@@ -64,7 +64,9 @@ GA_GATE_PASS_POINTER_RE='^PASS [^[:space:]]'
 # Switch point = the first release of the sprint, BOSv1.6.2 (rc included). Releases
 # below it (BOSv1.6.1 and its rcs) were gated by hand and stay valid without them.
 GA_GATE_AUTO_FROM="1.6.2"
-GA_GATE_AUTO_FIELDS="auto_gate bundle_sha256 soak_k7"
+# resident_pin_reset_ui (Thomas 2026-12-16): the resident password reset driven through the BROWSER on K31
+# (tests/e2e/run-pin-reset-ui-gate.sh) is a REQUIRED step; fail or skip = not releasable.
+GA_GATE_AUTO_FIELDS="auto_gate bundle_sha256 soak_k7 resident_pin_reset_ui"
 # DSGW-210 (Odoo #2176 B2). Board-neutral keys + the DSGW's own machine keys.
 GA_GATE_COMMON_KEYS="release image image_sha256 onboarding ui_hand_test_thomas signoff_ahmad signoff_ramin"
 GA_GATE_DSGW_KEYS="dsgw_fresh_flash dsgw_fresh_flash_last_step bundle_sha256 soak_dut3"
@@ -169,7 +171,7 @@ ga_gate_auto_check() {
 	for k in $GA_GATE_AUTO_FIELDS; do
 		rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
 		if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
-		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv${GA_GATE_AUTO_FROM} needs it: automated K31 gate + K7 soak)"; bad=1; continue; fi
+		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv${GA_GATE_AUTO_FROM} needs it: automated K31 gate + K7 soak + resident PIN-reset UI test)"; bad=1; continue; fi
 		case "$k" in
 			bundle_sha256)
 				if [[ "$v" =~ ^[0-9a-f]{64}$ ]]; then bsha="$v"; else echo "  - bundle_sha256 is '$v' (want 64 lowercase hex)"; bad=1; fi
@@ -179,6 +181,9 @@ ga_gate_auto_check() {
 			auto_gate)
 				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - auto_gate is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - auto_gate does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
+			resident_pin_reset_ui)
+				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - resident_pin_reset_ui is '$v' (want 'PASS <date> ... sha256=<image sha>'; FAIL or SKIP does not release)"; bad=1
+				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - resident_pin_reset_ui does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
 			soak_k7)
 				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_k7 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
 				elif [ -z "$bsha" ] || [[ " $v " != *" bundle_sha256=$bsha "* ]]; then echo "  - soak_k7 does not name bundle_sha256=${bsha:-<none recorded>} (it soaked another bundle, or names none)"; bad=1; fi ;;
@@ -278,7 +283,7 @@ ga_release_gate_check() {
 	fi
 	# Weekly sprint (KB #381): automated K31 gate + K7 soak, each bound to its sha.
 	if ga_gate_needs_auto "$rel" "$img"; then
-		n=$((n + 3))
+		n=$((n + 4))
 		ga_gate_auto_check "$ev" "$actual" "" || bad=1
 	fi
 	# Fail closed on a gate that inspected nothing.
