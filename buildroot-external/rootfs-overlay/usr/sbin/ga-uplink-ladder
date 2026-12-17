@@ -767,7 +767,10 @@ save_prev_score() {   # $1 = previous profile, $2 = its interface
 
 switch_to() {
     _prev="$1"; _cand="$2"
-    save_prev_score "$_prev" "$(default_dev)"
+    # park() already took the previous rung DOWN (and its route with it): the strike
+    # path scored it before parking (PREV_SAVED); other callers still have it up.
+    [ "${PREV_SAVED:-0}" = 1 ] || save_prev_score "$_prev" "$(default_dev)"
+    PREV_SAVED=0
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
     echo "$_prev|$_cand|$NOW" > "$SWITCH_REC"
@@ -792,6 +795,8 @@ check_switch() {
     # is not strictly worse; unknown scores keep the old behaviour.
     if [ -n "$_p" ] && read -r _pif _pok < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
         _cif=$(default_dev)
+        # a metered SIM candidate is never probed here: unknown -> the old behaviour
+        printf '%s' "$_cand" | grep -Eq "$METERED_RE" && _cif=""
         if [ -n "$_cif" ]; then
             probe_now "$_cif" 3 >/dev/null
             _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
@@ -1062,6 +1067,7 @@ main_body() {
         write_status "switching" "$_verdict" 0
         return 0
     fi
+    save_prev_score "$_active" "$(default_dev)"; PREV_SAVED=1   # before park() drops its route (Odoo #2358)
     if is_modem_profile "$SPARE"; then
         park "$_active" "no internet after $_strikes checks ($_verdict); modem fallback" "$MODEM_BACK_S"
     else

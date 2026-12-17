@@ -47,6 +47,7 @@ case "$*" in
   *"-f connection.autoconnect-priority connection show "*)
       for _a in "$@"; do :; done
       awk -F: -v n="$_a" '$1==n {print "connection.autoconnect-priority:" $2; f=1} END{if(!f) print "connection.autoconnect-priority:0"}' "${NM_PRIO:-/dev/null}" ;;
+  *"connection down "*)  [ -n "${NM_DOWN_DROPS_ROUTE:-}" ] && : > "$IP_ROUTE" ;;   # a real downed rung loses its default route (Odoo #2358 review)
   *"-f SSID device wifi list")          cat "${NM_SCAN:-/dev/null}" ;;
   *"-f GENERAL.CONNECTION device show "*) echo "GENERAL.CONNECTION:${NM_CONN:-home-wifi}" ;;
   "device wifi rescan")                 # a rescan refreshes the scan cache
@@ -298,7 +299,7 @@ swtest() {   # <prev-probe-verdict> <candidate-probe-verdict>; leaves the ladder
     printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
     printf '%s\n' "$1" > "$WORK/pv.wlan0"; printf '%s\n' "$2" > "$WORK/pv.ppp0"
     : > "$WORK/logger.out"
-    for t in 1000120 1000240 1000360; do PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" $t; done
+    for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" $t; done
     printf 'openstick-auto:ppp0\n' > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
     : > "$WORK/nm.all"
     PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" 1000480
