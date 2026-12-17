@@ -222,19 +222,19 @@ fi
 run_test "PW-01" "Password reset page accessible" \
   "curl -sf --connect-timeout 5 $HA_BASE/greenautarky-password-reset 2>/dev/null | grep -qi 'passwort'"
 
-# Password reset by device PIN is switched off on purpose (Odoo #1895): the API answers
-# 403 with code password_reset_disabled for every body. Asserted EXACTLY: status 403 AND that
-# code. A reset that goes through (200), a rate-limit 429, an unregistered view (404) or any
-# other refusal is a different state and stays red - never "any 4xx".
-pw_disabled() {   # pw_disabled <url> <json body>
+# Password reset by device PIN is ON again from greenautarky-site 2.17.3 (Odoo #1895 accepted risk
+# until #1915; the full flow is PRST in pin_reset_device). These two checks send NO PIN at all: a
+# wrong PIN would count against the device's real backoff. Asserted EXACTLY: status 400 AND the
+# "required" error. 403 password_reset_disabled (reset off again), 401, 429, 404 or 200 stay red.
+pw_required() {   # pw_required <url> <json body>
   _r=$(curl -s --connect-timeout 5 -w '\n%{http_code}' -X POST "$1" -H 'Content-Type: application/json' -d "$2" 2>/dev/null)
-  [ "$(printf '%s\n' "$_r" | tail -n 1)" = 403 ] && printf '%s\n' "$_r" | grep -Eq '"code": ?"password_reset_disabled"'
+  [ "$(printf '%s\n' "$_r" | tail -n 1)" = 400 ] && printf '%s\n' "$_r" | grep -q 'username and new_password are required'
 }
-run_test "PW-02" "Password reset API refuses a wrong PIN: 403 password_reset_disabled" \
-  "pw_disabled $HA_BASE/api/greenautarky_site/password_reset/users '{\"pin\": \"000000\"}'"
+run_test "PW-02" "Password reset API is on and refuses empty fields: 400 required (no PIN sent)" \
+  "pw_required $HA_BASE/api/greenautarky_site/password_reset '{\"username\": \"\", \"new_password\": \"\"}'"
 
-run_test "PW-03" "Password reset API refuses empty fields: 403 password_reset_disabled" \
-  "pw_disabled $HA_BASE/api/greenautarky_site/password_reset '{\"pin\": \"000000\", \"username\": \"\", \"new_password\": \"\"}'"
+run_test "PW-03" "Password reset API refuses a missing new password: 400 required (no PIN sent)" \
+  "pw_required $HA_BASE/api/greenautarky_site/password_reset '{\"username\": \"x\"}'"
 
 # --- Public endpoints: what an anonymous caller gets ---
 # OB-ST-01: the key set of the anonymous status answer, pinned here (not derived from the
