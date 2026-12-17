@@ -754,22 +754,28 @@ write_status() {
 # per-path probe (ok of N answers), or a working-but-limited candidate is dropped
 # for a previous rung that has no internet at all.
 path_ok() { sed -n 's/.*"ok":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null | head -1; }
-# remember how the rung we are leaving scored, while it is still up: PREV_IFACE OK
+path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null | head -1; }
+# Strike path ONLY (the previous rung was not full): score it while it is still up,
+# before park() drops its route. Same attempt count as the candidate probe, and
+# ok/of is compared. A metered SIM or a built-in modem rung is never probed here and
+# its cached score is not used: unknown -> old behaviour (no PREVPATH).
+SCORE_N=3
+no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
 save_prev_score() {   # $1 = previous profile, $2 = its interface
     rm -f "$PREVPATH"
     [ -n "$1" ] && [ -n "$2" ] || return 0
-    if ! printf '%s' "$1" | grep -Eq "$METERED_RE"; then
-        probe_now "$2" 2 >/dev/null     # one short probe per switch; a metered SIM is never probed here
-    fi
-    _po=$(path_ok "$2"); case "$_po" in ''|*[!0-9]*) return 0 ;; esac
-    echo "$2 $_po" > "$PREVPATH"
+    no_extra_probe "$1" && return 0
+    probe_now "$2" "$SCORE_N" >/dev/null
+    _po=$(path_ok "$2"); _pf=$(path_of "$2")
+    case "$_po" in ''|*[!0-9]*) return 0 ;; esac; case "$_pf" in ''|*[!0-9]*|0) return 0 ;; esac
+    echo "$2 $_po $_pf" > "$PREVPATH"
 }
 
 switch_to() {
     _prev="$1"; _cand="$2"
-    # park() already took the previous rung DOWN (and its route with it): the strike
-    # path scored it before parking (PREV_SAVED); other callers still have it up.
-    [ "${PREV_SAVED:-0}" = 1 ] || save_prev_score "$_prev" "$(default_dev)"
+    # the score is taken only on the strike path (PREV_SAVED); any other switch
+    # (return, modem return) left a rung that was NM-full: no stale score survives
+    [ "${PREV_SAVED:-0}" = 1 ] || rm -f "$PREVPATH"
     PREV_SAVED=0
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
@@ -793,18 +799,19 @@ check_switch() {
     # Odoo #2358: "not full" on both sides is not a reason to go back to a rung that
     # answers fewer probes (typically none). Fall back only if the previous rung
     # is not strictly worse; unknown scores keep the old behaviour.
-    if [ -n "$_p" ] && read -r _pif _pok < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
+    if [ -n "$_p" ] && read -r _pif _pok _pof < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
         _cif=$(default_dev)
         # a metered SIM candidate is never probed here: unknown -> the old behaviour
-        printf '%s' "$_cand" | grep -Eq "$METERED_RE" && _cif=""
+        no_extra_probe "$_cand" && _cif=""
         if [ -n "$_cif" ]; then
-            probe_now "$_cif" 3 >/dev/null
+            probe_now "$_cif" "$SCORE_N" >/dev/null
             _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
-            if [ "$_cok" -gt "$_pok" ]; then
-                log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok probes, previous '$_p' ($_pif) only $_pok - staying on the candidate, not falling back (Odoo #2358)"
+            _cof=$(path_of "$_cif"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+            if [ $((_cok * _pof)) -gt $((_pok * _cof)) ]; then
+                log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) only $_pok/$_pof - staying on the candidate, not falling back (Odoo #2358)"
                 rm -f "$SWITCH_REC" "$PREVPATH"; return 2
             fi
-            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok probes, previous '$_p' ($_pif) $_pok - not better, falling back (Odoo #2358)"
+            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) $_pok/$_pof - not better, falling back (Odoo #2358)"
         fi
     fi
     mkdir -p "$TRIED_DIR"; echo $((NOW + TRIED_COOLDOWN_S)) > "$TRIED_DIR/$_cand"
