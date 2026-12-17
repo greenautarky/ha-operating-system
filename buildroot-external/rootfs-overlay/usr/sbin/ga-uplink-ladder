@@ -179,6 +179,7 @@ UP_TIMEOUT_S="${GA_LADDER_UP_TIMEOUT_S:-25}"
 SETTLE_S="${GA_LADDER_SETTLE_S:-90}"
 TRIED_COOLDOWN_S="${GA_LADDER_TRIED_COOLDOWN_S:-600}"
 SWITCH_REC="$STATE.switch"
+PREVPATH="$STATE.prevpath"
 RETURN="${GA_LADDER_RETURN:-1}"
 RETURN_TICKS="${GA_LADDER_RETURN_TICKS:-3}"
 RETURN_DWELL_S="${GA_LADDER_RETURN_DWELL_S:-600}"
@@ -594,7 +595,7 @@ unpark() {
 # could come up with a rung disabled by a decision taken before the reboot.
 unpark_all_on_boot() {
     [ -f "$BOOT_MARK" ] && return 0
-    rm -rf "$TRIED_DIR" "$SWITCH_REC"
+    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH"
     [ -d "$PARK_DIR" ] && for _f in "$PARK_DIR"/*; do
         [ -e "$_f" ] || continue
         unpark "$(basename "$_f")"
@@ -748,8 +749,25 @@ write_status() {
 }
 
 # Take a candidate up explicitly (bounded), and remember to verify it next tick.
+# Odoo #2358: NM's verdict is one yes/no for the whole device. When both rungs are
+# "not full" the candidate must still be judged against the rung we left, with the
+# per-path probe (ok of N answers), or a working-but-limited candidate is dropped
+# for a previous rung that has no internet at all.
+path_ok() { sed -n 's/.*"ok":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null | head -1; }
+# remember how the rung we are leaving scored, while it is still up: PREV_IFACE OK
+save_prev_score() {   # $1 = previous profile, $2 = its interface
+    rm -f "$PREVPATH"
+    [ -n "$1" ] && [ -n "$2" ] || return 0
+    if ! printf '%s' "$1" | grep -Eq "$METERED_RE"; then
+        probe_now "$2" 2 >/dev/null     # one short probe per switch; a metered SIM is never probed here
+    fi
+    _po=$(path_ok "$2"); case "$_po" in ''|*[!0-9]*) return 0 ;; esac
+    echo "$2 $_po" > "$PREVPATH"
+}
+
 switch_to() {
     _prev="$1"; _cand="$2"
+    save_prev_score "$_prev" "$(default_dev)"
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
     echo "$_prev|$_cand|$NOW" > "$SWITCH_REC"
@@ -759,7 +777,8 @@ switch_to() {
 
 # Previous tick moved us to a candidate. Full -> done. Not full after the settle
 # time -> restore the previous rung and bar the candidate for a while.
-# Returns 0 only when it fell back.
+# Returns 0 when it fell back, 2 when it deliberately stays on a not-full candidate
+# that is better than the previous rung (Odoo #2358), 1 otherwise.
 check_switch() {
     [ -f "$SWITCH_REC" ] || return 1
     IFS='|' read -r _p _cand _at < "$SWITCH_REC"
@@ -768,6 +787,21 @@ check_switch() {
         rm -f "$SWITCH_REC"; return 1
     fi
     [ $((NOW - _at)) -ge "$SETTLE_S" ] || return 1
+    # Odoo #2358: "not full" on both sides is not a reason to go back to a rung that
+    # answers fewer probes (typically none). Fall back only if the previous rung
+    # is not strictly worse; unknown scores keep the old behaviour.
+    if [ -n "$_p" ] && read -r _pif _pok < "$PREVPATH" 2>/dev/null && [ "$(active_connection)" = "$_cand" ]; then
+        _cif=$(default_dev)
+        if [ -n "$_cif" ]; then
+            probe_now "$_cif" 3 >/dev/null
+            _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+            if [ "$_cok" -gt "$_pok" ]; then
+                log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok probes, previous '$_p' ($_pif) only $_pok - staying on the candidate, not falling back (Odoo #2358)"
+                rm -f "$SWITCH_REC" "$PREVPATH"; return 2
+            fi
+            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok probes, previous '$_p' ($_pif) $_pok - not better, falling back (Odoo #2358)"
+        fi
+    fi
     mkdir -p "$TRIED_DIR"; echo $((NOW + TRIED_COOLDOWN_S)) > "$TRIED_DIR/$_cand"
     rm -f "$SWITCH_REC"
     if [ -n "$_p" ]; then
@@ -993,7 +1027,14 @@ main_body() {
     log warning "uplink '${_active:-none}' reports '$_verdict' (strike $_strikes/$FAIL_THRESHOLD)"
     write_status "${_active:-none}" "$_verdict" "$_strikes"
 
-    if check_switch "$_verdict"; then
+    check_switch "$_verdict"; _csrc=$?
+    if [ "$_csrc" = 2 ]; then
+        # staying on the better-but-limited candidate: no park/search this tick
+        echo 0 > "$STATE"
+        write_status "${_active:-none}" "$_verdict" 0
+        return 0
+    fi
+    if [ "$_csrc" = 0 ]; then
         # fell back: stay one strike short of the threshold so the search
         # resumes on the very next tick
         echo $((FAIL_THRESHOLD - 1)) > "$STATE"
