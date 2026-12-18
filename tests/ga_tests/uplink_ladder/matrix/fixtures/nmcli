@@ -1,0 +1,122 @@
+#!/bin/sh
+# Stateful NetworkManager stub for the ladder matrix (tests/ga_tests/uplink_ladder/matrix.sh).
+# The WORLD (rungs, their medium state, which profile is active, autoconnect flags,
+# user-down blocks) lives in files under $SIM_W/world; scenarios change it, this stub
+# answers from it and applies the effects of `connection up/down|modify`, like NM would:
+#   - one radio: bringing a Wi-Fi profile up drops the other Wi-Fi profile on that device
+#   - `connection down` blocks autoconnect of that profile until the next `up` (or, with
+#     NM_EAGER=1, until its autoconnect is switched back on - NM retries at once)
+#   - route table: every ACTIVE rung whose medium has DHCP contributes a default route,
+#     lowest metric first (device metric overridden by `device modify ... ipv4.route-metric`)
+# Every call is logged to nm.log (the ladder's mutations are the audit trail).
+W="$SIM_W/world"; RUNGS="$W/rungs"; rc=0
+case "$1" in __*) ;; *) echo "${GA_LADDER_NOW:-0} $*" >> "$SIM_W/nm.log" ;; esac
+fld() { # name field-index -> value (pure shell, no fork)
+    while IFS='|' read -r _n _t _d _i _m _p; do
+        [ "$_n" = "$1" ] || continue
+        case "$2" in 2) echo "$_t";; 3) echo "$_d";; 4) echo "$_i";; 5) echo "$_m";; 6) echo "$_p";; esac; return 0
+    done < "$RUNGS"
+}
+rd() { _v=""; [ -r "$1" ] && read -r _v < "$1"; echo "$_v"; }
+st() { rd "$W/st/$1"; }
+actv() { [ -e "$W/act/$1" ]; }
+routeable() { case "$(st "$1")" in full|lim3|lim1|dead) return 0;; esac; return 1; }
+met() { _m=$(rd "$W/met/$(fld "$1" 3)"); [ -n "$_m" ] && echo "$_m" || fld "$1" 5; }
+refresh() { # recompute the route table + NM verdict into files (queries then cost no fork)
+    route_rungs > "$W/route.names"
+    _r=""; read -r _r < "$W/route.names"
+    : > "$W/route.ifaces"
+    while read -r _rn; do fld "$_rn" 4 >> "$W/route.ifaces"; done < "$W/route.names"
+    if [ -z "$_r" ]; then echo none > "$W/verdict"; else case "$(st "$_r")" in full) echo full > "$W/verdict";; *) echo limited > "$W/verdict";; esac; fi
+}
+route_rungs() { # "metric name" lines, sorted
+    while IFS='|' read -r _n _t _d _i _m _p; do
+        actv "$_n" && routeable "$_n" && echo "$(met "$_n") $_n"
+    done < "$RUNGS" | sort -n | while read -r _m _n; do echo "$_n"; done
+}
+top_state() { _r=$(route_rungs | { read -r x; echo "$x"; }); [ -n "$_r" ] && st "$_r"; }
+verdict() { case "$(top_state)" in full) echo full;; lim3|lim1|dead) echo limited;; *) echo none;; esac; }
+autoact() { # NM autoconnects $1 when it may
+    [ "$(rd "$W/auto/$1")" = yes ] && ! [ -e "$W/blk/$1" ] && ! actv "$1" || return 0
+    [ "$(st "$1")" = nocarrier ] && return 0
+    case "$(fld "$1" 2)" in
+        802-11-wireless) _dv=$(fld "$1" 3)
+            while IFS='|' read -r _n _t _d _i _m _p; do
+                [ "$_t" = 802-11-wireless ] && [ "$_d" = "$_dv" ] && actv "$_n" && return 0   # radio busy
+            done < "$RUNGS" ;;
+    esac
+    : > "$W/act/$1"
+}
+settle() { # carrier loss drops activations; then NM autoconnects what may, best rank first
+    while IFS='|' read -r _n _t _d _i _m _p; do
+        [ "$(st "$_n")" = nocarrier ] && rm -f "$W/act/$_n"
+    done < "$RUNGS"
+    for _n in $(sort -t'|' -k5,5n -k6,6nr "$RUNGS" | cut -d'|' -f1 | tr ' ' '#'); do autoact "$(echo "$_n" | tr '#' ' ')"; done
+}
+up() { # name
+    [ "$(st "$1")" = nocarrier ] && { echo "Error: Connection activation failed: device not available" >&2; return 4; }
+    if [ "$(fld "$1" 2)" = 802-11-wireless ]; then
+        _dv=$(fld "$1" 3)
+        while IFS='|' read -r _n _t _d _i _m _p; do
+            [ "$_t" = 802-11-wireless ] && [ "$_d" = "$_dv" ] && [ "$_n" != "$1" ] && rm -f "$W/act/$_n"
+        done < "$RUNGS"
+    fi
+    rm -f "$W/blk/$1"; : > "$W/act/$1"
+}
+# strip -t -f/-g field selectors and -w N, keep the verb words
+case "$1" in -w) shift 2;; esac
+case "$*" in
+  "-t -f CONNECTIVITY general status"|"networking connectivity check") read -r _v < "$W/verdict"; echo "$_v" ;;
+  "-t -f NAME,DEVICE connection show --active")
+      while IFS='|' read -r _n _t _d _i _m _p; do actv "$_n" && echo "$_n:$_d"; done < "$RUNGS" ;;
+  "-t -f NAME connection show --active")
+      while IFS='|' read -r _n _t _d _i _m _p; do actv "$_n" && echo "$_n"; done < "$RUNGS" ;;
+  "-t -f NAME connection show") cut -d'|' -f1 "$RUNGS"; echo lo; echo wt0 ;;
+  "-t -f NAME,TYPE,AUTOCONNECT connection show")
+      while IFS='|' read -r _n _t _d _i _m _p; do echo "$_n:$_t:$(rd "$W/auto/$_n")"; done < "$RUNGS"; echo lo:loopback:yes; echo wt0:wireguard:yes ;;
+  "-t -f DEVICE,TYPE,STATE device")
+      while IFS='|' read -r _n _t _d _i _m _p; do
+          case "$_t" in 802-3-ethernet) _dt=ethernet;; 802-11-wireless) _dt=wifi;; gsm) _dt=gsm;; *) continue;; esac
+          if [ "$(st "$_n")" = nocarrier ]; then _ds=unavailable; elif actv "$_n"; then _ds=connected; else _ds=disconnected; fi
+          echo "$_d:$_dt:$_ds"
+      done < "$RUNGS" ;;
+  "-t -f connection.type connection show "*) echo "connection.type:$(fld "${*#-t -f connection.type connection show }" 2)" ;;
+  "-t -f connection.interface-name connection show "*) echo "connection.interface-name:$(fld "${*#-t -f connection.interface-name connection show }" 3)" ;;
+  "-t -f 802-11-wireless.ssid connection show "*) echo "802-11-wireless.ssid:${*#-t -f 802-11-wireless.ssid connection show }" ;;
+  "-t -f connection.autoconnect-priority connection show "*) echo "connection.autoconnect-priority:$(fld "${*#-t -f connection.autoconnect-priority connection show }" 6)" ;;
+  "-t -f SSID device wifi list")
+      while IFS='|' read -r _n _t _d _i _m _p; do
+          [ "$_t" = 802-11-wireless ] && [ "$(st "$_n")" != nocarrier ] && echo "$_n"
+      done < "$RUNGS" ;;
+  "device wifi rescan") : ;;
+  "-t -f GENERAL.CONNECTION device show "*)
+      _dv="${*#-t -f GENERAL.CONNECTION device show }"
+      while IFS='|' read -r _n _t _d _i _m _p; do [ "$_d" = "$_dv" ] && actv "$_n" && { echo "GENERAL.CONNECTION:$_n"; break; }; done < "$RUNGS" ;;
+  "-g GENERAL.IP-IFACE device show "*)
+      _dv="${*#-g GENERAL.IP-IFACE device show }"
+      while IFS='|' read -r _n _t _d _i _m _p; do [ "$_d" = "$_dv" ] && { echo "$_i"; break; }; done < "$RUNGS" ;;
+  "-g gsm.apn connection show "*) : ;;
+  "-g connection.autoconnect connection show "*) rd "$W/auto/${*#-g connection.autoconnect connection show }" ;;
+  "-g connection.uuid connection show uuid "*) _u="${*#-g connection.uuid connection show uuid }"; _n=$(echo "${_u#uuid-}" | tr '_' ' ')
+      [ -n "$(fld "$_n" 2)" ] && echo "$_u" || exit 10 ;;
+  "-g connection.uuid connection show "*) _n="${*#-g connection.uuid connection show }"
+      [ -n "$(fld "$_n" 2)" ] && echo "uuid-$(echo "$_n" | tr ' ' '_')" || exit 10 ;;
+  "connection modify uuid "*" connection.autoconnect "*)
+      _x="${*#connection modify uuid }"; _u="${_x%% connection.autoconnect *}"; _v="${_x##* }"
+      _n=$(echo "${_u#uuid-}" | tr '_' ' ')
+      echo "$_v" > "$W/auto/$_n"; if [ "$_v" = yes ] && [ "${NM_EAGER:-1}" = 1 ]; then rm -f "$W/blk/$_n"; autoact "$_n"; fi ;;
+  "connection modify "*" connection.autoconnect "*)
+      _x="${*#connection modify }"; _n="${_x%% connection.autoconnect *}"; _v="${_x##* }"
+      echo "$_v" > "$W/auto/$_n"; if [ "$_v" = yes ] && [ "${NM_EAGER:-1}" = 1 ]; then rm -f "$W/blk/$_n"; autoact "$_n"; fi ;;
+  "connection modify "*) : ;;     # gsm.apn etc.
+  "connection up "*) up "${*#connection up }" || rc=$? ;;
+  "connection down "*) _n="${*#connection down }"; rm -f "$W/act/$_n"; : > "$W/blk/$_n" ;;
+  "device modify "*" ipv4.route-metric "*)
+      _x="${*#device modify }"; _dv="${_x%% ipv4.route-metric *}"; echo "${_x##* }" > "$W/met/$_dv" ;;
+  "device reapply "*) rm -f "$W/met/${*#device reapply }" ;;
+  "__settle") settle; refresh ;;
+  "__route") cat "$W/route.ifaces" ;;
+  *) : ;;
+esac
+case "$*" in "connection up "*|"connection down "*|"connection modify "*|"device modify "*|"device reapply "*) refresh ;; esac
+exit $rc
