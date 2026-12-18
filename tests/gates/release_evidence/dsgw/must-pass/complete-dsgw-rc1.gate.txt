@@ -1,4 +1,4 @@
-# must-pass: complete DSGW-210 evidence (Odoo #2176 B2)
+# must-pass fixture - complete DSGW-210 evidence (Odoo #2176 B2)
 release=BOSv1.6.3-rc1
 image=bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz
 image_sha256=6a7cac96431a3187a9867855c823dece496045bef509d6bacb506d84c9ece9c3
