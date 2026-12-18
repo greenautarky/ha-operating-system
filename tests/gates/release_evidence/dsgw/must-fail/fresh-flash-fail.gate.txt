@@ -1,0 +1,12 @@
+# EXPECT: dsgw_fresh_flash is 'FAIL
+release=BOSv1.6.3-rc1
+image=bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz
+image_sha256=6a7cac96431a3187a9867855c823dece496045bef509d6bacb506d84c9ece9c3
+onboarding=PASS 2026-12-18 testbewohner fixture
+ui_hand_test_thomas=SIGNED 2026-12-18 by fixture
+signoff_ahmad=SIGNED 2026-12-18 by fixture
+signoff_ramin=SIGNED 2026-12-18 by fixture
+dsgw_fresh_flash=FAIL 2026-12-18 stage 7
+dsgw_fresh_flash_last_step=12
+bundle_sha256=f5dbf50545bbc3e0d71caf4348f062596347c64f1c86ce8c04570a4c5754c426
+soak_dut3=PASS 2026-12-19 24h fixture bundle_sha256=f5dbf50545bbc3e0d71caf4348f062596347c64f1c86ce8c04570a4c5754c426
