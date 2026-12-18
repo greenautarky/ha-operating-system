@@ -242,6 +242,36 @@ else bad "complete evidence: rc=$rc"; sed 's/^/        /' "$T/cr.out"; fi
 run_cr "$T/o9" --release BOSv1.6.1-rc3 --evidence-dir "$EV"; rc=$?
 [[ $rc -ne 0 && ! -e "$T/o9" ]] && ok "rc2 evidence does not release rc3" || bad "rc3 released on rc2 evidence: rc=$rc"
 
+# --- --board (Odoo #2176 B3): the board picks the image, never "newest of any board" ---
+echo "== create-release.sh --board (mixed images directory, live script)"
+MIX="$T/mix"; mkdir -p "$MIX/images"
+cp "$IMG" "$MIX/images/$IMGNAME"                                   # iHost 18.4.1.6, older
+DIMG=bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz              # DSGW, newer version AND timestamp
+printf 'dsgw-fixture' > "$MIX/images/$DIMG"
+printf 'gaos_release_dsgw210: BOSv1.6.3-rc1  # fixture marker\n' > "$T/ver.yaml"
+run_mix() { local out="$1"; shift; GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$out" --evidence-dir "$EV" "$@" >"$T/cr.out" 2>&1; }
+picked() { sed -nE 's/^Release gate: [^ ]+ \/ ([^ ]+) <-.*/\1/p' "$T/cr.out" | head -n 1; }
+run_mix "$T/b1" --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$IMGNAME" ]] && ok "default board ihost: mixed dir -> the iHost image, not the newer DSGW one" \
+  || { bad "default board picked '$(picked)'"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b2" --board ihost --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$IMGNAME" ]] && ok "--board ihost: mixed dir -> the iHost image" || bad "--board ihost picked '$(picked)'"
+run_mix "$T/b3" --board dsgw210 --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$DIMG" ]] && ok "--board dsgw210: mixed dir -> the DSGW image" || { bad "--board dsgw210 picked '$(picked)'"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b4" --board dsgw210 --release BOSv1.6.3-rc2; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b4" ]] && grep -q 'is not the dsgw210 marker' "$T/cr.out" \
+  && ok "--board dsgw210 with a label that is not the DSGW marker -> refused" || { bad "dsgw wrong label: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b5" --board tinker --release BOSv1.6.3-rc1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b5" ]] && grep -q -- '--board must be ihost or dsgw210' "$T/cr.out" \
+  && ok "unknown board -> refused" || bad "unknown board: rc=$rc"
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$BUILD" --output-dir "$T/b6" --evidence-dir "$EV" --board dsgw210 --release BOSv1.6.3-rc1 >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b6" ]] && grep -q 'No bos_dsgw210-' "$T/cr.out" \
+  && ok "--board dsgw210 with only an iHost image -> refused, the iHost image is not used" || { bad "dsgw no image: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+printf 'release_line: "1.6"\n' > "$T/nomarker.yaml"
+GA_VERSION_YAML="$T/nomarker.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/b7" --evidence-dir "$EV" --board dsgw210 --release BOSv1.6.3-rc1 >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b7" ]] && grep -q 'has no gaos_release_dsgw210 marker' "$T/cr.out" \
+  && ok "--board dsgw210 and no DSGW marker -> refused" || bad "no marker: rc=$rc"
+
 echo
 echo "release-evidence gate selftest: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

@@ -24,6 +24,11 @@
 #                          Private on purpose: it holds names and dates.
 #                          The label's MAJOR.MINOR must equal version.yaml `release_line`
 #                          (refused otherwise; --override-gate does NOT bypass this).
+#   --board BOARD          ihost (default) or dsgw210. Only images of THAT board
+#                          (bos_<BOARD>-*.img.xz) are considered; another board's
+#                          newer image in the same directory is never packaged.
+#                          dsgw210: LABEL must equal version.yaml gaos_release_dsgw210
+#                          (the DSGW's own marker, Odoo #2176 B3). ihost: unchanged.
 #   --override-gate REASON Release anyway. REASON (>=15 chars) is written into
 #                          the release evidence file. There is no other bypass.
 #
@@ -62,6 +67,7 @@ OUTPUT_DIR="${OUTPUT_DIR:-releases}"
 RELEASE_LABEL=""
 EVIDENCE_DIR="${GA_RELEASE_EVIDENCE_DIR:-$HOME/release-evidence}"
 GATE_OVERRIDE=""
+BOARD="ihost"
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -73,6 +79,7 @@ while [[ $# -gt 0 ]]; do
     --release)        RELEASE_LABEL="$2"; shift 2 ;;
     --evidence-dir)   EVIDENCE_DIR="$2"; shift 2 ;;
     --override-gate)  GATE_OVERRIDE="$2"; shift 2 ;;
+    --board)          BOARD="$2"; shift 2 ;;
     *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
@@ -86,9 +93,16 @@ done
 . "${SCRIPT_DIR}/lib/os-version.sh"
 # shellcheck source=lib/sha-sidecar.sh
 . "${SCRIPT_DIR}/lib/sha-sidecar.sh"
-IMG_XZ="$(newest_bos_image "${BUILD_DIR}/images/"bos_*.img.xz || true)"
+# The board picks the image (Odoo #2176 B3): ga-builder keeps the images of BOTH
+# boards in one directory, and "newest of any board" could package a DSGW image
+# under an iHost label (or the reverse). Unknown board: refuse, never guess.
+case "$BOARD" in
+  ihost|dsgw210) ;;
+  *) echo "ERROR: --board must be ihost or dsgw210, got '${BOARD}'" >&2; exit 1 ;;
+esac
+IMG_XZ="$(newest_bos_image "${BUILD_DIR}/images/bos_${BOARD}-"*.img.xz || true)"
 if [[ -z "$IMG_XZ" ]]; then
-  echo "ERROR: No bos_*.img.xz found in ${BUILD_DIR}/images/" >&2
+  echo "ERROR: No bos_${BOARD}-*.img.xz found in ${BUILD_DIR}/images/ (--board ${BOARD}; images of another board are never used)" >&2
   exit 1
 fi
 
@@ -107,6 +121,19 @@ if ! LINE_OUT="$(ga_release_line_check "$RELEASE_LABEL")"; then
   echo "ERROR: ${RELEASE_LABEL} does not belong to this branch's release line - refusing (no override):" >&2
   printf '%s\n' "$LINE_OUT" >&2
   exit 1
+fi
+# A DSGW release carries the DSGW's own marker (ADR-0055 amendment, 1.6.3): the label
+# must be the one version.yaml bakes into that board, so an iHost label cannot package
+# a DSGW image. Read from the tree this script belongs to; no override.
+VERSION_YAML="${GA_VERSION_YAML:-${SCRIPT_DIR}/../version.yaml}"
+if [[ "$BOARD" == dsgw210 ]]; then
+  _marker="$(sed -nE 's/^gaos_release_dsgw210:[[:space:]]*([^#[:space:]]+).*/\1/p' "$VERSION_YAML" | head -n 1)"
+  if [[ -z "$_marker" ]]; then
+    echo "ERROR: version.yaml has no gaos_release_dsgw210 marker - refusing a dsgw210 release" >&2; exit 1
+  fi
+  if [[ "$_marker" != "$RELEASE_LABEL" ]]; then
+    echo "ERROR: --release ${RELEASE_LABEL} is not the dsgw210 marker in version.yaml (${_marker}) - refusing (no override)" >&2; exit 1
+  fi
 fi
 GATE_EVIDENCE="${EVIDENCE_DIR}/${RELEASE_LABEL}.gate.txt"
 echo "Release gate: ${RELEASE_LABEL} / $(basename "$IMG_XZ") <- ${GATE_EVIDENCE}"
