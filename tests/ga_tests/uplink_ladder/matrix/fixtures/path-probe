@@ -1,0 +1,18 @@
+#!/bin/sh
+# ga-uplink-path-probe stand-in: the verdict of the rung that owns the interface (world state).
+# lim1 answers the first attempt only (1 of N), dead none, full/lim3 all.
+W="$SIM_W/world"; RUNGS="$W/rungs"; n="${GA_UPLINK_PROBE_ATTEMPTS:-3}"
+for i in "$@"; do
+    r=""; while IFS='|' read -r _n _t _d _i _m _p; do
+        [ "$_i" = "$i" ] && [ -e "$W/act/$_n" ] && { r="$_n"; break; }
+    done < "$RUNGS"
+    echo "${GA_LADDER_NOW:-0} $i $n|${r:-none}" >> "$SIM_W/probe.log"
+    s=""; [ -n "$r" ] && read -r s < "$W/st/$r"
+    case "$s" in
+      full|lim3) o=$n ;; lim1) o=1 ;; dead) o=0 ;;
+      *) printf '{"iface":"%s","verdict":"no_route","ok":0,"of":0,"ms_median":null,"reason":"no default route via %s"}\n' "$i" "$i"; continue ;;
+    esac
+    if [ "$o" -eq 0 ]; then v=dead; elif [ "$o" -eq "$n" ]; then v=clean; else v=unclean; fi
+    printf '{"iface":"%s","verdict":"%s","ok":%s,"of":%s,"ms_median":null,"reason":"sim"}\n' "$i" "$v" "$o" "$n"
+done
+exit 0
