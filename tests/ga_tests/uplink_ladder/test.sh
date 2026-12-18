@@ -469,6 +469,12 @@ printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope li
 for t in 1000120 1000240 1000360; do mtk limited $t; done
 { [ ! -f "$WORK/parked/$LTE" ] && ! grep -q "connection down $LTE" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358: staying on '$LTE' (ppp0) - it passes 1/3 probes and 'Wired connection 1' has no usable score" "$WORK/logger.out"; } \
     && PASS "SW-2358-17 modem kept, decision logged with the reason" || FAIL "SW-2358-17" "parked=$(ls "$WORK/parked" 2>/dev/null) $(grep 2358 "$WORK/logger.out" | tail -2)"
+echo "--- SW-2358-22 N1 must-flag: the stay for an unscored spare is bounded (a healthy Ethernet is not ignored for ever) ---"
+reset_state; dsgw_env; rm -rf "$WORK/paths"; rm -f "$WORK"/pv.*; echo unclean > "$WORK/pv.ppp0"; : > "$WORK/logger.out"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720 1000840 1000960 1001080 1001200 1001320 1001440 1001560 1001680 1001800 1001920 1002040 1002160 1002280; do PATH="$WORK:$PATH" mtk limited $t; done
+{ grep -q "connection up Wired connection 1" "$WORK/nm.all" && grep -q "stay limit reached, trying 'Wired connection 1'" "$WORK/logger.out"; } \
+    && PASS "SW-2358-22 after 1800 s of stays the spare gets one verified switch, logged" || FAIL "SW-2358-22" "stays=$(grep -c 'staying on' "$WORK/logger.out") $(tr '\n' ';' < "$WORK/nm.all" | cut -c1-160)"
 echo "--- SW-2358-18 must-not-flag: a DEAD modem is still left for the unscored spare ---"
 reset_state; rm -rf "$WORK/paths"; rm -f "$WORK"/pv.*; echo dead > "$WORK/pv.ppp0"; : > "$WORK/nm.all"
 for t in 1000120 1000240 1000360; do mtk limited $t; done
