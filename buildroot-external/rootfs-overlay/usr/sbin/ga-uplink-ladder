@@ -605,7 +605,7 @@ unpark() {
 # could come up with a rung disabled by a decision taken before the reboot.
 unpark_all_on_boot() {
     [ -f "$BOOT_MARK" ] && return 0
-    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH" "$SCORE_D"
+    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH" "$SCORE_D" "$UNSCORED_REC"
     [ -d "$PARK_DIR" ] && for _f in "$PARK_DIR"/*; do
         [ -e "$_f" ] || continue
         unpark "$(basename "$_f")"
@@ -784,6 +784,8 @@ path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null
 # CANDIDATE is probed once per switch in check_switch (that is the case #2358 is about).
 SCORE_N=3
 SCORE_D="$STATE.scores.d"
+UNSCORED_REC="$STATE.unscoredstay"
+UNSCORED_STAY_S="${GA_UPLINK_UNSCORED_STAY_S:-1800}"
 SCORE_MAX_AGE_S="${GA_UPLINK_SCORE_MAX_AGE_S:-900}"
 no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
 save_prev_score() {   # $1 = previous profile, $2 = its interface
@@ -832,7 +834,19 @@ rung_stay() {   # $1 = rung we are on, $2 = rung we would go to, $3 = mode
         # An unscored spare is no reason to park a MODEM that still passes probes
         # (a Ethernet with carrier but no DHCP looks like a spare, DUT2 review F3).
         if [ "$_mode" = strike ] && is_modem_profile "$1" && cur_score "$1" "$_ci" 0 && [ "$_cok" -gt 0 ]; then
-            log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes and '$2' has no usable score ($_skip); not parking a working modem for an unprobed spare"
+            # bounded: after UNSCORED_STAY_S the spare gets ONE verified switch (a bad spare
+            # falls back and is barred; a healthy one, e.g. after a reboot wiped the scores,
+            # is no longer ignored for ever - DUT2 review N1)
+            _usince=""; _uname=""
+            read -r _usince _uname < "$UNSCORED_REC" 2>/dev/null || true
+            case "$_usince" in ''|*[!0-9]*) _usince="" ;; esac
+            if [ -z "$_usince" ] || [ "$_uname" != "$2" ]; then _usince=$NOW; echo "$NOW $2" > "$UNSCORED_REC"; fi
+            if [ $((NOW - _usince)) -ge "$UNSCORED_STAY_S" ]; then
+                rm -f "$UNSCORED_REC"
+                log warning "Odoo #2358: '$1' ($_ci) has passed only $_cok/$_cof probes for $((NOW - _usince))s and '$2' never got a score ($_skip) - stay limit reached, trying '$2' through the verified switch"
+                return 1
+            fi
+            log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes and '$2' has no usable score ($_skip); not parking a working modem for an unprobed spare (stay ends in $((UNSCORED_STAY_S - NOW + _usince))s)"
             return 0
         fi
         log warning "Odoo #2358 comparison skipped: $_skip - judging by NM alone"; return 1
@@ -1115,7 +1129,7 @@ main_body() {
                 rm -f "$SWITCH_REC"
             fi
         fi
-        [ -n "$_active" ] && rm -f "$(score_file "$_active")"   # a rung that works again has no stale "dead" score
+        [ -n "$_active" ] && rm -f "$(score_file "$_active")"; rm -f "$UNSCORED_REC"   # a rung that works again has no stale "dead" score
                 [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
         rm -f "$RET_PENDING"
