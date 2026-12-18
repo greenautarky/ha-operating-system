@@ -106,7 +106,7 @@ out="$(ga_release_gate_check "$T/old.gate.txt" BOSv1.6.0 "$IMG")"; rc=$?
 IMGD="$T/bos_dsgw210-18.4.1.6_dev_20261117100010.img.xz"; cp "$IMG" "$IMGD"
 strip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/dsgw.gate.txt"
 out="$(ga_release_gate_check "$T/dsgw.gate.txt" "$REL" "$IMGD")"; rc=$?
-[[ $rc -eq 0 ]] && ok "non-iHost image without vccio5 fields -> released (iHost only)" || bad "dsgw image refused: $out"
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "non-iHost image, board-less -> refused (was released before B2: fail-open)" || bad "dsgw image board-less: rc=$rc $out"
 for r in BOSv1.6.1 BOSv1.6.2-rc1 BOSv1.7.0 BOSv2.0.0; do
   line_for "$r"
   strip | sed "s/^release=.*/release=$r/" > "$T/v.gate.txt"
@@ -161,7 +161,7 @@ for r in BOSv1.6.1 BOSv1.6.1-rc5; do
 done
 astrip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/s.gate.txt"
 out="$(ga_release_gate_check "$T/s.gate.txt" "$AREL" "$IMGD")"; rc=$?
-[[ $rc -eq 0 ]] && ok "non-iHost $AREL without auto fields -> released (iHost only)" || bad "dsgw 1.6.2 refused: $out"
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "non-iHost $AREL, board-less -> refused (was released before B2: fail-open)" || bad "dsgw 1.6.2 board-less: rc=$rc $out"
 for r in BOSv1.6.2-rc1 BOSv1.6.2 BOSv1.6.10 BOSv1.7.0 BOSv2.0.0; do
   line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
