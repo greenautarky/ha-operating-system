@@ -221,7 +221,7 @@ ga_gate_dsgw_check() {
 ga_release_gate_check() {
 	local ev="$1" rel="$2" img="$3" board="${4:-}" bad=0 v rc actual k n=0 keys="$GA_GATE_REQUIRED_KEYS"
 	case "$board" in
-		"") ;;
+		"") case "$(basename -- "$img")" in bos_ihost-*) ;; bos_*) echo "  - '$(basename -- "$img")' is not an iHost image: name the board (create-release.sh --board), the board-less gate checks iHost evidence only"; return 1 ;; esac ;;
 		ihost)   case "$(basename -- "$img")" in bos_ihost-*) ;; *) echo "  - board ihost, but '$(basename -- "$img")' is not an iHost image (bos_ihost-*)"; return 1 ;; esac ;;
 		dsgw210) case "$(basename -- "$img")" in bos_dsgw210-*) ;; *) echo "  - board dsgw210, but '$(basename -- "$img")' is not a DSGW-210 image (bos_dsgw210-*)"; return 1 ;; esac
 		         keys="$GA_GATE_COMMON_KEYS" ;;

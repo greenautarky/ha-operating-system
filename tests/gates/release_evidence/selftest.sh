@@ -298,7 +298,10 @@ done
 [[ $n -ge 1 ]] || bad "no DSGW must-pass fixture (zero-coverage guard)"
 DOK="$HERE/dsgw/must-pass/complete-dsgw-rc1.gate.txt"
 out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF")"; rc=$?
-[[ $rc -ne 0 && "$out" == *"k31_reflash_verdict is missing"* ]] && ok "complete DSGW evidence WITHOUT the board -> iHost rules, refused (k31 keys)" || bad "dsgw evidence board-less: rc=$rc $out"
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "DSGW image WITHOUT the board -> refused (board-less = iHost only)" || bad "dsgw image board-less: rc=$rc $out"
+cat "$HERE/must-pass/complete-rc2.gate.txt" > "$T/dk31.txt"; sed -i "s/^image=.*/image=$(basename "$DIMGF")/; s/^image_sha256=.*/image_sha256=$DPINNED/; s/^release=.*/release=$DREL/" "$T/dk31.txt"
+out="$(ga_release_gate_check "$T/dk31.txt" "$DREL" "$DIMGF")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "DSGW image + complete K31 evidence, board-less -> refused (review finding 1)" || bad "dsgw k31 board-less: rc=$rc $out"
 out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF" ihost)"; rc=$?
 [[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "board ihost with a DSGW image -> refused" || bad "ihost board dsgw image: rc=$rc $out"
 out="$(ga_release_gate_check "$HERE/must-pass/complete-rc2.gate.txt" "$REL" "$IMG" dsgw210)"; rc=$?
