@@ -247,7 +247,7 @@ echo "== create-release.sh --board (mixed images directory, live script)"
 MIX="$T/mix"; mkdir -p "$MIX/images"
 cp "$IMG" "$MIX/images/$IMGNAME"                                   # iHost 18.4.1.6, older
 DIMG=bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz              # DSGW, newer version AND timestamp
-printf 'dsgw-fixture' > "$MIX/images/$DIMG"
+printf 'ga-release-gate-fixture-dsgw-v1' > "$MIX/images/$DIMG"
 printf 'gaos_release_dsgw210: BOSv1.6.3-rc1  # fixture marker\n' > "$T/ver.yaml"
 run_mix() { local out="$1"; shift; GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$out" --evidence-dir "$EV" "$@" >"$T/cr.out" 2>&1; }
 picked() { sed -nE 's/^Release gate: [^ ]+ \/ ([^ ]+) <-.*/\1/p' "$T/cr.out" | head -n 1; }
@@ -271,6 +271,54 @@ printf 'release_line: "1.6"\n' > "$T/nomarker.yaml"
 GA_VERSION_YAML="$T/nomarker.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/b7" --evidence-dir "$EV" --board dsgw210 --release BOSv1.6.3-rc1 >"$T/cr.out" 2>&1; rc=$?
 [[ $rc -ne 0 && ! -e "$T/b7" ]] && grep -q 'has no gaos_release_dsgw210 marker' "$T/cr.out" \
   && ok "--board dsgw210 and no DSGW marker -> refused" || bad "no marker: rc=$rc"
+
+# --- DSGW-210 gate (Odoo #2176 B2): its own keys, bound to its own image ---------------
+echo "== gate function, board dsgw210: must-fail fixtures (each refused for its OWN reason)"
+DIMGF="$T/dsgwimg/bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz"; mkdir -p "$T/dsgwimg"
+printf 'ga-release-gate-fixture-dsgw-v1' > "$DIMGF"
+DPINNED=6a7cac96431a3187a9867855c823dece496045bef509d6bacb506d84c9ece9c3
+[[ "$(sha256sum "$DIMGF" | cut -d' ' -f1)" == "$DPINNED" ]] || { echo "FAIL: DSGW fixture image hash drifted from the pinned constant" >&2; exit 1; }
+DREL=BOSv1.6.3-rc1
+n=0
+for f in "$HERE"/dsgw/must-fail/*.gate.txt; do
+  [[ -f "$f" ]] || continue; n=$((n + 1))
+  want="$(sed -n 's/^# EXPECT: //p' "$f" | head -n 1)"
+  out="$(ga_release_gate_check "$f" "$DREL" "$DIMGF" dsgw210)"; rc=$?
+  if [[ -z "$want" ]]; then bad "dsgw/$(basename "$f"): fixture has no '# EXPECT:' line"
+  elif [[ $rc -ne 0 && "$out" == *"$want"* ]]; then ok "dsgw/$(basename "$f") -> refused: $want"
+  else bad "dsgw/$(basename "$f"): rc=$rc, wanted refusal containing '$want', got: $out"; fi
+done
+[[ $n -ge 10 ]] || bad "only $n DSGW must-fail fixtures found (zero-coverage guard)"
+n=0
+for f in "$HERE"/dsgw/must-pass/*.gate.txt; do
+  [[ -f "$f" ]] || continue; n=$((n + 1))
+  out="$(ga_release_gate_check "$f" "$DREL" "$DIMGF" dsgw210)"; rc=$?
+  [[ $rc -eq 0 ]] && ok "dsgw/$(basename "$f") -> passes" || bad "dsgw/$(basename "$f") refused: $out"
+done
+[[ $n -ge 1 ]] || bad "no DSGW must-pass fixture (zero-coverage guard)"
+DOK="$HERE/dsgw/must-pass/complete-dsgw-rc1.gate.txt"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"k31_reflash_verdict is missing"* ]] && ok "complete DSGW evidence WITHOUT the board -> iHost rules, refused (k31 keys)" || bad "dsgw evidence board-less: rc=$rc $out"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF" ihost)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "board ihost with a DSGW image -> refused" || bad "ihost board dsgw image: rc=$rc $out"
+out="$(ga_release_gate_check "$HERE/must-pass/complete-rc2.gate.txt" "$REL" "$IMG" dsgw210)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not a DSGW-210 image"* ]] && ok "board dsgw210 with an iHost image -> refused" || bad "dsgw board ihost image: rc=$rc $out"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF" tinker)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"unknown board 'tinker'"* ]] && ok "unknown board -> refused" || bad "unknown board: rc=$rc $out"
+out="$(ga_release_gate_check "$HERE/must-pass/complete-rc2.gate.txt" "$REL" "$IMG" ihost)"; rc=$?
+[[ $rc -eq 0 ]] && ok "board ihost: complete iHost evidence still passes" || bad "ihost board complete refused: $out"
+
+echo "== create-release.sh --board dsgw210 end to end (live script, fake DSGW image)"
+cp "$DOK" "$EV/$DREL.gate.txt"; echo '{"bomFormat":"CycloneDX"}' > "$MIX/images/sbom-cyclonedx.json"   # a _prod_ image needs its SBOM (#772)
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/d1" --evidence-dir "$EV" --board dsgw210 --release "$DREL" >"$T/cr.out" 2>&1; rc=$?
+if [[ $rc -eq 0 && -f "$T/d1/bos_dsgw210-18.4.1.9_prod_20261218100000_release.tar.gz" ]] && grep -q 'gate evidence complete' "$T/cr.out"; then
+  ok "complete DSGW evidence -> create-release --board dsgw210 releases the DSGW image"
+else bad "dsgw e2e: rc=$rc"; sed 's/^/        /' "$T/cr.out"; fi
+cp "$HERE/dsgw/must-fail/k31-keys-only.gate.txt" "$EV/$DREL.gate.txt"
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/d2" --evidence-dir "$EV" --board dsgw210 --release "$DREL" >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/d2" ]] && grep -q 'dsgw_fresh_flash is missing' "$T/cr.out" \
+  && ok "K31 keys only -> create-release --board dsgw210 refuses and names the DSGW key" || { bad "dsgw k31-only e2e: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+rm -f "$EV/$DREL.gate.txt"
 
 # --- iHost golden transcript (Odoo #2176 B2): the board-aware gate must reproduce, byte for
 # byte, what the gate printed for every iHost fixture x label BEFORE the board existed.
