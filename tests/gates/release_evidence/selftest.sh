@@ -272,6 +272,15 @@ GA_VERSION_YAML="$T/nomarker.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$
 [[ $rc -ne 0 && ! -e "$T/b7" ]] && grep -q 'has no gaos_release_dsgw210 marker' "$T/cr.out" \
   && ok "--board dsgw210 and no DSGW marker -> refused" || bad "no marker: rc=$rc"
 
+# --- iHost golden transcript (Odoo #2176 B2): the board-aware gate must reproduce, byte for
+# byte, what the gate printed for every iHost fixture x label BEFORE the board existed.
+echo "== iHost golden transcript (golden-ihost.txt, recorded on the pre-board gate)"
+for b in "" ihost; do
+  if BOARD="$b" bash "$HERE/golden.sh" > "$T/golden.out" 2>"$T/golden.err" && cmp -s "$T/golden.out" "$HERE/golden-ihost.txt"; then
+    ok "gate transcript identical to golden-ihost.txt (board '${b:-<none>}', $(tail -n 1 "$T/golden.out"))"
+  else bad "gate transcript differs from golden-ihost.txt (board '${b:-<none>}')"; diff "$HERE/golden-ihost.txt" "$T/golden.out" | head -n 20 | sed 's/^/        /'; sed 's/^/        /' "$T/golden.err"; fi
+done
+
 echo
 echo "release-evidence gate selftest: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
