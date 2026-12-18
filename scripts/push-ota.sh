@@ -117,6 +117,7 @@ done
 [[ -z "$RAUCB" ]] && { echo "ERROR: --raucb required"; exit 1; }
 [[ ! -f "$RAUCB" ]] && { echo "ERROR: File not found: $RAUCB"; exit 1; }
 [[ -z "$MODE" ]] && { echo "ERROR: specify --server, --device <ip>, or --fleet"; exit 1; }
+[[ -z "${DELTA:-}" || "$MODE" == server ]] || { echo "ERROR: --delta works with --server only"; exit 1; }
 
 # Auto-detect version from bundle
 if [[ -z "$VERSION" ]]; then
@@ -173,13 +174,16 @@ bundle_board() {
 
 DELTA="${DELTA:-}"
 DELTA_ERR=""
+DELTA_STATUS="none"   # none | staged | failed - printed as the last line and exported to $GITHUB_OUTPUT
 # stage_delta — upload $DELTA next to the full bundle; false + DELTA_ERR on any problem
 stage_delta() {
-  local name dsha rsha tmp
+  local name dsha rsha tmp dboard
   name="$(basename "$DELTA")"
   [[ "$name" =~ ^haos_${BOARD}-${VERSION//./\\.}\.delta-from-BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?\.raucb$ ]] \
     || { DELTA_ERR="delta name '$name' is not haos_${BOARD}-${VERSION}.delta-from-<release>.raucb"; return 1; }
   [[ -f "$DELTA" ]] || { DELTA_ERR="delta file not found: $DELTA"; return 1; }
+  dboard="$(bundle_board "$DELTA" 2>/dev/null)" || { DELTA_ERR="cannot read the board from the delta's manifest"; return 1; }
+  [[ "$dboard" == "$BOARD" ]] || { DELTA_ERR="delta is for board '$dboard', the full bundle is for '$BOARD'"; return 1; }
   dsha="$(sha256sum "$DELTA" | awk '{print $1}')"
   tmp="$DEST_DIR/.$name.part"
   echo "  Uploading delta $name ($(du -h "$DELTA" | cut -f1))..."
@@ -187,14 +191,31 @@ stage_delta() {
   rsha="$($OTA_SSH "sha256sum '$tmp'" | awk '{print $1}')"
   [[ "$rsha" == "$dsha" ]] || { DELTA_ERR="delta sha mismatch on the server (local $dsha, remote ${rsha:-none})"; $OTA_SSH "rm -f '$tmp'"; return 1; }
   $OTA_SSH "printf '%s  %s\n' '$dsha' '$name' > '$tmp.sha256' && mv -f '$tmp' '$DEST_DIR/$name' && mv -f '$tmp.sha256' '$DEST_DIR/$name.sha256'" \
-    || { DELTA_ERR="could not move $name into place"; $OTA_SSH "rm -f '$tmp' '$tmp.sha256'"; return 1; }
+    || { DELTA_ERR="could not move $name into place"; $OTA_SSH "rm -f '$tmp' '$tmp.sha256' '$DEST_DIR/$name'"; return 1; }
   echo "  Delta staged: $DEST_DIR/$name (sha256 $dsha) ✓"
 }
 
-# delta_failed <reason> — the full bundle is staged and verified; the delta is not.
+# delta_failed <reason> - the full bundle is staged and verified; the delta is not.
+# EXIT POLICY (decided for the weekend package of 2026-12-18, Thomas can flip it):
+# a failed delta is LOUD but does not fail the run - the full bundle is the
+# release, the delta only saves bytes, and devices fall back to the full bundle
+# anyway. Loud = a WARNING on stderr, a ::warning:: annotation under GitHub
+# Actions, and DELTA_STATUS=failed on stdout / in $GITHUB_OUTPUT. Callers that
+# want a hard stop set PUSH_OTA_DELTA_STRICT=1: then the run ends with exit 4
+# (full bundle staged and verified, delta not) - a code no other path uses.
 delta_failed() {
+  DELTA_STATUS="failed"
   echo "  WARNING: DELTA NOT STAGED: $1 - the full bundle is staged and verified" >&2
-  # TODO(human): decide what push-ota returns here (see the PR discussion)
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || echo "::warning title=OTA DELTA NOT STAGED::$1 - the full bundle is staged and verified; devices install the full bundle" >&2
+}
+# delta_report - the machine-readable result, once, at the end of a server run
+delta_report() {
+  echo "DELTA_STATUS=$DELTA_STATUS"
+  [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "delta_status=$DELTA_STATUS" >> "$GITHUB_OUTPUT"
+  if [[ "$DELTA_STATUS" == failed && "${PUSH_OTA_DELTA_STRICT:-0}" == 1 ]]; then
+    echo "ERROR: PUSH_OTA_DELTA_STRICT=1 and the delta was not staged (the full bundle is staged and verified)" >&2
+    exit 4
+  fi
 }
 
 # --- Server mode: upload to the OTA server ---
@@ -289,7 +310,7 @@ if [[ "$MODE" == "server" ]]; then
   # because a device asks for the sidecar first. A failure removes only the
   # delta's own temporary files; the full bundle stays as staged.
   if [[ -n "$DELTA" ]]; then
-    stage_delta || delta_failed "$DELTA_ERR"
+    if stage_delta; then DELTA_STATUS="staged"; else delta_failed "$DELTA_ERR"; fi
   fi
 
   URL_SUBPATH="$VERSION"
@@ -298,6 +319,7 @@ if [[ "$MODE" == "server" ]]; then
   echo "  Public URL: https://$OTA_PUBLIC_HOST/releases/$URL_SUBPATH/$OTA_FILENAME"
   echo "  Sidecar:    https://$OTA_PUBLIC_HOST/releases/$URL_SUBPATH/$OTA_FILENAME.sha256"
   echo ""
+  delta_report
   if [[ -n "$GA_RELEASE" ]]; then
     echo "  Per-rc canary slot — NOT auto-pulled by Supervisor. Dispatch"
     echo "  ota-update {ga_release:'$GA_RELEASE', rauc_install_via_host_service:true}"
