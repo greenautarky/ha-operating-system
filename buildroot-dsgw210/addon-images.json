@@ -14,10 +14,10 @@
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
-      "version": "2.12.1-13",
+      "version": "2.14.4-1",
       "store_ahead": {
-        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
-        "until": "2026-12-18"
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 2.14.4-1 = Zigbee2MQTT 2.14.4 (herdsman 11.3.0, converters 26.139.0; adds the SONOFF TP-WGZBA definition), CANDIDATE for BOSv1.6.3, Odoo #2379 (WP1 of #2378); N68 review in greenautarky/Zigbee2MQTT#16. PREVIOUS 2.12.1-13 = TRVZB timer converter (Odoo #2121). Bench/dev bakes only: the field store keeps 2.12.1-12 until a store sync with Thomas' go.",
+        "until": "2027-01-15"
       }
     },
     "ga_manager": {
