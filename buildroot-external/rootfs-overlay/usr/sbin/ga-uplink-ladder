@@ -589,9 +589,14 @@ release_expired() {
             # Standing on the modem and the parked rung last scored worse than the modem
             # does now: do not hand the default route back to it (Odoo #2358).
             if [ "$BUILTIN_MODEM" = 1 ] && [ -n "${_ACTIVE_NOW:-}" ] && ! is_modem_profile "$_r" \
-               && is_modem_profile "$_ACTIVE_NOW" && [ ! -f "$SWITCH_REC" ] && rung_stay "$_ACTIVE_NOW" "$_r"; then
-                echo $((NOW + COOLDOWN_S)) > "$_f"
-                continue
+               && is_modem_profile "$_ACTIVE_NOW" && [ ! -f "$SWITCH_REC" ]; then
+                # While the modem is NM-full there is no reason to keep a healed Ethernet
+                # waiting: the base window is all it gets. Only a NOT-full modem is held
+                # on the score (that is the dead-Ethernet loop of DUT2).
+                if [ "$(cached_verdict)" != full ] && rung_stay "$_ACTIVE_NOW" "$_r" expiry; then
+                    echo $((NOW + MODEM_BACK_S)) > "$_f"
+                    continue
+                fi
             fi
             unpark "$_r"
             # Built-in modem board, standing on the modem: go BACK through the same
@@ -632,11 +637,11 @@ path_probe_tick() {
 # --- D1+D3: eth0 failover by path probe, route metric only ------------------
 # probe_now IFACE [ATTEMPTS] -> verdict; also refreshes that path in PATHS_DIR
 probe_now() {
-    _r=$(GA_UPLINK_PROBE_ATTEMPTS="${2:-3}" "$PATH_PROBE" "$1" 2>/dev/null | head -1)
-    [ -n "$_r" ] || _r="{\"iface\":\"$1\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
+    _pnr=$(GA_UPLINK_PROBE_ATTEMPTS="${2:-3}" "$PATH_PROBE" "$1" 2>/dev/null | head -1)
+    [ -n "$_pnr" ] || _pnr="{\"iface\":\"$1\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
     mkdir -p "$PATHS_DIR" 2>/dev/null
-    printf '%s\n' "$_r" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
-    printf '%s' "$_r" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
+    printf '%s\n' "$_pnr" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
+    printf '%s' "$_pnr" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
 }
 default_dev() { $IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
 has_default() { $IP_BIN -4 route show default dev "$1" 2>/dev/null | grep -q .; }
@@ -744,7 +749,7 @@ path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null
 # CANDIDATE is probed once per switch in check_switch (that is the case #2358 is about).
 SCORE_N=3
 SCORE_D="$STATE.scores.d"
-SCORE_MAX_AGE_S="${GA_UPLINK_SCORE_MAX_AGE_S:-1800}"
+SCORE_MAX_AGE_S="${GA_UPLINK_SCORE_MAX_AGE_S:-900}"
 no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
 save_prev_score() {   # $1 = previous profile, $2 = its interface
     rm -f "$PREVPATH"
@@ -762,29 +767,43 @@ save_prev_score() {   # $1 = previous profile, $2 = its interface
 # Last measured score of a rung we LEFT (profile -> "iface ok of at"), and the
 # decision "stay on the rung we are on rather than go to that one".
 score_file() { echo "$SCORE_D/$(park_key "$1")"; }
-# rc 0 = STAY on $1 (it passes strictly more probes than $2 did when we left it);
-# rc 1 = go. Always logs at warning with both scores or the reason it could not compare.
-rung_stay() {   # $1 = rung we are on, $2 = rung we would go to
-    if ! read -r _ti _tok _tof _tat < "$(score_file "$2")" 2>/dev/null; then
-        log warning "Odoo #2358 comparison skipped: no last score for '$2' - judging by NM alone"; return 1
+# The current rung's score into _cok/_cof. A cached path score is used only while fresh
+# AND measured with the same attempt count as the stored score (like for like, F6);
+# FRESH=1 always probes. rc 1 = a metered SIM with no usable cached score (never probed).
+cur_score() {   # $1 = rung we are on, $2 = interface, $3 = 1 to force a fresh probe
+    _cts=$(cat "$PATHS_DIR/$2.ts" 2>/dev/null || echo 0); case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
+    if [ "${3:-0}" = 1 ] || [ $((NOW - _cts)) -gt "$SCORE_MAX_AGE_S" ] || [ "$(path_of "$2")" != "$SCORE_N" ]; then
+        printf '%s' "$1" | grep -Eq "$METERED_RE" && return 1
+        probe_now "$2" "$SCORE_N" >/dev/null
     fi
-    case "$_tat" in ''|*[!0-9]*) _tat=0 ;; esac
-    if [ $((NOW - _tat)) -gt "$SCORE_MAX_AGE_S" ]; then
-        log warning "Odoo #2358 comparison skipped: last score of '$2' is $((NOW - _tat))s old (> ${SCORE_MAX_AGE_S}s) - trying it again"; return 1
+    _cok=$(path_ok "$2"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+    _cof=$(path_of "$2"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+    return 0
+}
+# rc 0 = STAY on $1, rc 1 = go to $2. Always logs at warning with both scores or the
+# reason it could not compare. MODE: expiry = a park window ended (fresh probe of the
+# rung we are on); strike = the rung we are on failed 3 checks.
+rung_stay() {   # $1 = rung we are on, $2 = rung we would go to, $3 = mode
+    _mode="${3:-strike}"; _have=1; _skip=""
+    if ! read -r _ti _tok _tof _tat < "$(score_file "$2")" 2>/dev/null; then
+        _have=0; _skip="no last score for '$2'"
+    else
+        case "$_tat" in ''|*[!0-9]*) _tat=0 ;; esac
+        [ $((NOW - _tat)) -le "$SCORE_MAX_AGE_S" ] || { _have=0; _skip="last score of '$2' is $((NOW - _tat))s old (> ${SCORE_MAX_AGE_S}s)"; }
     fi
     _ci=$(default_dev)
     [ -n "$_ci" ] || { log warning "Odoo #2358 comparison skipped: no default-route interface for '$1'"; return 1; }
-    # the rung we are on is measured by path_probe_tick anyway: use that while fresh,
-    # otherwise ONE probe (this runs once per cooldown / third strike, never per minute)
-    _cts=$(cat "$PATHS_DIR/$_ci.ts" 2>/dev/null || echo 0); case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
-    if [ $((NOW - _cts)) -gt "$SCORE_MAX_AGE_S" ]; then
-        if printf '%s' "$1" | grep -Eq "$METERED_RE"; then
-            log warning "Odoo #2358 comparison skipped: '$1' is metered and has no fresh path score"; return 1
+    if [ "$_have" = 0 ]; then
+        # An unscored spare is no reason to park a MODEM that still passes probes
+        # (a Ethernet with carrier but no DHCP looks like a spare, DUT2 review F3).
+        if [ "$_mode" = strike ] && is_modem_profile "$1" && cur_score "$1" "$_ci" 0 && [ "$_cok" -gt 0 ]; then
+            log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes and '$2' has no usable score ($_skip); not parking a working modem for an unprobed spare"
+            return 0
         fi
-        probe_now "$_ci" "$SCORE_N" >/dev/null
+        log warning "Odoo #2358 comparison skipped: $_skip - judging by NM alone"; return 1
     fi
-    _cok=$(path_ok "$_ci"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
-    _cof=$(path_of "$_ci"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+    FRESH=0; [ "$_mode" = expiry ] && FRESH=1
+    cur_score "$1" "$_ci" "$FRESH" || { log warning "Odoo #2358 comparison skipped: '$1' is metered and has no usable path score"; return 1; }
     if [ $((_cok * _tof)) -gt $((_tok * _cof)) ]; then
         log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes, '$2' ($_ti) scored only $_tok/$_tof when it was left $((NOW - _tat))s ago; not going back to it"
         return 0
@@ -1001,7 +1020,16 @@ main_body() {
     # a return switch (F5) is verified the same way, on every board
     [ -f "$RET_PENDING" ] && [ -f "$SWITCH_REC" ] && _had_switch=1
     [ -f "$SWITCH_REC" ] || rm -f "$RET_PENDING"
+    _rec_before=0; [ -f "$SWITCH_REC" ] && _rec_before=1
     release_expired
+    # a switch that release_expired just made (modem -> healed rung) is verified on the
+    # NEXT tick; running the strike path on the same tick would park the modem that
+    # still carries the device (DUT2 review F2)
+    if [ -f "$SWITCH_REC" ] && [ "$_rec_before" = 0 ]; then
+        path_probe_tick
+        write_status "switching" "$(cached_verdict)" 0
+        return 0
+    fi
     path_probe_tick
     if [ "$BUILTIN_MODEM" = 1 ]; then
         apply_apn
@@ -1096,7 +1124,7 @@ main_body() {
         write_status "${_active:-none}" "$_verdict" "$_strikes"
         return 0
     fi
-    if [ -n "$_active" ] && rung_stay "$_active" "$SPARE"; then
+    if [ -n "$_active" ] && rung_stay "$_active" "$SPARE" strike; then
         echo 0 > "$STATE"
         write_status "$_active" "$_verdict" 0
         return 0
