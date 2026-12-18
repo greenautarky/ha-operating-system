@@ -1298,6 +1298,11 @@ jobs:
       - name: push-ota.sh stages the board-specific bundle name
         run: ./tests/gates/push_ota_board/selftest.sh
 
+      # WP2 (ADR-0056, Odoo #2176): --delta stages next to the full bundle, and ANY delta
+      # failure leaves the full bundle byte-identical (real run against a fake server, 19 checks).
+      - name: push-ota.sh --delta never touches the full bundle
+        run: ./tests/gates/push_ota_delta/selftest.sh
+
       # From BOSv1.5.0-rc2 the OS version is 16.3.1.10 — the first two-digit
       # last field. Every helper here that orders OS versions or picks an image
       # by its version is fed 16.3.1.9/16.3.1.10, 16.3.1.10/16.3.2 and
