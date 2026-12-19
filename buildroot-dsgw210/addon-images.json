@@ -14,7 +14,11 @@
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
-      "version": "2.12.1-12"
+      "version": "2.12.1-12",
+      "hold": {
+        "reason": "2.14.4-1 is the BOSv1.6.3 candidate (Odoo #2379, decided by Thomas 2026-12-18); release/1.6.2 keeps its pinned version (Manager)",
+        "until": "2027-01-08"
+      }
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",

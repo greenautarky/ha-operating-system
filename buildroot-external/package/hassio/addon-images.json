@@ -26,6 +26,10 @@
       "store_ahead": {
         "reason": "2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
         "until": "2026-12-22"
+      },
+      "hold": {
+        "reason": "2.14.4-1 is the BOSv1.6.3 candidate (Odoo #2379, decided by Thomas 2026-12-18); release/1.6.2 keeps its pinned version (Manager)",
+        "until": "2027-01-08"
       }
     },
     "sonoff_dongle_flasher": {
