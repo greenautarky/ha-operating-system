@@ -823,6 +823,15 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: uplink ladder scenario matrix (real ladder, 6 h of simulated ticks per scenario, invariants I0-I9, mutants)
+        # Drives the REAL ga-uplink-ladder (only nmcli/ip/probe/mmcli/logger/clock are stubs) through a stateful
+        # world: iHost (Wi-Fi + dongle) and DSGW (Ethernet + built-in modem), every rung in full / limited 3/3 /
+        # limited 1/3 / dead / no carrier / no DHCP, with heals, deaths, flaps and reboots. Invariants I0-I9
+        # (tests/ga_tests/uplink_ladder/matrix/matrix.py), the healthy-device log/nmcli golden of release/1.6.2 (I3),
+        # and 12 mutants of the ladder that must each turn their own invariant red. Findings the current ladder is known to
+        # have are in matrix/known-findings.txt: green while exactly those, red on a new one or a fixed one (STALE).
+        # `sh tests/ga_tests/uplink_ladder/matrix.sh --full` runs the whole matrix (~200 scenarios).
+        run: sh tests/ga_tests/uplink_ladder/matrix.sh
       - name: Per-path uplink probe (Odoo #2201 D2) - live helper, stub transport, real 50-ga.conf
         run: sh tests/ga_tests/uplink_path_probe/selftest.sh
 

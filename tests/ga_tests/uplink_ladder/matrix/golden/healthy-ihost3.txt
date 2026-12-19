@@ -1,0 +1,132 @@
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f GENERAL.CONNECTION device show eth0
+00 nm  -t -f GENERAL.CONNECTION device show wlan0
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f CONNECTIVITY general status
+00 nm  -t -f NAME,DEVICE connection show --active
+00 log warning|path eth0 (Wired connection 1): unmeasured -> clean (sim)
+00 log warning|path wlan0 (home-wifi): unmeasured -> clean (sim)
+00 probe eth0 3 Wired connection 1
+00 probe wlan0 3 home-wifi
+00 probe eth0 1 Wired connection 1
+00 route eth
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f GENERAL.CONNECTION device show eth0
+01 nm  -t -f GENERAL.CONNECTION device show wlan0
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f CONNECTIVITY general status
+01 nm  -t -f NAME,DEVICE connection show --active
+01 probe eth0 1 Wired connection 1
+01 route eth
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f GENERAL.CONNECTION device show eth0
+02 nm  -t -f GENERAL.CONNECTION device show wlan0
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f CONNECTIVITY general status
+02 nm  -t -f NAME,DEVICE connection show --active
+02 probe eth0 1 Wired connection 1
+02 route eth
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f GENERAL.CONNECTION device show eth0
+03 nm  -t -f GENERAL.CONNECTION device show wlan0
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f CONNECTIVITY general status
+03 nm  -t -f NAME,DEVICE connection show --active
+03 probe eth0 1 Wired connection 1
+03 route eth
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f GENERAL.CONNECTION device show eth0
+04 nm  -t -f GENERAL.CONNECTION device show wlan0
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f CONNECTIVITY general status
+04 nm  -t -f NAME,DEVICE connection show --active
+04 probe eth0 1 Wired connection 1
+04 route eth
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f GENERAL.CONNECTION device show eth0
+05 nm  -t -f GENERAL.CONNECTION device show wlan0
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f CONNECTIVITY general status
+05 nm  -t -f NAME,DEVICE connection show --active
+05 probe wlan0 3 home-wifi
+05 probe eth0 1 Wired connection 1
+05 route eth
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f GENERAL.CONNECTION device show eth0
+06 nm  -t -f GENERAL.CONNECTION device show wlan0
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f CONNECTIVITY general status
+06 nm  -t -f NAME,DEVICE connection show --active
+06 probe eth0 1 Wired connection 1
+06 route eth
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f GENERAL.CONNECTION device show eth0
+07 nm  -t -f GENERAL.CONNECTION device show wlan0
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f CONNECTIVITY general status
+07 nm  -t -f NAME,DEVICE connection show --active
+07 probe eth0 1 Wired connection 1
+07 route eth
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f GENERAL.CONNECTION device show eth0
+08 nm  -t -f GENERAL.CONNECTION device show wlan0
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f CONNECTIVITY general status
+08 nm  -t -f NAME,DEVICE connection show --active
+08 probe eth0 1 Wired connection 1
+08 route eth
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f GENERAL.CONNECTION device show eth0
+09 nm  -t -f GENERAL.CONNECTION device show wlan0
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f CONNECTIVITY general status
+09 nm  -t -f NAME,DEVICE connection show --active
+09 probe eth0 1 Wired connection 1
+09 route eth
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f GENERAL.CONNECTION device show eth0
+10 nm  -t -f GENERAL.CONNECTION device show wlan0
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f CONNECTIVITY general status
+10 nm  -t -f NAME,DEVICE connection show --active
+10 probe wlan0 3 home-wifi
+10 probe eth0 1 Wired connection 1
+10 route eth
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f GENERAL.CONNECTION device show eth0
+11 nm  -t -f GENERAL.CONNECTION device show wlan0
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f CONNECTIVITY general status
+11 nm  -t -f NAME,DEVICE connection show --active
+11 probe eth0 1 Wired connection 1
+11 route eth
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f GENERAL.CONNECTION device show eth0
+12 nm  -t -f GENERAL.CONNECTION device show wlan0
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f CONNECTIVITY general status
+12 nm  -t -f NAME,DEVICE connection show --active
+12 probe eth0 1 Wired connection 1
+12 route eth
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f GENERAL.CONNECTION device show eth0
+13 nm  -t -f GENERAL.CONNECTION device show wlan0
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f CONNECTIVITY general status
+13 nm  -t -f NAME,DEVICE connection show --active
+13 probe eth0 1 Wired connection 1
+13 route eth
