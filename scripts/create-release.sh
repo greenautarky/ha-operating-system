@@ -137,7 +137,7 @@ if [[ "$BOARD" == dsgw210 ]]; then
 fi
 GATE_EVIDENCE="${EVIDENCE_DIR}/${RELEASE_LABEL}.gate.txt"
 echo "Release gate: ${RELEASE_LABEL} / $(basename "$IMG_XZ") <- ${GATE_EVIDENCE}"
-if GATE_OUT="$(ga_release_gate_check "$GATE_EVIDENCE" "$RELEASE_LABEL" "$IMG_XZ")"; then
+if GATE_OUT="$(ga_release_gate_check "$GATE_EVIDENCE" "$RELEASE_LABEL" "$IMG_XZ" "$BOARD")"; then
   echo "  gate evidence complete for the exact image sha256"
 else
   echo "ERROR: release gate REFUSES ${RELEASE_LABEL} (N65) - missing or invalid:" >&2
