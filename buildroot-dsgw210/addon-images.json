@@ -28,8 +28,8 @@
         "until": "2026-12-22"
       },
       "hold": {
-        "reason": "dev18 proves 0.277.14 alone (Odoo #1877, influx_freshness); 0.278.0 (#415) and 0.279.0 (#414) come after it, one proof at a time (Manager 2026-11-25).",
-        "until": "2026-12-22"
+        "reason": "DSGW-210 is not part of BOSv1.6.2. Its pin stays 0.277.14 until the DSGW-210 line decides its ga_manager; newer published versions (0.281.x to 0.288.x) are BOSv1.6.3 content, and the store carries 0.280.11 after the BOSv1.6.2 store step. Renewed 2026-12-20 (old reason: dev18 proves 0.277.14 alone, Manager 2026-11-25).",
+        "until": "2027-01-08"
       }
     },
     "ga_default_addon": {
@@ -44,8 +44,8 @@
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
       "version": "2.6.3",
       "hold": {
-        "reason": "2.6.4 (Odoo #1969: no build toolchain, no unused scikit-learn/joblib) is published but not proven: Nuitka/obfuscation check and runtime-module check #2192 pending, device proof pending. Pin stays 2.6.3 until both (Thomas/Manager 2026-11-23, BOSv1.6.1-rc3).",
-        "until": "2026-12-22"
+        "reason": "2.6.4 (Odoo #1969: no build toolchain, no unused scikit-learn/joblib) is published but not proven: Nuitka/obfuscation check and runtime-module check #2192 pending, device proof pending. Pin stays 2.6.3 until both (Thomas/Manager 2026-11-23, BOSv1.6.1-rc3). Renewed 2026-12-20: still unproven; its store sync vibe_addons #357 is still held as a draft (label hold:1.6.2).",
+        "until": "2027-01-08"
       }
     }
   }
