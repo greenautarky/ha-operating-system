@@ -15,6 +15,6 @@ ghcr.io_greenautarky_ga_ihosthardwarecontrol-armv7_1.2.3@sha256_b0af3ffd9cb73901
 ghcr.io_greenautarky_ga_influxdbv1-armv7_0.0.26@sha256_30e1961702ecfe74a5cda2bd94b50de0f76834ba4ff6b7bc20b12219bac41a6e.tar
 ghcr.io_greenautarky_ga_manager-armv7_0.288.0@sha256_755f8370204631c2d42026098e25ef678f501561b1e278065523c2d89ecee65a.tar
 ghcr.io_greenautarky_ga_mosquitto-armv7_7.2.8@sha256_dbebd6af3ab7ac7fdd6b0401582b687ccb10056aaba55e6525728d2b822f7710.tar
-ghcr.io_greenautarky_ga_zigbee2mqtt-armv7_2.12.1-13@sha256_0868a5e68e0b5534ed179b983f50f485be5c3f886140f22ef7a5f2b85189c11a.tar
+ghcr.io_greenautarky_ga_zigbee2mqtt-armv7_2.14.4-1@sha256_1d776dbd7a3ce84f002f7086eafa3ba13895763edc1b626f0d99a6d3b2e91c69.tar
 ghcr.io_greenautarky_home-assistant-armv7_2026.10.4.4@sha256_5b37fdc2c776fa5bb50fb79be0090a573035ff275a12e66277ca8eecdf80f186.tar
 lrwxrwxrwx 1 root root 16 Nov  6 16:45 host/bin/go -> ../lib/go/bin/go

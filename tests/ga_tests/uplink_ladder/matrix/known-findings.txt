@@ -1,0 +1,166 @@
+# Findings the scenario matrix PROVES on the current ladder (Odoo #2358 review, 2026-12-18/19). Format:  <scenario name | glob>  <invariant>  <finding>
+# The suite is green while a run shows exactly these, RED on any other invariant failure, and RED (STALE) when an exact-name entry no longer
+# reproduces - fix the ladder, delete the line. Do not add a line to make a red run green without a written reason in the finding text below.
+#
+# F-A  failover_tick (D1/D3: demote a dead Ethernet by route metric) watches ETH_IF=${GA_UPLINK_ETH_IF:-eth0}; the DSGW's Ethernet is end0
+#      (GA_ETH_IFACE in ga-board.conf, which the ladder sources but never reads), so on the DSGW the metric failover never runs (check A-1).
+#      With the interface set right (|ethiffix scenarios) a dead Ethernet is demoted within one tick and F-B disappears on the DSGW - but then
+#      a modem passing only 1/3 probes is never used ("no clean path to switch to"), I5.
+# F-B  trial loop: while a rung is dead (0/3) or has no DHCP and another rung carries internet, the ladder tries it again every ~12 min
+#      (modem boards: MODEM_BACK_S 600 + the tried bar; iHost: when the Wi-Fi return / the park window ends) and every trial costs the device
+#      its internet for a tick. The #2358 stay holds only while the parked rung's score is fresh (SCORE_MAX_AGE_S 900 s) and the parked rung
+#      cannot be re-measured (no route), so it ends after about two windows.
+# F-C  the modem is probed like any path: METERED_RE matches only the dongle's GA-<n>, so the modem profile 'DSGW-210 LTE' gets 3 probes
+#      every 600 s (path_probe_tick) - even as a standby route (NM keeps a route via ppp0 beside the Ethernet; I7a) and every 600 s while it
+#      carries the device (I7b), against 1800 s for the dongle.
+# F-D  failover_tick returns 0 ('decided') when the alternative path is not clean, so the rung logic never runs: Ethernet and Wi-Fi both dead
+#      behind one router and the dongle healthy = the device stays on the dead Ethernet for ever (I1/I5). iHost with Ethernet enabled.
+dsgw:prim=dead|prim@60=full|reboot@100|180t  I4  F-B
+dsgw:prim=dead|prim@60=full|reboot@100|180t  I7a  F-C
+dsgw:prim=dead|prim@60=full|reboot@100|180t  I7b  F-C
+dsgw:prim=dead|spare@40=dead,prim@80=full,spare@130=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=dead,prim@80=full,spare@130=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=dead,prim@80=full,spare@130=full|180t  I7b  F-C
+dsgw:prim=dead|spare@40=dead,spare@100=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=dead,spare@100=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=dead,spare@100=full|180t  I7b  F-C
+dsgw:prim=dead|spare@40=lim1,spare@100=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=lim1,spare@100=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=lim1,spare@100=full|180t  I7b  F-C
+dsgw:prim=dead|spare@40=lim3,spare@100=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=lim3,spare@100=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=lim3,spare@100=full|180t  I7b  F-C
+dsgw:prim=dead|spare@40=nocarrier,spare@100=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=nocarrier,spare@100=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=nocarrier,spare@100=full|180t  I7b  F-C
+dsgw:prim=dead|spare@40=nodhcp,spare@100=full|180t  I4  F-B
+dsgw:prim=dead|spare@40=nodhcp,spare@100=full|180t  I7a  F-C
+dsgw:prim=dead|spare@40=nodhcp,spare@100=full|180t  I7b  F-C
+dsgw:prim=dead,spare=dead|180t  I7a  F-C
+dsgw:prim=dead,spare=dead|reboot@50|180t  I7a  F-C
+dsgw:prim=dead,spare=full|180t  I4  F-B
+dsgw:prim=dead,spare=full|180t  I7a  F-C
+dsgw:prim=dead,spare=full|180t  I7b  F-C
+dsgw:prim=dead,spare=full|ethiffix|180t  I7b  F-C
+dsgw:prim=dead,spare=full|lazyNM|180t  I4  F-B
+dsgw:prim=dead,spare=full|lazyNM|180t  I7a  F-C
+dsgw:prim=dead,spare=full|lazyNM|180t  I7b  F-C
+dsgw:prim=dead,spare=full|reboot@50|180t  I4  F-B
+dsgw:prim=dead,spare=full|reboot@50|180t  I7a  F-C
+dsgw:prim=dead,spare=full|reboot@50|180t  I7b  F-C
+dsgw:prim=dead,spare=lim1|180t  I7a  F-C
+dsgw:prim=dead,spare=lim1|ethiffix|180t  I5  F-A
+dsgw:prim=dead,spare=lim1|ethiffix|180t  I7a  F-C
+dsgw:prim=dead,spare=lim1|lazyNM|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|lazyNM|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|lazyNM|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|prim@60=full|lazyNM|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|prim@60=full|lazyNM|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|reboot@50|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|reboot@50|180t  I7a  F-C
+dsgw:prim=full|prim@20=dead|reboot@28|180t  I4  F-B
+dsgw:prim=full|prim@20=dead|reboot@28|180t  I7a  F-C
+dsgw:prim=full|prim@20=dead|reboot@28|180t  I7b  F-C
+dsgw:prim=full|prim@30=dead,prim@60=full|reboot@40|180t  I4  F-B
+dsgw:prim=full|prim@30=dead,prim@60=full|reboot@40|180t  I7a  F-C
+dsgw:prim=full|prim@30=dead,prim@60=full|reboot@40|180t  I7b  F-C
+dsgw:prim=full,spare=dead|180t  I7a  F-C
+dsgw:prim=full,spare=full|180t  I7a  F-C
+dsgw:prim=full,spare=full|prim@40=dead,prim@100=full|ethiffix|180t  I7a  F-C
+dsgw:prim=full,spare=full|prim@40=dead,prim@100=full|ethiffix|180t  I7b  F-C
+dsgw:prim=full,spare=full|reboot@50|180t  I7a  F-C
+dsgw:prim=full,spare=lim1|180t  I7a  F-C
+dsgw:prim=full,spare=lim3|180t  I7a  F-C
+dsgw:prim=lim1,spare=dead|180t  I7a  F-C
+dsgw:prim=lim1,spare=full|180t  I7a  F-C
+dsgw:prim=lim1,spare=full|180t  I7b  F-C
+dsgw:prim=lim1,spare=full|reboot@50|180t  I7a  F-C
+dsgw:prim=lim1,spare=full|reboot@50|180t  I7b  F-C
+dsgw:prim=lim1,spare=lim1|180t  I7a  F-C
+dsgw:prim=lim1,spare=lim3|180t  I7a  F-C
+dsgw:prim=lim3,spare=dead|180t  I4  F-B
+dsgw:prim=lim3,spare=dead|180t  I7a  F-C
+dsgw:prim=lim3,spare=full|180t  I7a  F-C
+dsgw:prim=lim3,spare=full|180t  I7b  F-C
+dsgw:prim=lim3,spare=lim1|180t  I7a  F-C
+dsgw:prim=lim3,spare=lim3|180t  I7a  F-C
+dsgw:prim=lim3,spare=nodhcp|180t  I4  F-B
+dsgw:prim=nocarrier|spare@40=dead,spare@100=full|180t  I7b  F-C
+dsgw:prim=nocarrier|spare@40=lim1,spare@100=full|180t  I7b  F-C
+dsgw:prim=nocarrier|spare@40=lim3,spare@100=full|180t  I7b  F-C
+dsgw:prim=nocarrier|spare@40=nocarrier,spare@100=full|180t  I7b  F-C
+dsgw:prim=nocarrier|spare@40=nodhcp,spare@100=full|180t  I7b  F-C
+dsgw:prim=nocarrier,spare=full|180t  I7b  F-C
+dsgw:prim=nodhcp,spare=full|180t  I7b  F-C
+dsgw:spare=dead|prim@30=dead,prim@90=full|180t  I7a  F-C
+dsgw:spare=dead|prim@30=lim1,prim@90=full|180t  I7a  F-C
+dsgw:spare=dead|prim@30=lim3,prim@90=full|180t  I4  F-B
+dsgw:spare=dead|prim@30=lim3,prim@90=full|180t  I7a  F-C
+dsgw:spare=dead|prim@30=nocarrier,prim@90=full|180t  I7a  F-C
+dsgw:spare=dead|prim@30=nodhcp,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead|180t  I4  F-B
+dsgw:spare=full|prim@30=dead|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead|180t  I7b  F-C
+dsgw:spare=full|prim@30=dead,prim@90=full|180t  I4  F-B
+dsgw:spare=full|prim@30=dead,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead,prim@90=full|180t  I7b  F-C
+dsgw:spare=full|prim@30=lim1|180t  I7a  F-C
+dsgw:spare=full|prim@30=lim1|180t  I7b  F-C
+dsgw:spare=full|prim@30=lim1,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=lim1,prim@90=full|180t  I7b  F-C
+dsgw:spare=full|prim@30=lim3,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=lim3,prim@90=full|180t  I7b  F-C
+dsgw:spare=full|prim@30=nocarrier|180t  I7a  F-C
+dsgw:spare=full|prim@30=nocarrier|180t  I7b  F-C
+dsgw:spare=full|prim@30=nocarrier,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=nocarrier,prim@90=full|180t  I7b  F-C
+dsgw:spare=full|prim@30=nodhcp|180t  I7a  F-C
+dsgw:spare=full|prim@30=nodhcp|180t  I7b  F-C
+dsgw:spare=full|prim@30=nodhcp,prim@90=full|180t  I7a  F-C
+dsgw:spare=full|prim@30=nodhcp,prim@90=full|180t  I7b  F-C
+dsgw:spare=full|prim:dead/full every 2 ticks from 30|180t  I7a  F-C
+dsgw:spare=full|prim:dead/full every 5 ticks from 30|180t  I7a  F-C
+dsgw:spare=full|prim:dead/full every 5 ticks from 30|180t  I7b  F-C
+dsgw:spare=full|prim:nocarrier/full every 2 ticks from 30|180t  I7a  F-C
+dsgw:spare=full|prim:nocarrier/full every 5 ticks from 30|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=dead|180t  I4  F-B
+dsgw:spare=lim3|prim@30=dead|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=dead,prim@90=full|180t  I4  F-B
+dsgw:spare=lim3|prim@30=dead,prim@90=full|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=lim1|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=lim1,prim@90=full|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=lim3,prim@90=full|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=nocarrier|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=nocarrier,prim@90=full|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=nodhcp|180t  I7a  F-C
+dsgw:spare=lim3|prim@30=nodhcp,prim@90=full|180t  I7a  F-C
+ihost3:eth=dead,prim=dead,spare=full|180t  I1  F-D
+ihost3:eth=dead,prim=dead,spare=full|180t  I5  F-D
+ihost3:eth=dead,prim=dead,spare=lim3|180t  I1  F-D
+ihost3:eth=dead,prim=dead,spare=lim3|180t  I5  F-D
+ihost3:eth=dead,prim=nocarrier,spare=full|180t  I7b  F-C
+ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I1  F-D
+ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I5  F-D
+ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I1  F-D
+ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I5  F-D
+ihost3:eth=full,prim=nocarrier,spare=full|eth@30=dead,eth@90=full|180t  I7a  F-C
+ihost3:eth=full,prim=nocarrier,spare=full|eth@30=dead,eth@90=full|180t  I7b  F-C
+ihost3:eth=nodhcp,prim=dead,spare=lim3|180t  I4  F-B
+ihost:prim=dead|spare@40=lim3,spare@100=full|180t  I4  F-B
+ihost:prim=dead,spare=lim3|180t  I4  F-B
+ihost:prim=dead,spare=lim3|reboot@50|180t  I4  F-B
+ihost:prim=lim3,spare=dead|180t  I4  F-B
+ihost:prim=lim3,spare=nodhcp|180t  I4  F-B
+ihost:prim=nodhcp,spare=lim3|180t  I4  F-B
+ihost:prim=nodhcp,spare=lim3|reboot@50|180t  I4  F-B
+ihost:spare=dead|prim@30=lim3,prim@90=full|180t  I4  F-B
+ihost:spare=lim3|prim@30=dead|180t  I4  F-B
+ihost:spare=lim3|prim@30=dead,prim@90=full|180t  I4  F-B
+ihost:spare=lim3|prim@30=nodhcp|180t  I4  F-B
+ihost:spare=lim3|prim@30=nodhcp,prim@90=full|180t  I4  F-B
+A-1  A-1  F-A
+dsgw:|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I7a  F-C

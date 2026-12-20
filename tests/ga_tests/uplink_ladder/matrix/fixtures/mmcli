@@ -1,0 +1,7 @@
+#!/bin/sh
+# ModemManager stand-in: a registered modem unless the modem rung has no medium (no SIM: failed / sim-missing)
+W="$SIM_W/world"; s=""; read -r s < "$W/st/${SIM_MODEM:-none}" 2>/dev/null
+case "$*" in *signal-get*|*signal-setup*) exit 0 ;; esac
+[ -n "${SIM_MODEM:-}" ] || exit 1
+if [ "$s" = nocarrier ]; then printf 'modem.generic.state : failed\nmodem.generic.state-failed-reason : sim-missing\n'
+else printf 'modem.generic.state : registered\nmodem.generic.state-failed-reason : --\nmodem.3gpp.operator-name : TestNet\nmodem.generic.signal-quality.value : 64\n'; fi
