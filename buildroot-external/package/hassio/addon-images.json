@@ -2,19 +2,11 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.8",
-      "store_ahead": {
-        "reason": "7.2.8 = Mosquitto 2.1.4 security update (2.1.3: websocket frame handling, out-of-bounds access / potential RCE; MQTT#21), pinned for BOSv1.6.2 FINAL no. 5. The field store keeps 7.2.7 until the store sync (Manager).",
-        "until": "2026-12-22"
-      }
+      "version": "7.2.8"
     },
     "ga_ihosthardwarecontrol": {
       "image": "ghcr.io/greenautarky/ga_ihosthardwarecontrol-{arch}",
-      "version": "1.2.3",
-      "store_ahead": {
-        "reason": "1.2.3 = rebuild only, picks up cross-spawn 7.1.2 (fixable CRITICAL CVE-2026-137199, Odoo #2257); no behaviour change. The field store keeps 1.2.2 until the store sync.",
-        "until": "2026-12-22"
-      }
+      "version": "1.2.3"
     },
     "ga_influxdbv1": {
       "image": "ghcr.io/greenautarky/ga_influxdbv1-{arch}",
@@ -23,10 +15,6 @@
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
       "version": "2.12.1-13",
-      "store_ahead": {
-        "reason": "2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
-        "until": "2026-12-22"
-      },
       "hold": {
         "reason": "2.14.4-1 is the BOSv1.6.3 candidate (Odoo #2379, decided by Thomas 2026-12-18); release/1.6.2 keeps its pinned version (Manager)",
         "until": "2027-01-08"
@@ -39,10 +27,6 @@
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
       "version": "0.280.11",
-      "store_ahead": {
-        "reason": "0.280.11 = the 1.6.2 failover/self-heal stack (remote MQTT watchdog and rebuild, uplink.path, security cluster 1, installed mirror from the fleet-manager). The field store keeps 0.277.11 until 2026-12-18 (Manager 2026-11-23); the bench store carries 0.280.11.",
-        "until": "2026-12-22"
-      },
       "hold": {
         "reason": "1.6.2 FINAL = rc3 content; ga_manager 0.283.x is 1.6.3 content (owner decision, Thomas go 2026-12-09).",
         "until": "2026-12-22"
@@ -50,11 +34,7 @@
     },
     "ga_default_addon": {
       "image": "ghcr.io/greenautarky/ga_default_addon-{arch}",
-      "version": "2.4.0",
-      "store_ahead": {
-        "reason": "2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
-        "until": "2026-12-22"
-      }
+      "version": "2.4.0"
     },
     "ga_hmvapp_addon": {
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
