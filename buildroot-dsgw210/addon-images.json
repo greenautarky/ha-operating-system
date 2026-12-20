@@ -22,9 +22,9 @@
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.285.0",
+      "version": "0.288.0",
       "store_ahead": {
-        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.285.0 = 0.284.2 plus the GA frontend theme as desired state (ga_manager #449, ADR-0057: green bar #406C4D, a modes block so dark mode stays dark, white active tab; one Core restart on the first sweep; off switch theme.enabled=false; the tab fill needs ga-frontend-bundle >= 1.30.0 and is inert without it). PREVIOUS 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.288.0 = 0.285.0 plus three read-only health checks, reviewed 2026-12-18 against every version in between (N68): 0.286.0 system.emmc_health with a Storage card (ga_manager #457, Odoo #2275; iHost: not_applicable); 0.287.0 watchdog.actions and system.tmp checks plus the option link_repair.reboot_enabled, default true = unchanged behaviour, a marker file is written only when set false (ga_manager #458, Odoo #2112; inert until OS #1282/#1283 land, a missing file reads ok); 0.288.0 system.power and the real modem radio/roaming/network code for the DSGW (ga_manager #459, Odoo #2176; iHost: not_applicable). No breaking change, no migration, no security fix; published 2026-12-14, the store (vibe_addons) is NOT moved. PREVIOUS 0.285.0 = 0.284.2 plus the GA frontend theme as desired state (ga_manager #449, ADR-0057: green bar #406C4D, a modes block so dark mode stays dark, white active tab; one Core restart on the first sweep; off switch theme.enabled=false; the tab fill needs ga-frontend-bundle >= 1.30.0 and is inert without it). PREVIOUS 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
         "until": "2026-12-18"
       }
     },

@@ -23,7 +23,7 @@ gaos_release: BOSv1.6.3-rc2  # marker baked into /etc/ga-release at build. BOSv1
 # carries its OWN release marker). `gaos_release:` above is the iHost marker
 # (unchanged meaning). A non-iHost board reads `gaos_release_<board>:`; ga-ops'
 # bake pre-flight, ga_build.sh (/etc/ga-release) and GA-REL-03 all use that key.
-gaos_release_dsgw210: BOSv1.6.3-dev2  # marker. 1.6.3-dev2 = dev1 plus the DSGW work landed 15./16.12. (#1295 aarch64 delta decoder, #1296 KiBu branding, #1297 no NFS/rpcbind, #1298 watchdog 30 s, #1299 radio udev ID_PATH, #1300 Bluetooth off by default, #1301 HW tests, #1302 parity gate, #1303 hook decoder check, #1310 xz 5.8.5, #1311 #1304 security forward-port). Bench/staging only: base for the hand-made OS delta test dev20 -> dev2 on DUT2 (Odoo #2176).
+gaos_release_dsgw210: BOSv1.6.3-dev2  # marker. 1.6.3-dev2 = dev1 plus the DSGW work landed 15./16.12. (#1295 aarch64 delta decoder, #1296 KiBu branding, #1297 no NFS/rpcbind, #1298 watchdog 30 s, #1299 radio udev ID_PATH, #1300 Bluetooth off by default, #1301 HW tests, #1302 parity gate, #1303 hook decoder check, #1310 xz 5.8.5, #1311 #1304 security forward-port, ga_manager 0.288.0 on both boards). Bench/staging only: base for the hand-made OS delta test dev20 -> dev2 on DUT2 (Odoo #2176).
 
 components:
   # Tier-2 component repos — each publishes a .tar.gz OCI artifact at
