@@ -1,0 +1,8 @@
+# Sourced-ladder wrapper for `busybox sh`: ash runs its own `logger` applet in preference to anything on PATH,
+# so the stub is a shell FUNCTION here. The ladder file itself is sourced unmodified.
+logger() {
+    lvl=""; while [ $# -gt 1 ]; do case "$1" in -p) lvl="${2#daemon.}"; shift 2;; -t) shift 2;; *) break;; esac; done
+    echo "${GA_LADDER_NOW:-0}|$lvl|$*" >> "$SIM_W/log.txt"
+}
+_l="$1"; shift
+. "$_l"

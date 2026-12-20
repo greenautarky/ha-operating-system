@@ -1,0 +1,4 @@
+#!/bin/sh
+# logger -t TAG -p daemon.LEVEL MSG  ->  "<now>|LEVEL|MSG" (the audit trail the invariants read)
+lvl=""; while [ $# -gt 1 ]; do case "$1" in -p) lvl="${2#daemon.}"; shift 2;; -t) shift 2;; *) break;; esac; done
+echo "${GA_LADDER_NOW:-0}|$lvl|$*" >> "$SIM_W/log.txt"

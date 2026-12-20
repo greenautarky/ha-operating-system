@@ -1,0 +1,8 @@
+#!/bin/sh
+# `ip -4 route show default [dev X]` from the precomputed world route table (no forks)
+d=""
+while [ $# -gt 0 ]; do [ "$1" = dev ] && d="$2"; shift; done
+while read -r i; do
+    { [ -z "$d" ] || [ "$d" = "$i" ]; } && echo "default dev $i scope link"
+done < "$SIM_W/world/route.ifaces"
+exit 0
