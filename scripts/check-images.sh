@@ -69,8 +69,16 @@ else
     if grep -q '^BR2_PACKAGE_HASSIO_CHANNEL_BETA=y' "$_defconfig" 2>/dev/null; then _chan=beta
     elif grep -q '^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y' "$_defconfig" 2>/dev/null; then _chan=dev
     else _chan=stable; fi
+    # + the board's channel directory (Odoo #2176 B1b; one rule, board-channel-dir.sh)
+    _chdir=""
+    if [ -n "$_vbase" ] && [ -f "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" ]; then
+        if ! _chdir="$(sh "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" "$BOARD" "$_chan")"; then
+            echo "ERROR: board ${BOARD}: board-channel-dir.sh refuses channel ${_chan}" >&2; exit 1
+        fi
+        [ "$_chdir" = none ] && _chdir=""
+    fi
     if [ -n "$_vbase" ] && [ -r "$_defconfig" ]; then
-        STABLE_JSON_URL="${_vbase}${_chan}.json"
+        STABLE_JSON_URL="${_vbase}${_chdir}${_chan}.json"
     elif [ "$BOARD" = ihost ]; then
         STABLE_JSON_URL="$LEGACY_STABLE_URL"
         echo "NOTE: could not derive the ${BOARD} channel file (hassio.mk / defconfig) - falling back to ${LEGACY_STABLE_URL}" >&2
