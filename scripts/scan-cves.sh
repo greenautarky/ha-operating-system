@@ -730,7 +730,21 @@ if [[ "$SCAN_IMAGES" == "true" ]]; then
         BAKE_SRC="$CHANNEL"
       fi
     fi
-    VERSION_URL="${HASSIO_VERSION_URL:-${_mk_url}}${BAKE_SRC}.json"
+    # The board's channel directory (Odoo #2176 B1b): the DSGW-210 on stable reads line/1.6/dsgw210/.
+    # One rule, board-channel-dir.sh (patch 0138 calls it in hassio.mk). A refusal is a broken scan.
+    CH_DIR=""
+    if [[ "$CHANNEL" != "unknown" && "$BOARD" != ihost && ! -f "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" ]]; then
+      echo "  ERROR: board '${BOARD}' needs board-channel-dir.sh and this tree has none - cannot tell which file the bake reads"
+      SCAN_BROKEN=true
+    elif [[ "$CHANNEL" != "unknown" && -f "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" ]]; then
+      if CH_DIR="$(sh "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" "$BOARD" "$CHANNEL")"; then
+        [[ "$CH_DIR" == none ]] && CH_DIR=""
+      else
+        echo "  ERROR: board-channel-dir.sh refuses board '${BOARD}' channel '${CHANNEL}' - cannot tell which file the bake reads"
+        SCAN_BROKEN=true; CH_DIR=""
+      fi
+    fi
+    VERSION_URL="${HASSIO_VERSION_URL:-${_mk_url}}${CH_DIR}${BAKE_SRC}.json"
     echo "  Channel:  ${CHANNEL} (${VERSION_URL})"
     STABLE=""
     [[ "$CHANNEL" != "unknown" ]] && STABLE=$(curl -sf "$VERSION_URL" 2>/dev/null || true)

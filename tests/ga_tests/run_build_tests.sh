@@ -3114,8 +3114,28 @@ if [[ -n "$SRC" ]]; then
   # falling back to a guess — a guess is what created this.
   _HASSIO_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
   _VER_BASE="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$_HASSIO_MK" 2>/dev/null | head -1)"
+  # The board's channel directory below that URL (Odoo #2176 B1b): the DSGW-210 on channel stable
+  # reads and polls line/1.6/dsgw210/. Asked of the ONE rule (board-channel-dir.sh, called by patch
+  # 0138 in hassio.mk). A tree without the rule has no directory; a rule that refuses = XVER-00 FAIL.
+  _rbt_chdir=""
+  _rbt_chan_for_dir="stable"
+  grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_BETA=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="beta"
+  grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="dev"
+  _rbt_bcd="${_RBT_ROOT:-${SRC:-.}}/${GA_LAYER_DIR:-buildroot-external}/package/hassio/board-channel-dir.sh"
+  if [[ "$_RBT_BOARD" != ihost && -n "$_VER_BASE" && ! -f "$_rbt_bcd" ]]; then
+    _fail "XVER-00: board ${_RBT_BOARD} needs ${_rbt_bcd} (the board's channel directory) and it is missing"
+    _VER_BASE=""
+  elif [[ -f "$_rbt_bcd" && -n "$_VER_BASE" ]]; then
+    if _rbt_chdir="$(sh "$_rbt_bcd" "$_RBT_BOARD" "$_rbt_chan_for_dir" 2>&1)"; then
+      [[ "$_rbt_chdir" == none ]] && _rbt_chdir=""
+      _VER_BASE="${_VER_BASE}${_rbt_chdir}"
+    else
+      _fail "XVER-00: board-channel-dir.sh refuses board ${_RBT_BOARD} channel ${_rbt_chan_for_dir}: ${_rbt_chdir}"
+      _rbt_chdir=""; _VER_BASE=""
+    fi
+  fi
   if [[ -z "$_VER_BASE" ]]; then
-    _fail "XVER-00: cannot read HASSIO_VERSION_URL from hassio.mk — the version chain cannot be checked against the source the build actually uses"
+    _fail "XVER-00: cannot read HASSIO_VERSION_URL from hassio.mk (or the board's channel directory) — the version chain cannot be checked against the source the build actually uses"
     STABLE_JSON=""
   else
     _pass "XVER-00: version source derived from hassio.mk: ${_VER_BASE}"
@@ -3291,7 +3311,9 @@ if [[ -n "$SRC" ]]; then
   _GVU_PROBE_DIR="$(mktemp -d 2>/dev/null || echo "/tmp/gvu_probe_$$")"
   _GVU_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
   _GVU_URL="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$_GVU_MK" 2>/dev/null | head -1)"
-  if ! "${SRC}/scripts/probe-ga-version-url.sh" "$_GVU_MK" "$_GVU_PROBE_DIR" >/dev/null 2>"$_GVU_PROBE_DIR.err"; then
+  # + the board's channel directory (Odoo #2176 B1b; the same answer XVER-00 used)
+  [[ -n "$_GVU_URL" ]] && _GVU_URL="${_GVU_URL}${_rbt_chdir:-}"
+  if ! PROBE_BOARD="$_RBT_BOARD" PROBE_CHANNEL="${_rbt_chan_for_dir:-stable}" "${SRC}/scripts/probe-ga-version-url.sh" "$_GVU_MK" "$_GVU_PROBE_DIR" >/dev/null 2>"$_GVU_PROBE_DIR.err"; then
     _fail "XVER-09: hassio.mk's install recipe could not be evaluated: $(head -c 300 "$_GVU_PROBE_DIR.err")"
   elif [[ ! -f "$_GVU_PROBE_DIR/etc/ga-version-url" ]]; then
     _fail "XVER-09: hassio.mk installs no /etc/ga-version-url — a device would poll main whatever the image was baked from"
@@ -4062,6 +4084,8 @@ echo "--- Version URL (/etc/ga-version-url) ---"
 GVU_FILE="${TARGET}/etc/ga-version-url"
 GVU_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
 GVU_DECLARED="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$GVU_MK" 2>/dev/null | head -1)"
+# + the board's channel directory (Odoo #2176 B1b, board-channel-dir.sh via XVER-00)
+[[ -n "$GVU_DECLARED" ]] && GVU_DECLARED="${GVU_DECLARED}${_rbt_chdir:-}"
 if [[ -f "$GVU_FILE" ]]; then
   GVU_BAKED="$(cat "$GVU_FILE")"
   _pass "GVU-01: /etc/ga-version-url present in the rootfs: '$GVU_BAKED'"
