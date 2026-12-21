@@ -63,6 +63,12 @@ EOF
 }
 
 device_common() { cat <<'EOF'
+# every device-side script sources this FIRST: systemd starts them with an empty environment, so D must come from here
+D=${D:-/mnt/data/tmp/ladder2385}
+LADDER_BIN=${LADDER_BIN:-/usr/sbin/ga-uplink-ladder}
+SYSNET=${SYSNET:-/sys/class/net}
+RUNDIR=${RUNDIR:-/run}
+HISTD=${HISTD:-/mnt/data/ga-uplink.d}
 LOG=$D/events.log
 ev() { echo "$(date +%s) $*" >> "$LOG"; }
 wl_conn() { nmcli -t -f GENERAL.CONNECTION device show wlan0 2>/dev/null | cut -d: -f2-; }
@@ -75,7 +81,7 @@ device_sampler() { cat <<'EOF'
 . "$(dirname "$0")/common.sh"
 # one line / 20 s: the connection on wlan0 and eth0, the wlan0 path-probe stamp, the default routes, whether the block is up
 while :; do
-  echo "$(date +%s) wl=$(wl_conn | tr " " _) eth=$(nmcli -t -f GENERAL.CONNECTION device show eth0 2>/dev/null | cut -d: -f2- | tr " " _) pts=$(cat /run/ga-uplink-ladder.state.paths.d/wlan0.ts 2>/dev/null) route=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u | tr '\n' ',') block=$(nft list tables 2>/dev/null | grep -c ga_ladder_test)" >> "$D/sampler.log"
+  echo "$(date +%s) wl=$(wl_conn | tr " " _) eth=$(nmcli -t -f GENERAL.CONNECTION device show eth0 2>/dev/null | cut -d: -f2- | tr " " _) pts=$(cat $RUNDIR/ga-uplink-ladder.state.paths.d/wlan0.ts 2>/dev/null) route=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | sort -u | tr '\n' ',') block=$(nft list tables 2>/dev/null | grep -c ga_ladder_test)" >> "$D/sampler.log"
   sleep 20
 done
 EOF
@@ -105,6 +111,23 @@ if nmcli -g GENERAL.CONNECTION device show eth0 2>/dev/null | grep -q .; then nm
 # the ladder demotes at RUNTIME (device modify), so compare the RUNTIME route metric, not the profile with itself
 sleep 3; rm_after=$(ip -4 route show default dev eth0 2>/dev/null | sed -n 's/.*metric \([0-9]*\).*/\1/p' | head -1)
 [ "$rm_after" = "$(cat "$D/eth-route-metric.before" 2>/dev/null)" ] || { bad=1; ev "MISMATCH runtime eth0 route metric now='$rm_after'"; }
+# the ladder records the run created (park / tried) must not outlive it
+for d in "$RUNDIR/ga-uplink-parked" "$RUNDIR/ga-uplink-tried" "$HISTD/parked"; do
+  for f in "$d"/*; do [ -e "$f" ] || continue
+    grep -qxF "$f" "$D/ladder-state.before" 2>/dev/null || { rm -f "$f"; ev "CLEARED ladder record $f"; }
+  done
+done
+# the device must stand on the rung it stood on, with internet, mesh and SSH working - or the run says so
+ORIG=$(cat "$D/orig_wl" 2>/dev/null)
+if [ -z "$ORIG" ]; then bad=1; ev "MISMATCH no original rung recorded"; else
+  [ "$(wl_conn)" = "$ORIG" ] || { nmcli connection up "$ORIG" >/dev/null 2>&1; ev "ORIG_WL_UP requested '$ORIG'"; }
+  i=0; until [ "$(wl_conn)" = "$ORIG" ] && [ "$(nmcli networking connectivity check 2>/dev/null)" = full ]; do
+    i=$((i+1)); [ "$i" -gt 36 ] && break; sleep 5
+  done
+  [ "$(wl_conn)" = "$ORIG" ] && [ "$(nmcli networking connectivity 2>/dev/null)" = full ] && ev ORIG_RUNG_OK || { bad=1; ev "MISMATCH not back on '$ORIG' with full connectivity (now '$(wl_conn)')"; }
+  ip -4 addr show wt0 2>/dev/null | grep -q inet && ev MESH_IF_OK || { bad=1; ev "MISMATCH mesh interface wt0 has no address"; }
+  { ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null; } | grep -q ':22222 ' && ev SSH_LISTENING || { bad=1; ev "MISMATCH nothing listens on the device SSH port"; }
+fi
 journalctl -t ga-uplink-ladder --since "@$(cat "$D/start.ts" 2>/dev/null || echo 0)" -o short-unix --no-pager > "$D/ladder-journal.log" 2>&1
 nmcli -t -f NAME,DEVICE connection show --active | grep -v -E '^(lo|wt0):' > "$D/active.after" 2>&1
 if [ "$bad" = 0 ]; then ev RESTORE_OK; else ev RESTORE_MISMATCH; fi
@@ -121,12 +144,13 @@ nmcli -t -f UUID,NAME connection show | while IFS=: read -r u n; do
 done > "$D/profiles.before"
 nmcli -g ipv4.route-metric connection show "$ETHCON" > "$D/eth-metric.before" 2>/dev/null
 ip -4 route show default dev eth0 2>/dev/null | sed -n 's/.*metric \([0-9]*\).*/\1/p' | head -1 > "$D/eth-route-metric.before"
-ORIG_WL=$(wl_conn); [ -n "$ORIG_WL" ] || { ev ABORT "wlan0 has no connection at start"; sh "$D/cleanup.sh"; exit 1; }
+for d in "$RUNDIR/ga-uplink-parked" "$RUNDIR/ga-uplink-tried" "$HISTD/parked"; do for f in "$d"/*; do [ -e "$f" ] && echo "$f"; done; done > "$D/ladder-state.before"
+ORIG_WL=$(wl_conn); printf '%s\n' "$ORIG_WL" > "$D/orig_wl"; [ -n "$ORIG_WL" ] || { ev ABORT "wlan0 has no connection at start"; sh "$D/cleanup.sh"; exit 1; }
 ev ORIG_WL "$ORIG_WL"
-sha256sum /usr/sbin/ga-uplink-ladder > "$D/ladder.sha"
-sh -c "$(grep -m1 '^METERED_RE=' /usr/sbin/ga-uplink-ladder); echo \"\$METERED_RE\"" > "$D/metered_re" 2>/dev/null
+sha256sum "$LADDER_BIN" > "$D/ladder.sha"
+sh -c "$(grep -m1 '^METERED_RE=' "$LADDER_BIN"); echo \"\$METERED_RE\"" > "$D/metered_re" 2>/dev/null
 # --- preconditions: abort (and clean up) rather than test the wrong thing
-car=$(cat /sys/class/net/eth0/carrier 2>/dev/null || echo 0)
+car=$(cat "$SYSNET/eth0/carrier" 2>/dev/null || echo 0)
 if [ "$CABLE" = in ] && [ "$car" != 1 ]; then ev ABORT "cable declared in but eth0 has no carrier"; sh "$D/cleanup.sh"; exit 1; fi
 if [ "$CABLE" = out ] && [ "$car" = 1 ]; then ev ABORT "cable declared out but eth0 has carrier"; sh "$D/cleanup.sh"; exit 1; fi
 systemctl is-active ga-uplink-ladder.timer >/dev/null 2>&1 || { ev ABORT "ga-uplink-ladder.timer is not active"; sh "$D/cleanup.sh"; exit 1; }
@@ -216,7 +240,7 @@ analyze() {
     if [ "$got" = unproven ]; then U "F-D: the dongle came up without a ladder SWITCH line"
     elif [ "$EXPECT" = fixed ]; then [ "$got" = switched ] && P "F-D: Ethernet and Wi-Fi dead, the ladder brought the dongle up" || F "F-D: the device stayed on the dead cable for $SWITCH_WAIT_MIN min ($(grep -c 'no clean path' "$jr" 2>/dev/null) 'no clean path' log lines)"
     else [ "$got" = stayed ] && P "F-D reproduces on the old ladder: no switch to the dongle in $SWITCH_WAIT_MIN min" || F "F-D did NOT reproduce on the old ladder (expect=old)"; fi
-    U "F-E not tested in this run (needs the cable OUT: run again with GA_BENCH_CABLE=out)"
+    echo "  INFO  F-E and F-F are settled by the cable-OUT run (GA_BENCH_CABLE=out), not by this one"
   else
     # F-E
     if has RETURNED_FROM_DONGLE; then got=returned; elif has NO_RETURN_FROM_DONGLE; then got=stayed; else got=none; fi
@@ -224,10 +248,16 @@ analyze() {
     elif [ "$got" = none ]; then U "F-E: the device never reached the dongle (NO_SWITCH_TO_DONGLE) - nothing to return from"
     elif [ "$EXPECT" = fixed ]; then [ "$got" = returned ] && P "F-E: Ethernet armed without cable, Wi-Fi healed: the device returned from the dongle" || F "F-E: still on the dongle $RETURN_WAIT_MIN min after the Wi-Fi healed"
     else [ "$got" = stayed ] && P "F-E reproduces on the old ladder: no return in $RETURN_WAIT_MIN min" || F "F-E did NOT reproduce on the old ladder (expect=old)"; fi
-    U "F-D not tested in this run (needs the cable IN: run again with GA_BENCH_CABLE=in)"
+    echo "  INFO  F-D is settled by the cable-IN run (GA_BENCH_CABLE=in), not by this one"
   fi
+  # the ladder under test must be the one the verdicts assume: METERED_RE read from the installed script
+  mre=$(cat "$dir/metered_re" 2>/dev/null)
+  if [ -z "$mre" ]; then U "the installed METERED_RE could not be read: which ladder was tested is unknown"
+  elif [ "$EXPECT" = fixed ]; then case "$mre" in *openstick-auto*) P "installed ladder matches the real dongle profile (METERED_RE=$mre)" ;; *) F "installed ladder does not know openstick-auto (METERED_RE=$mre): this is not the fixed ladder" ;; esac
+  else case "$mre" in *openstick-auto*) F "expect=old but the installed ladder already knows openstick-auto (METERED_RE=$mre)" ;; *) P "installed ladder is the old one (METERED_RE=$mre)" ;; esac; fi
   # F-F: distinct wlan0 probe stamps while the dongle carries, in ONE continuous window
-  if [ -s "$sm" ]; then
+  if [ "$cable" = in ]; then :
+  elif [ -s "$sm" ]; then
     n=$(awk '$2=="wl=openstick-auto" { for (i=3;i<=NF;i++) if ($i ~ /^pts=/) { v=substr($i,5); if (v!="" && v!=last) { n++; last=v } } } END{print n+0}' "$sm")
     secs=$(awk '$2=="wl=openstick-auto"{c++} END{print c*20}' "$sm")
     if [ "${secs:-0}" -lt 1800 ]; then U "F-F: the dongle carried the device only ${secs:-0}s (< 30 min): no cadence can be read"
@@ -241,9 +271,10 @@ analyze() {
   else U "F-F: no sampler.log"; fi
   # the restore is part of the test
   grep -q ' RESTORE_OK' "$ev" && P "cleanup: every profile's autoconnect/priority and the Ethernet route metric are back as before" || F "cleanup: RESTORE_OK not recorded ($(grep -E ' (RESTORE_MISMATCH|CLEANUP_DONE)' "$ev" | tr '\n' ' '))"
-  tail -1 "$sm" 2>/dev/null | grep -q 'block=0' && P "cleanup: the nft block is gone (last sample)" || F "cleanup: the last sample still shows the block"
+  if [ -s "$sm" ]; then tail -1 "$sm" | grep -q 'block=0' && P "cleanup: the nft block is gone (last sample)" || F "cleanup: the last sample still shows the block"; fi
   echo "== $pass passed, $fail failed, $unproven unproven"
-  [ "$fail" = 0 ]
+  [ "$fail" = 0 ] || return 1
+  [ "$unproven" = 0 ] || return 3
 }
 
 selftest() {
@@ -259,20 +290,100 @@ selftest() {
   # fixed ladder: metered cadence (stamp step 1800 s, 150 samples = 3000 s) + switched + returned + restored  -> green
   mk g1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp g1 150 1800; LASTN="fixed ladder, F-E returned, F-F metered: must be green"; EXPECT=fixed expect 0 analyze "$s/g1"
   # build-7 ladder run with expect=fixed: no return, 600 s cadence -> RED on F-E and F-F
-  mk r1 out ETH_ARMED SWITCHED_TO_DONGLE NO_RETURN_FROM_DONGLE $ok $cl; samp r1 150 600; LASTN="build-7 ladder judged as fixed: must be red"; EXPECT=fixed expect 1 analyze "$s/r1"
+  mk r1 out ETH_ARMED SWITCHED_TO_DONGLE NO_RETURN_FROM_DONGLE $ok $cl; samp r1 150 600; echo '^GA-[0-9]+$' > "$s/r1/metered_re"; LASTN="build-7 ladder judged as fixed: must be red"; EXPECT=fixed expect 1 analyze "$s/r1"
   # the same data judged as expect=old -> green (the finding reproduces)
   LASTN="same data, expect=old: findings reproduce, green"; EXPECT=old expect 0 analyze "$s/r1"
   # sampler whose pts= field is unreadable / has a connection name in front: must be red, never vacuously green
   mk r5 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp r5 150 1800; sed -i 's/ pts=[0-9]*/ pts=/' "$s/r5/sampler.log"; LASTN="no probe stamps readable: must be red"; EXPECT=fixed expect 1 analyze "$s/r5"
   mk g5 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp g5 150 1800; sed -i 's/ eth= / eth=Wired_connection_1 /' "$s/g5/sampler.log"; LASTN="eth name in the sampler line: still green"; EXPECT=fixed expect 0 analyze "$s/g5"
-  mk r6 out ETH_ARMED SWITCH_NOT_IN_JOURNAL $ok $cl; samp r6 150 1800; LASTN="dongle without ladder SWITCH line: unproven, not green-by-accident (rc 0 but U)"; EXPECT=fixed expect 0 analyze "$s/r6"
+  mk r6 out ETH_ARMED SWITCH_NOT_IN_JOURNAL $ok $cl; samp r6 150 1800; LASTN="dongle without ladder SWITCH line: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/r6"
+  mk m1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp m1 150 1800; echo '^GA-[0-9]+$' > "$s/m1/metered_re"; LASTN="all good but the OLD METERED_RE installed, expect=fixed: must be red"; EXPECT=fixed expect 1 analyze "$s/m1"
+  mk m2 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp m2 150 1800; : > "$s/m2/metered_re"; LASTN="installed METERED_RE unreadable: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/m2"
+  mk u1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp u1 20 1800; LASTN="dongle carried 400 s only: F-F unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/u1"
+  mk u2 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; LASTN="no sampler.log at all: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/u2"
   # F-D
   mk g2 in SWITCHED_TO_DONGLE $ok $cl; samp g2 20 1800; LASTN="F-D fixed: switched, must be green"; EXPECT=fixed expect 0 analyze "$s/g2"
   mk r2 in NO_SWITCH_TO_DONGLE $ok $cl; samp r2 20 1800; LASTN="F-D old: stayed, must be red when fixed is expected"; EXPECT=fixed expect 1 analyze "$s/r2"
   # restore failure must fail the run; an abort is rc 2
   mk r3 out SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE RESTORE_MISMATCH $cl; samp r3 150 1800; LASTN="restore mismatch: must be red"; EXPECT=fixed expect 1 analyze "$s/r3"
   mk r4 out "ABORT cable declared out but eth0 has carrier"; LASTN="abort: rc 2"; EXPECT=fixed expect 2 analyze "$s/r4"
+  devtest || rc=1
   return $rc
+}
+
+# The device-side scripts really run: under an EMPTY environment (what systemd gives them), in dash, against a fake root and fake
+# nmcli / nft / date / sleep. Proves D is defined by common.sh alone, the runner reaches DONE, and the cleanup brings the original
+# Wi-Fi back, clears the ladder records the run created and verifies connectivity / mesh / SSH before it says RESTORE_OK.
+devtest() {
+  command -v dash >/dev/null 2>&1 || { echo "  devtest FAIL: dash not installed (the device shell is busybox ash; dash is the stand-in)"; return 1; }
+  local r="${GA_BENCH_OUT:-./bench-2385-out}/devtest" bin ok=0
+  r=$(realpath -m "$r"); rm -rf "$r"; bin="$r/bin"; mkdir -p "$bin" "$r/d" "$r/run/ga-uplink-parked" "$r/sys/eth0" "$r/hist/parked" "$r/st"
+  echo 0 > "$r/sys/eth0/carrier"; echo home-wifi > "$r/st/wl"; echo 0 > "$r/st/clock"
+  printf '%s\n' "METERED_RE=\"\${GA_UPLINK_METERED_RE:-^(GA-[0-9]+|openstick-auto)\$}\"" > "$r/ladder"
+  cat > "$bin/nmcli" <<'FAKE'
+#!/bin/sh
+S=$ST
+case "$*" in
+  "-t -f UUID,NAME connection show") printf 'u1:home-wifi\nu2:Wired connection 1\nu3:openstick-auto\n' ;;
+  "-g connection.autoconnect connection show uuid "*) cat "$S/ac.$6" 2>/dev/null || echo yes ;;
+  "-g connection.autoconnect-priority connection show uuid "*) echo 0 ;;
+  "connection modify uuid "*) echo "$6" > "$S/ac.$4" ;;
+  "connection modify Wired connection 1 connection.autoconnect yes") echo yes > "$S/ac.u2.armed"; echo yes > "$S/ac.u2" ;;
+  "-g ipv4.route-metric connection show Wired connection 1") echo -1 ;;
+  "-t -f NAME connection show") printf 'home-wifi\nWired connection 1\nopenstick-auto\n' ;;
+  "-t -f GENERAL.CONNECTION device show wlan0") echo "GENERAL.CONNECTION:$(cat "$S/wl")" ;;
+  "-t -f GENERAL.CONNECTION device show eth0") echo "GENERAL.CONNECTION:" ;;
+  "-g GENERAL.CONNECTION device show eth0") : ;;
+  "connection up "*) echo "$3" > "$S/wl" ;;
+  "networking connectivity check"|"networking connectivity") echo full ;;
+  "-t -f NAME,DEVICE connection show --active") echo "$(cat "$S/wl"):wlan0" ;;
+  *) : ;;
+esac
+FAKE
+  cat > "$bin/nft" <<'FAKE'
+#!/bin/sh
+case "$1 $2" in "-f -") cat > /dev/null; : > "$ST/blk" ;; "delete table") [ -e "$ST/blk" ] && : > "$ST/healed"; rm -f "$ST/blk" ;; "list table") [ -e "$ST/blk" ] ;; "list tables") [ -e "$ST/blk" ] && echo "table inet ga_ladder_test" ;; esac
+exit 0
+FAKE
+  # the fake clock: every `date` call is 20 s later; `sleep` does not wait, but it is what makes the world change
+  cat > "$bin/date" <<'FAKE'
+#!/bin/sh
+n=$(cat "$ST/clock"); n=$((n+20)); echo $n > "$ST/clock"; case "$*" in +%s) echo $((1800000000+n)) ;; *) /bin/date "$@" ;; esac
+FAKE
+  cat > "$bin/sleep" <<'FAKE'
+#!/bin/sh
+if [ -e "$ST/blk" ]; then echo openstick-auto > "$ST/wl"; : > "$ST/ladder-made-record"; echo x > "$RUNDIR/ga-uplink-parked/home-wifi"; elif [ -e "$ST/healed" ] && [ "$(cat "$ST/wl")" = openstick-auto ] && [ -n "$HEALER" ]; then echo home-wifi > "$ST/wl"; fi
+exit 0
+FAKE
+  printf '#!/bin/sh\necho "1 ga-uplink-ladder: SWITCH seq=1 from=home-wifi to=openstick-auto reason=x"\n' > "$bin/journalctl"
+  printf '#!/bin/sh\ncase "$*" in "-4 route show dev wlan0 scope link") echo "198.51.100.0/24 dev wlan0 scope link" ;; "-4 addr show wt0") echo "    inet 100.64.0.2/16" ;; esac\nexit 0\n' > "$bin/ip"
+  printf '#!/bin/sh\necho "LISTEN 0 128 0.0.0.0:22222 0.0.0.0:*"\n' > "$bin/ss"
+  printf '#!/bin/sh\nexit 0\n' > "$bin/systemctl"; cp "$bin/systemctl" "$bin/systemd-run"
+  chmod +x "$bin"/*
+  local saveD="$D" saveC="${CABLE:-out}"; D="$r/d"; CABLE=out
+  device_common > "$D/common.sh"; device_sampler > "$D/sampler.sh"; device_cleanup > "$D/cleanup.sh"; device_runner > "$D/runner.sh"; device_env > "$D/env.sh"
+  # env.sh's own D line must not be what saves the day: remove it to prove common.sh alone defines it
+  sed -i '/^D=/d' "$D/env.sh"
+  local E="env -i PATH=$bin:/usr/bin:/bin HEALER= ST=$r/st RUNDIR=$r/run SYSNET=$r/sys HISTD=$r/hist LADDER_BIN=$r/ladder D=$r/d"
+  [ "$(env -i dash -c ". $D/common.sh; echo \$D")" = /mnt/data/tmp/ladder2385 ] && echo "  devtest ok   common.sh alone defines D for an empty environment" || { echo "  devtest FAIL common.sh does not define D"; ok=1; }
+  mkdir -p "$r/hist/parked"; : > "$r/hist/parked/preexisting"
+  ${E/HEALER=/HEALER=1} dash "$D/runner.sh" > "$r/runner.out" 2>&1; local rrc=$?
+  for w in START ETH_ARMED BLOCK_ON SWITCHED_TO_DONGLE BLOCK_OFF RETURNED_FROM_DONGLE ORIG_RUNG_OK MESH_IF_OK SSH_LISTENING RESTORE_OK DONE; do
+    grep -q " $w" "$D/events.log" 2>/dev/null || { echo "  devtest FAIL runner under env -i: no $w (rc=$rrc) $(head -2 "$r/runner.out" | tr '\n' ' ')"; ok=1; }
+  done
+  [ ! -e "$r/run/ga-uplink-parked/home-wifi" ] && [ -e "$r/hist/parked/preexisting" ] && echo "  devtest ok   ladder record created by the run cleared, the pre-existing one kept" || { echo "  devtest FAIL ladder records not restored correctly"; ok=1; }
+  [ "$(cat "$r/st/ac.u2" 2>/dev/null)" = yes ] || true
+  # cleanup alone, device left on the dongle with the block still up: it must bring the original Wi-Fi back and say so
+  echo openstick-auto > "$r/st/wl"; : > "$r/st/blk"; rm -f "$r/st/healed"; : > "$D/events.log"
+  $E dash "$D/cleanup.sh" > "$r/cleanup.out" 2>&1
+  grep -q ' ORIG_WL_UP' "$D/events.log" && grep -q ' RESTORE_OK' "$D/events.log" && [ "$(cat "$r/st/wl")" = home-wifi ] && [ ! -e "$r/st/blk" ] && echo "  devtest ok   cleanup alone: block removed, original Wi-Fi brought back, RESTORE_OK" || { echo "  devtest FAIL cleanup alone ($(tr '\n' ' ' < "$D/events.log" | cut -c1-300))"; ok=1; }
+  # a device that cannot be brought back must NOT report RESTORE_OK
+  echo openstick-auto > "$r/st/wl"; : > "$D/events.log"
+  sed 's|"connection up "\*) echo "\$3" > "\$S/wl" ;;|"connection up "*) : ;;|' "$bin/nmcli" > "$bin/nmcli.new" && mv "$bin/nmcli.new" "$bin/nmcli"; chmod +x "$bin/nmcli"
+  $E dash "$D/cleanup.sh" > /dev/null 2>&1
+  grep -q ' RESTORE_MISMATCH' "$D/events.log" && ! grep -q ' RESTORE_OK' "$D/events.log" && echo "  devtest ok   device stuck on the dongle: RESTORE_MISMATCH, never RESTORE_OK" || { echo "  devtest FAIL stuck device reported success ($(tr '\n' ' ' < "$D/events.log" | cut -c1-300))"; ok=1; }
+  D="$saveD"; CABLE="$saveC"
+  return $ok
 }
 
 collect() {

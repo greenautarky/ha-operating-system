@@ -723,6 +723,18 @@ for t in 1000120 1000240 1000360 1000480 1000600 1000720 1000840 1000960; do tic
 grep -q "connection up openstick-auto" "$WORK/nm.all" && PASS "FO-04g F-D demoted branch: eth0 demoted, then the Wi-Fi dies too: the dongle is brought up" || FAIL "FO-04g F-D (demoted branch stays for ever)" "$(grep -c . "$WORK/nm.all") nm lines"
 printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; rm -rf "$WORK/tried"
 
+# must-not-flag for the demoted branch: the fallback IS clean (Ethernet dead, Wi-Fi fine) - no hand-over, the rung logic must not run
+# (kills the mutant "the demoted branch always hands over": NM says limited, so a rung logic that ran would strike, park and switch)
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720; do tick limited "$WORK/fo3-profiles" $t; done
+nodown && [ "$(parked_count)" = 0 ] && ! grep -q "connection up" "$WORK/nm.all" && grep -q '"strikes":0' "$WORK/status.json" \
+  && PASS "FO-04h F-D must-not-flag (demoted branch): eth0 demoted, Wi-Fi CLEAN: no hand-over in 6 ticks (nothing parked, down or brought up)" \
+  || FAIL "FO-04h" "$(grep -v '^-t -f\|^-g' "$WORK/nm.all" | tr '\n' ';' | cut -c1-300)"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; rm -rf "$WORK/tried"
+
 # the fallback that carries the device is re-probed every 300 s - but a METERED SIM path keeps its 1800 s cadence (a dead cable that stays
 # demoted for hours must not turn the dongle into a probe every 5 minutes; found by the matrix once F-D could reach this branch)
 for _c in home-wifi openstick-auto; do
@@ -930,6 +942,13 @@ ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"
 for k in 0 1 2 3; do NM_PRIO="$WORK/fg-prio" NM_SCAN="$WORK/scan-inst" run full full "$WORK/fg-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
 [ "$(grep -c 'connection up inst-wifi' "$WORK/nm.all")" = 1 ] && PASS "RET-MEDIUM-04 F-G: customer Wi-Fi out of range, install Wi-Fi in range: the lower one is returned to" || FAIL "RET-MEDIUM-04 F-G" "$(tr '\n' ';' < "$WORK/nm.all")"
 [ "$(grep -c 'connection up cust-wifi' "$WORK/nm.all")" = 0 ] && PASS "RET-MEDIUM-05 must-not-flag: the out-of-range customer Wi-Fi is never brought up" || FAIL "RET-MEDIUM-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+# exactly ONE radio rescan per tick, however many Wi-Fi candidates outrank the active rung (kills "rescan per candidate" and "no rescan")
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; : > "$WORK/nm.log"
+NM_PRIO="$WORK/fg-prio" NM_SCAN="$WORK/scan-inst" run full full "$WORK/fg-rungs" $((T+5000)); cat "$WORK/nm.log" >> "$WORK/nm.all"
+[ "$(rescans)" = 1 ] && PASS "RET-MEDIUM-06 two Wi-Fi candidates outrank the dongle: exactly one rescan in the tick" || FAIL "RET-MEDIUM-06 rescans per tick" "$(rescans)"
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"; : > "$WORK/nm.log"
+NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/ret-rungs" $((T+5000))
+[ "$(rescans)" = 0 ] && PASS "RET-MEDIUM-07 on the best Wi-Fi: no rescan at all" || FAIL "RET-MEDIUM-07" "$(rescans)"
 printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
 
 # ── RET-STATE: the device sequence (Odoo #2228, K10 2026-12-09) ─────────────────
