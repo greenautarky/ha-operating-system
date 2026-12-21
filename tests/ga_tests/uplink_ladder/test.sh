@@ -713,6 +713,16 @@ fo_reset; pv eth0 dead; pv wlan0 clean; for t in 1000000 1000120 1000240; do fot
 demoted && nodown && [ "$(parked_count)" = 0 ] && PASS "FO-04c F-D must-not-flag: eth0 dead + clean Wi-Fi is still a pure metric demotion (nothing parked, nothing down)" || FAIL "FO-04c" "$(tr '\n' ';' < "$WORK/nm.all")"
 printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"
 
+# F-D, second route: Ethernet already DEMOTED (clean Wi-Fi), then the router behind both dies
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+pv wlan0 dead; printf '{"iface":"wlan0","verdict":"dead"}\n' > "$WORK/paths/wlan0.json"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720 1000840 1000960; do tick limited "$WORK/fo3-profiles" $t; done   # the dead cable is itself a candidate first: it is tried, fails verification, is barred
+grep -q "connection up openstick-auto" "$WORK/nm.all" && PASS "FO-04g F-D demoted branch: eth0 demoted, then the Wi-Fi dies too: the dongle is brought up" || FAIL "FO-04g F-D (demoted branch stays for ever)" "$(grep -c . "$WORK/nm.all") nm lines"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; rm -rf "$WORK/tried"
+
 # the fallback that carries the device is re-probed every 300 s - but a METERED SIM path keeps its 1800 s cadence (a dead cable that stays
 # demoted for hours must not turn the dongle into a probe every 5 minutes; found by the matrix once F-D could reach this branch)
 for _c in home-wifi openstick-auto; do
