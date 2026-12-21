@@ -867,6 +867,30 @@ ret_reset; for k in 0 1 2 3 4 5 6 7; do
 [ "$(eth_ups)" = 0 ] && PASS "RET-ETH a flapping cable is not returned to" || FAIL "RET-ETH flap" "switched"
 printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'home-wifi:wlan0\n' > "$WORK/active"
 
+# Odoo #2385 F-E / F-G: the medium is part of the CANDIDATE test. return_check used to rank first and check only the winner:
+# an Ethernet profile armed by the fm (autoconnect yes) with no cable, or an out-of-range customer Wi-Fi, won the ranking, failed its
+# medium check, and shadowed a healed lower-ranked Wi-Fi for ever (the device stayed on the SIM dongle).
+echo "--- RET-MEDIUM: an unusable top candidate must not shadow a usable lower one (F-E, F-G) ---"
+printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+printf 'wired:0\nsite-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+for k in 0 1 2 3; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/eth-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(ret_ups)" = 1 ] && PASS "RET-MEDIUM-01 F-E: Ethernet armed but NO cable, healed Wi-Fi in range: the device returns to the Wi-Fi" || FAIL "RET-MEDIUM-01 F-E (stays on the dongle)" "$(tr '\n' ';' < "$WORK/nm.all")"
+ret_reset; printf '1\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/eth-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(eth_ups)" = 1 ] && [ "$(ret_ups)" = 0 ] && PASS "RET-MEDIUM-02 must-not-flag: Ethernet armed WITH a cable still wins over the Wi-Fi" || FAIL "RET-MEDIUM-02" "eth=$(eth_ups) wifi=$(ret_ups)"
+ret_reset; printf '0\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3 4; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-nosite" run full full "$WORK/eth-rungs" $((T+k*400)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(eth_ups)" = 0 ] && [ "$(ret_ups)" = 0 ] && PASS "RET-MEDIUM-03 must-not-flag: no cable and no Wi-Fi in range: nothing is switched to" || FAIL "RET-MEDIUM-03" "eth=$(eth_ups) wifi=$(ret_ups)"
+# F-G: customer Wi-Fi (priority 10) out of range, install Wi-Fi (priority -10) in range and healthy, on the dongle (-20)
+printf 'cust-wifi:802-11-wireless:yes\ninst-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fg-rungs"
+printf 'cust-wifi:10\ninst-wifi:-10\nopenstick-auto:-20\n' > "$WORK/fg-prio"; printf 'inst-wifi\n' > "$WORK/scan-inst"
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3; do NM_PRIO="$WORK/fg-prio" NM_SCAN="$WORK/scan-inst" run full full "$WORK/fg-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(grep -c 'connection up inst-wifi' "$WORK/nm.all")" = 1 ] && PASS "RET-MEDIUM-04 F-G: customer Wi-Fi out of range, install Wi-Fi in range: the lower one is returned to" || FAIL "RET-MEDIUM-04 F-G" "$(tr '\n' ';' < "$WORK/nm.all")"
+[ "$(grep -c 'connection up cust-wifi' "$WORK/nm.all")" = 0 ] && PASS "RET-MEDIUM-05 must-not-flag: the out-of-range customer Wi-Fi is never brought up" || FAIL "RET-MEDIUM-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+
 # ── RET-STATE: the device sequence (Odoo #2228, K10 2026-12-09) ─────────────────
 # RET-01..10 start every case from a CLEAN state dir. On a device the return
 # follows a real FAILOVER, and the failover leaves $STATE.switch behind; on an

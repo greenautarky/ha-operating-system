@@ -917,9 +917,12 @@ return_check() {
     read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
     if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
     _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
-    # candidates: another Wi-Fi profile ranked above the active one, allowed to
-    # autoconnect, neither parked nor recently tried. Highest priority first.
-    _best=""; _bp=""
+    # candidates: another Wi-Fi or Ethernet profile ranked above the active one, allowed to
+    # autoconnect, neither parked nor recently tried, AND whose medium is there (a cable with
+    # carrier / an SSID in a fresh scan). The medium is part of the candidate test: ranking
+    # first and checking only the winner let an armed Ethernet profile with no cable shadow a
+    # healed Wi-Fi for ever (Odoo #2385, F-E). Highest priority first.
+    _best=""; _bp=""; _rs=0; _skipped=""
     $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
     while IFS=: read -r _n _t _a; do
         [ "$_n" = "$_act" ] && continue
@@ -932,14 +935,19 @@ return_check() {
         fi
         if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
         [ "$_pp" -gt "$_ap" ] || continue
-        if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
+        [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ] || continue
+        if [ "$_t" = 802-3-ethernet ]; then
+            eth_has_carrier "$_n" || { _skipped="$_skipped '$_n' (no carrier)"; continue; }
+        else
+            # the scan cache goes stale: ask the radio once (no data cost), then require the SSID
+            [ "$_rs" = 1 ] || { rescan_wait; _rs=1; }
+            wifi_in_range "$_n" || { _skipped="$_skipped '$_n' (not in range)"; continue; }
+        fi
+        _best="$_n"; _bp="$_pp"
     done < "$STATE.ret-list"
     rm -f "$STATE.ret-list"
-    [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
-    # the scan cache goes stale: ask the radio (no data cost), then require the SSID
-    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
-    if ! $_have "$_best"; then
-        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
+    if [ -z "$_best" ]; then
+        [ -f "$RET_SEEN" ] && log notice "return: no higher-ranked rung is usable any more${_skipped:+ -$_skipped} - stability count reset"
         rm -f "$RET_SEEN"; return 1
     fi
     read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }
