@@ -3122,7 +3122,10 @@ if [[ -n "$SRC" ]]; then
   grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_BETA=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="beta"
   grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="dev"
   _rbt_bcd="${_RBT_ROOT:-${SRC:-.}}/${GA_LAYER_DIR:-buildroot-external}/package/hassio/board-channel-dir.sh"
-  if [[ -f "$_rbt_bcd" && -n "$_VER_BASE" ]]; then
+  if [[ "$_RBT_BOARD" != ihost && -n "$_VER_BASE" && ! -f "$_rbt_bcd" ]]; then
+    _fail "XVER-00: board ${_RBT_BOARD} needs ${_rbt_bcd} (the board's channel directory) and it is missing"
+    _VER_BASE=""
+  elif [[ -f "$_rbt_bcd" && -n "$_VER_BASE" ]]; then
     if _rbt_chdir="$(sh "$_rbt_bcd" "$_RBT_BOARD" "$_rbt_chan_for_dir" 2>&1)"; then
       [[ "$_rbt_chdir" == none ]] && _rbt_chdir=""
       _VER_BASE="${_VER_BASE}${_rbt_chdir}"

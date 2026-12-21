@@ -71,6 +71,9 @@ else
     else _chan=stable; fi
     # + the board's channel directory (Odoo #2176 B1b; one rule, board-channel-dir.sh)
     _chdir=""
+    if [ -n "$_vbase" ] && [ "$BOARD" != ihost ] && [ ! -f "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" ]; then
+        echo "ERROR: board ${BOARD}: board-channel-dir.sh missing - cannot tell which channel file the bake reads" >&2; exit 1
+    fi
     if [ -n "$_vbase" ] && [ -f "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" ]; then
         if ! _chdir="$(sh "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" "$BOARD" "$_chan")"; then
             echo "ERROR: board ${BOARD}: board-channel-dir.sh refuses channel ${_chan}" >&2; exit 1

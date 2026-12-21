@@ -107,6 +107,8 @@ qstrip = \$(strip \$(subst ",,\$(1)))
 define generic-package
 endef
 include $mk/hassio.mk
+cfg:
+	\$(file >$mk/cfg.$1.$2,\$(HASSIO_CONFIGURE_CMDS))
 show:
 	@echo "BAKE_URL=\$(HASSIO_DEVICE_URL)\$(HASSIO_BAKE_FILE).json"
 	@echo "DEVICE_URL=\$(HASSIO_DEVICE_URL)\$(HASSIO_VERSION_CHANNEL).json"
@@ -120,6 +122,13 @@ bexpect() { # board channel release bake device etc
   echo "$out" | sed 's/"//g' | grep -qxF "BAKE_URL=$L$4.json" && ok || bad "$1/$2/$3: bake url, want $L$4.json, got: $(echo "$out" | grep BAKE_URL)"
   echo "$out" | sed 's/"//g' | grep -qxF "DEVICE_URL=$L$5.json" && ok || bad "$1/$2/$3: device url, want $L$5.json, got: $(echo "$out" | grep DEVICE_URL)"
   echo "$out" | grep -qxF "ETC_GA_VERSION_URL=$L$6" && ok || bad "$1/$2/$3: /etc/ga-version-url, want $L$6, got: $(echo "$out" | grep -m1 -E 'ETC_GA|rror|FATAL')"
+  # the REAL configure recipe (HASSIO_CONFIGURE_CMDS, expanded by make, not run): the URL its curl fetches
+  # version.json from, quotes removed the way the shell joins them. A recipe that falls back to the bare
+  # HASSIO_VERSION_URL would bake the iHost files for a DSGW.
+  rm -f "$mk/cfg.$1.$2"; GA_RELEASE="$3" make -s -f "$f" cfg >/dev/null 2>&1
+  local cu; cu=$(grep -oE 'curl -fsS [^ ]+\.json' "$mk/cfg.$1.$2" 2>/dev/null | tail -n 1 | sed 's/"//g; s/^curl -fsS //')
+  [ "$cu" = "$L$4.json" ] && ok || bad "$1/$2/$3: the configure recipe curls '$cu', want $L$4.json"
+  grep -q 'case "none\|case "dsgw210/' "$mk/cfg.$1.$2" 2>/dev/null && ok || bad "$1/$2/$3: the configure recipe has no board-channel check"
 }
 bexpect ihost   stable BOSv1.6.3-rc1  rc             stable          ""
 bexpect ihost   stable BOSv1.6.3      rc             stable          ""
@@ -128,7 +137,13 @@ bexpect dsgw210 stable BOSv1.6.3      dsgw210/rc     dsgw210/stable  dsgw210/
 bexpect dsgw210 dev    BOSv1.6.3-dev2 dev            dev             ""
 # a DSGW channel without files must stop the bake, never fall back to the iHost files
 f=$(board_mk dsgw210 beta); out=$(GA_RELEASE=BOSv1.6.3-rc1 make -s -f "$f" show 2>&1); rc=$?
-{ [ "$rc" -ne 0 ] || ! echo "$out" | grep -q "ETC_GA_VERSION_URL=$L\$"; } && ! echo "$out" | grep -qxF "ETC_GA_VERSION_URL=$L" && ok || bad "dsgw210/beta did not stop: rc=$rc $out"
+# the install recipe must STOP (no file written at all), not write some other URL
+[ "$rc" -ne 0 ] && ! echo "$out" | grep -q '^ETC_GA_VERSION_URL=' && [ ! -e "$mk/target.dsgw210.beta/etc/ga-version-url" ] && echo "$out" | grep -q 'board-channel-dir.sh refused' \
+  && ok || bad "dsgw210/beta: the install recipe did not stop: rc=$rc $out"
+# ... and the configure recipe carries the refusal (it would stop before any curl)
+rm -f "$mk/cfg.dsgw210.beta"; GA_RELEASE=BOSv1.6.3-rc1 make -s -f "$f" cfg >/dev/null 2>&1
+grep -q 'case "REFUSED"' "$mk/cfg.dsgw210.beta" 2>/dev/null && grep -q 'board-channel-dir.sh refused' "$mk/cfg.dsgw210.beta" \
+  && ok || bad "dsgw210/beta: the configure recipe does not carry the refusal"
 
 [ "$n" -ge 15 ] || { echo "FAIL: only $n cases ran"; exit 1; }
 echo "rc-bake-source self-test: $n case(s), $fails failure(s)"

@@ -733,7 +733,10 @@ if [[ "$SCAN_IMAGES" == "true" ]]; then
     # The board's channel directory (Odoo #2176 B1b): the DSGW-210 on stable reads line/1.6/dsgw210/.
     # One rule, board-channel-dir.sh (patch 0138 calls it in hassio.mk). A refusal is a broken scan.
     CH_DIR=""
-    if [[ "$CHANNEL" != "unknown" && -f "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" ]]; then
+    if [[ "$CHANNEL" != "unknown" && "$BOARD" != ihost && ! -f "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" ]]; then
+      echo "  ERROR: board '${BOARD}' needs board-channel-dir.sh and this tree has none - cannot tell which file the bake reads"
+      SCAN_BROKEN=true
+    elif [[ "$CHANNEL" != "unknown" && -f "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" ]]; then
       if CH_DIR="$(sh "${REPO_ROOT}/buildroot-external/package/hassio/board-channel-dir.sh" "$BOARD" "$CHANNEL")"; then
         [[ "$CH_DIR" == none ]] && CH_DIR=""
       else
