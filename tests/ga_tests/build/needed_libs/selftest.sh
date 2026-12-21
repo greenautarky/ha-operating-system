@@ -34,6 +34,14 @@ r=$(mk link); mv "$r/usr/lib/${NEEDED[0]}" "$r/usr/lib/real-${NEEDED[0]}"; ln -s
 [ "$rc" = 0 ] && ok "must-pass: a library present as a symlink (the soname link) counts" || bad "must-pass symlink: rc=$rc $out"
 r=$(mk sub); mkdir -p "$r/usr/lib/systemd"; mv "$r/usr/lib/${NEEDED[0]}" "$r/usr/lib/systemd/"; out="$(ga_needed_libs_scan "$r")"; rc=$?
 [ "$rc" = 0 ] && ok "must-pass: a library in a subdirectory (RPATH-style, e.g. libsystemd-shared) counts" || bad "must-pass subdir: rc=$rc $out"
+r=$(mk dangling); rm "$r/usr/lib/${NEEDED[0]}"; ln -s "gone-${NEEDED[0]}" "$r/usr/lib/${NEEDED[0]}"; out="$(ga_needed_libs_scan "$r")"; rc=$?
+[ "$rc" = 1 ] && grep -qxF "MISSING ${NEEDED[0]} <- /usr/bin/ls" <<<"$out" && ok "must-flag: a DANGLING soname link does not count as the library" || bad "dangling: rc=$rc $out"
+r=$(mk abslink); mv "$r/usr/lib/${NEEDED[0]}" "$r/usr/lib/real-${NEEDED[0]}"; ln -s "/usr/lib/real-${NEEDED[0]}" "$r/usr/lib/${NEEDED[0]}"; out="$(ga_needed_libs_scan "$r")"; rc=$?
+[ "$rc" = 0 ] && ok "must-pass: an ABSOLUTE soname link is resolved inside the rootfs, not on the host" || bad "abslink: rc=$rc $out"
+r=$(mk corrupt); head -c 64 "$BIN" > "$r/usr/bin/broken"; chmod +x "$r/usr/bin/broken"; out="$(ga_needed_libs_scan "$r")"; rc=$?
+[ "$rc" = 1 ] && grep -q '^MISSING <unreadable ELF' <<<"$out" && ok "must-flag: a truncated ELF readelf cannot read is reported, not counted as clean" || bad "corrupt: rc=$rc $out"
+r=$(mk mixed); : > "$r/usr/bin/zero"; rm "$r/usr/lib/${NEEDED[0]}"; out="$(ga_needed_libs_scan "$r")"; rc=$?
+[ "$rc" = 1 ] && grep -q '^#SCAN elf=[1-9][0-9]* empty=1' <<<"$out" && ok "must-flag: real ELF next to a zero-byte file is still scanned (no SKIP escape)" || bad "mixed: rc=$rc $out"
 r="$W/stripped"; mkdir -p "$r/usr/bin"; : > "$r/usr/bin/ip"; out="$(ga_needed_libs_scan "$r")"; rc=$?
 grep -qx '#SCAN elf=0 empty=1' <<<"$out" && ok "stripped fixture: zero-byte executable -> elf=0 empty=1 (the caller SKIPs)" || bad "stripped: $out"
 r="$W/empty"; mkdir -p "$r/etc"; echo x > "$r/etc/x"; out="$(ga_needed_libs_scan "$r")"; rc=$?
@@ -58,6 +66,12 @@ else
   [[ "$v" == FAIL\ ELF-01:*"${NEEDED[0]}"* ]] && ok "live ELF-01: a missing library -> FAIL naming it" || bad "live ELF-01 gone: $v"
   mkdir -p "$W/o3"; cp -a "$W/stripped" "$W/o3/target"; v="$(live "$W/o3")"
   [[ "$v" == SKIP\ ELF-01:*stripped\ fixture* ]] && ok "live ELF-01: stripped fixture -> SKIP with the reason" || bad "live ELF-01 stripped: $v"
+  mkdir -p "$W/o5"; cp -a "$W/mixed" "$W/o5/target"; v="$(live "$W/o5")"
+  [[ "$v" == FAIL\ ELF-01:* ]] && ok "live ELF-01: ELF + zero-byte file + a missing library -> FAIL, not SKIP" || bad "live ELF-01 mixed: $v"
+  mkdir -p "$W/badbin" "$W/o6/host/bin"; cp -a "$W/good" "$W/o6/target"
+  printf '#!/bin/sh\nexit 1\n' > "$W/badbin/readelf"; cp "$W/badbin/readelf" "$W/o6/host/bin/aarch64-linux-readelf"; chmod +x "$W/badbin/readelf" "$W/o6/host/bin/aarch64-linux-readelf"
+  v="$(PATH="$W/badbin:$PATH" live "$W/o6")"
+  [[ "$v" == FAIL\ ELF-01:*cannot\ check* ]] && ok "live ELF-01: no working readelf (cross and host) -> FAIL, never PASS" || bad "live ELF-01 no readelf: $v"
   mkdir -p "$W/o4"; cp -a "$W/empty" "$W/o4/target"; v="$(live "$W/o4")"
   [[ "$v" == FAIL\ ELF-01:*zero\ ELF* ]] && ok "live ELF-01: no ELF at all -> FAIL closed" || bad "live ELF-01 empty: $v"
 fi
