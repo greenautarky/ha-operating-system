@@ -636,6 +636,12 @@ jobs:
         # live GOTC block of run_build_tests.sh over a stub `go`.
         run: bash tests/ga_tests/build/go_toolchain/selftest.sh
 
+      - name: every NEEDED library of every ELF in the rootfs exists (ELF-01; BOSv1.6.3-dev2 shipped ip/ss/tc needing a removed libtirpc)
+        # scripts/lib/needed-libs.sh against rootfs fixtures built from real host ELFs (complete closure,
+        # one library removed, a symlinked soname, a subdirectory, a stripped fixture, an empty rootfs, no
+        # readelf), and the LIVE ELF-01 block of run_build_tests.sh extracted from the runner.
+        run: bash tests/ga_tests/build/needed_libs/selftest.sh
+
       - name: SBOM carries a pkg:golang component per module embedded in every Go binary, and fails loudly on Go binaries with zero modules (Odoo #1272)
         # Buildroot's CycloneDX lists the Go packages, not the modules compiled
         # into them. Drives the LIVE scripts/go-sbom-merge.py and
