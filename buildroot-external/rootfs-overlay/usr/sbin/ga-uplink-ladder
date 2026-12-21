@@ -191,7 +191,11 @@ RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
 PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
-METERED_RE="${GA_UPLINK_METERED_RE:-^GA-[0-9]+$}"
+# A metered (SIM) rung is identified by its PROFILE NAME - the only handle that tells the dongle from the
+# customer Wi-Fi on the one shared radio (wlan0). `openstick-auto` is what ga-openstick-autoconnect creates
+# (its CONN_NAME; pinned by a test that reads it from that script); `GA-<n>` is the older profile named after
+# the stick's SSID. Before Odoo #2385 F-F only `GA-<n>` matched, so the real dongle was probed every 600 s.
+METERED_RE="${GA_UPLINK_METERED_RE:-^(GA-[0-9]+|openstick-auto)$}"
 PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
 PATHS_JSON="[]"
 FAILOVER="${GA_UPLINK_FAILOVER:-1}"

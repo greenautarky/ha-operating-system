@@ -15,7 +15,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-LADDER="$ROOT/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder"
+LADDER="${LADDER:-$ROOT/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder}"
 WORK="$(mktemp -d -t uplink-ladder-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -653,6 +653,23 @@ NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001200
 NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001800
 [ "$(grep -c . "$WORK/probe.log")" = 2 ] && PASS "D2: ...and again after 1800 s" || FAIL "D2 metered re-probe" "$(grep -c . "$WORK/probe.log") probes"
 grep -q '"connection":"GA-4392"' "$WORK/status.json" && PASS "D2: each path names its connection" || FAIL "D2 connection name" "$(cat "$WORK/status.json")"
+# Odoo #2385 F-F: the dongle profile the image REALLY creates is `openstick-auto` (ga-openstick-autoconnect), not GA-<digits>.
+# The expectation is read from the live producer (working-method rules 7/51), never typed in here.
+_cn=$(sed -n 's/^CONN_NAME="\(.*\)"$/\1/p' "$ROOT/buildroot-ihost/rootfs-overlay/usr/sbin/ga-openstick-autoconnect" | head -1)
+if [ -z "$_cn" ]; then FAIL "F-F the dongle profile name could not be read from ga-openstick-autoconnect" "CONN_NAME= not found (the extraction must not skip)"; else
+rm -rf "$WORK/paths"; : > "$WORK/probe.log"
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2000000
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2000600
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2001200
+[ "$(grep -c . "$WORK/probe.log")" = 1 ] && PASS "D2 F-F: the REAL dongle profile '$_cn' is probed once in 1200 s (metered cadence)" || FAIL "D2 F-F the real dongle profile is probed on the 600 s cadence" "$(grep -c . "$WORK/probe.log") probes"
+fi
+# must-not-flag: a customer Wi-Fi, the install Wi-Fi and a look-alike name keep the normal cadence (the metered test is by NAME). "DSGW-210 LTE"
+# is pinned only to show F-F did not touch the modem rung; its own cadence is finding F-C (matrix/known-findings.txt) and may change with that fix.
+for _nm in home-wifi GreenAutarky-Install "DSGW-210 LTE" "GA-Guest" openstick-auto-2; do
+  rm -rf "$WORK/paths"; : > "$WORK/probe.log"
+  NM_CONN="$_nm" run full full "$WORK/two-rungs" 2000000; NM_CONN="$_nm" run full full "$WORK/two-rungs" 2000600
+  [ "$(grep -c . "$WORK/probe.log")" = 2 ] && PASS "D2 F-F must-not-flag: '$_nm' is not metered (probed every 600 s)" || FAIL "D2 F-F '$_nm' wrongly metered" "$(grep -c . "$WORK/probe.log") probes in 600 s"
+done
 
 
 # ── D1+D3 failover eth0 > Wi-Fi by path probe, route metric only (Odoo #2201) ─
