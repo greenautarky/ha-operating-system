@@ -5322,6 +5322,39 @@ rm -f "$NM_CONF"
 # is scripts/lib/go-toolchain.sh, held to its fixtures by
 # tests/ga_tests/build/go_toolchain/selftest.sh.
 echo ""
+echo "--- Shared libraries: every NEEDED library exists in the rootfs ---"
+# ELF-01 (BOSv1.6.3-dev2, 2026-12-21): an `update` bake after a package removal shipped iproute2
+# needing libtirpc.so.3, which the image no longer had (`ip` dead on the device, build tests green).
+# The verdict logic is scripts/lib/needed-libs.sh, held to its fixtures by
+# tests/ga_tests/build/needed_libs/selftest.sh. readelf: the build's cross readelf, else the host's.
+_nl_lib="${SRC:-$(cd "$(dirname "$0")/../.." && pwd)}/scripts/lib/needed-libs.sh"
+if [[ ! -d "$TARGET" ]]; then
+  _skip "ELF-01: every NEEDED library exists" "no target/ under $OUT"
+elif [[ ! -f "$_nl_lib" ]]; then
+  _fail "ELF-00: needed-libs lib missing at $_nl_lib - the check cannot run"
+else
+  # shellcheck source=../../scripts/lib/needed-libs.sh
+  . "$_nl_lib"
+  _nl_re="$(ls "${OUT}"/host/bin/*-readelf 2>/dev/null | head -n 1)"
+  "$_nl_re" --version >/dev/null 2>&1 || _nl_re=""
+  _nl_out="$(ga_needed_libs_scan "$TARGET" "$_nl_re")"; _nl_rc=$?
+  _nl_sum="$(tail -n 1 <<<"$_nl_out")"
+  _nl_elf="$(sed -n 's/^#SCAN elf=\([0-9]*\).*/\1/p' <<<"$_nl_sum")"
+  _nl_empty="$(sed -n 's/.* empty=\([0-9]*\).*/\1/p' <<<"$_nl_sum")"
+  if [[ "$_nl_rc" == 2 ]]; then
+    _fail "ELF-01: cannot check the rootfs libraries: ${_nl_sum#\#SCAN }"
+  elif [[ "${_nl_elf:-0}" == 0 && "${_nl_empty:-0}" -gt 0 ]]; then
+    _skip "ELF-01: every NEEDED library exists" "stripped fixture: ${_nl_empty} executables are zero-byte stand-ins, no ELF to read (tests/gates/build_tests_board_matrix)"
+  elif [[ "${_nl_elf:-0}" == 0 ]]; then
+    _fail "ELF-01: zero ELF files inspected under $TARGET - the scan saw nothing (fail closed)"
+  elif [[ "$_nl_rc" == 0 ]]; then
+    _pass "ELF-01: every NEEDED library of ${_nl_elf} ELF files exists in the rootfs"
+  else
+    _fail "ELF-01: ELF files need libraries the rootfs does not have (a stale build dir? rebuild the package or bake mode=full): $(grep '^MISSING' <<<"$_nl_out" | head -n 8 | tr '\n' ';')"
+  fi
+fi
+
+echo ""
 echo "--- Go toolchain consistency ---"
 _gotc_lib="${SRC:-$(cd "$(dirname "$0")/../.." && pwd)}/scripts/lib/go-toolchain.sh"
 if [[ ! -d "$TARGET" ]]; then
