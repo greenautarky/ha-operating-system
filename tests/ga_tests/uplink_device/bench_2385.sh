@@ -17,7 +17,8 @@
 # Environment (nothing is defaulted: no host name, address or serial lives in this public file):
 #   GA_BENCH_SSH       command that runs a shell command on the device as root, e.g. "ssh -J <hop> root@<device>"
 #   GA_BENCH_HUB_SSH   same for the host that owns the dongle's hub port, e.g. "ssh <hub-host>"
-#   GA_BENCH_HUB_PORT  the hub port number of the dongle (a16_port_power.sh <port> on|off)
+#   GA_BENCH_HUB_LOC   uhubctl hub location of the dongle port (uhubctl -l <loc>); GA_BENCH_HUB_PORT its port number
+#                      Power is switched with `sudo -n /usr/sbin/uhubctl -l <loc> -p <port> -a on|off` (sudo must not ask for a password)
 #   GA_BENCH_CABLE     in | out   what the bench device really has: checked against the carrier, a mismatch aborts
 #   GA_BENCH_EXPECT    fixed | old   which ladder is installed (default fixed): the verdicts are relative to it
 #   GA_BENCH_OUT       local result directory (default ./bench-2385-out)
@@ -26,7 +27,7 @@
 #
 # Usage:  bench_2385.sh run --yes | analyze [dir] | selftest | plan
 #   run      the test. The dongle is powered on only for the run and off again on every exit path
-#            (trap + a timer on the hub host).
+#            (trap + a background off-timer on the hub host, killed by the trap; no sudo password, no systemd-run).
 #   analyze  re-read a collected result directory (after a lost SSH path)
 #   selftest the verdict logic against synthetic logs (no device, no hub) - run by hand before a real run
 #   plan     prints what `run` would do and checks the syntax of the device-side scripts; touches nothing
@@ -42,7 +43,7 @@ BUDGET="${GA_BENCH_BUDGET_MIN:-150}"
 ETHCON="${GA_BENCH_ETH_CON:-Wired connection 1}"
 EXPECT="${GA_BENCH_EXPECT:-fixed}"
 SWITCH_WAIT_MIN=20      # block -> dongle: strikes 3 x 120 s + verification, with margin
-HOLD_MIN=50             # on the dongle after the switch (F-F window; old cadence 600 s gives >= 4 probe stamps)
+HOLD_MIN=65             # on the dongle after the switch (F-F window; old cadence 600 s gives >= 4 probe stamps)
 RETURN_WAIT_MIN=35      # heal -> return to the Wi-Fi (3 ticks in range + 600 s dwell + gap), with margin
 
 die() { echo "bench_2385: $*" >&2; exit 2; }
@@ -139,7 +140,9 @@ device_runner() { cat <<'EOF'
 . "$(dirname "$0")/common.sh"; . "$D/env.sh"
 date +%s > "$D/start.ts"; ev START cable=$CABLE
 # --- snapshot (before ANY change)
-nmcli -t -f UUID,NAME connection show | while IFS=: read -r u n; do
+# loopback and the mesh (WireGuard) profile are not ours: the mesh client recreates its UUID, a restore of it is a false MISMATCH
+nmcli -t -f UUID,TYPE,NAME connection show | while IFS=: read -r u t n; do
+  case "$t" in loopback|wireguard) continue ;; esac
   echo "$u|$(nmcli -g connection.autoconnect connection show uuid "$u")|$(nmcli -g connection.autoconnect-priority connection show uuid "$u")|$n"
 done > "$D/profiles.before"
 nmcli -g ipv4.route-metric connection show "$ETHCON" > "$D/eth-metric.before" 2>/dev/null
@@ -213,10 +216,21 @@ EOF
 # ---------------------------------------------------------------- operator side
 dev() { $GA_BENCH_SSH "$@"; }
 hub() { $GA_BENCH_HUB_SSH "$@"; }
-hub_power() { hub "sudo /usr/local/sbin/a16_port_power.sh $GA_BENCH_HUB_PORT $1"; }
+HUBPID='$HOME/.ladder2385-dongle-off.pid'       # on the hub host, expanded THERE
+UHUB() { echo "sudo -n /usr/sbin/uhubctl -l $GA_BENCH_HUB_LOC -p $GA_BENCH_HUB_PORT"; }
+hub_power() { hub "$(UHUB) -a $1"; }
+hub_preflight() { hub "$(UHUB)" >/dev/null 2>&1; }                 # proves `sudo -n uhubctl` works on the hub host BEFORE anything is touched
+# the off-timer: a plain background job on the hub host (no systemd-run, no sudo password), pid file for the trap
+hub_arm() { hub "nohup setsid sh -c 'sleep $(( (BUDGET + 5) * 60 )); $(UHUB) -a off' >/dev/null 2>&1 < /dev/null & echo \$! > $HUBPID"; }
+hub_disarm() { hub "[ -s $HUBPID ] && kill \$(cat $HUBPID) 2>/dev/null; rm -f $HUBPID" >/dev/null 2>&1; }
+# fail-closed: preflight, then the timer, and only then power. Any failure returns non-zero WITHOUT having powered the dongle.
+hub_up() { hub_preflight || { echo "bench: sudo -n uhubctl does not work on the hub host" >&2; return 1; }
+  hub_arm || { echo "bench: could not arm the hub-side off-timer" >&2; return 1; }
+  hub_power on || { echo "bench: dongle port power on failed" >&2; return 1; }; }
+hub_down() { hub_power off >/dev/null 2>&1; hub_disarm; hub "$(UHUB)" 2>&1 | grep -i 'port' || echo "bench: WARNING dongle port state NOT confirmed - check the hub by hand" >&2; }
 
 need_env() {
-  for v in GA_BENCH_SSH GA_BENCH_HUB_SSH GA_BENCH_HUB_PORT GA_BENCH_CABLE; do [ -n "${!v:-}" ] || die "$v is not set (see the header)"; done
+  for v in GA_BENCH_SSH GA_BENCH_HUB_SSH GA_BENCH_HUB_LOC GA_BENCH_HUB_PORT GA_BENCH_CABLE; do [ -n "${!v:-}" ] || die "$v is not set (see the header)"; done
   CABLE=$GA_BENCH_CABLE; case "$CABLE" in in|out) ;; *) die "GA_BENCH_CABLE must be in or out" ;; esac
   case "$EXPECT" in fixed|old) ;; *) die "GA_BENCH_EXPECT must be fixed or old" ;; esac
 }
@@ -255,19 +269,21 @@ analyze() {
   if [ -z "$mre" ]; then U "the installed METERED_RE could not be read: which ladder was tested is unknown"
   elif [ "$EXPECT" = fixed ]; then case "$mre" in *openstick-auto*) P "installed ladder matches the real dongle profile (METERED_RE=$mre)" ;; *) F "installed ladder does not know openstick-auto (METERED_RE=$mre): this is not the fixed ladder" ;; esac
   else case "$mre" in *openstick-auto*) F "expect=old but the installed ladder already knows openstick-auto (METERED_RE=$mre)" ;; *) P "installed ladder is the old one (METERED_RE=$mre)" ;; esac; fi
-  # F-F: distinct wlan0 probe stamps while the dongle carries, in ONE continuous window
+  # F-F: only stamps taken WHILE the dongle carried the device, in the longest continuous window; >= 2 stamps give an interval
   if [ "$cable" = in ]; then :
   elif [ -s "$sm" ]; then
-    n=$(awk '$2=="wl=openstick-auto" { for (i=3;i<=NF;i++) if ($i ~ /^pts=/) { v=substr($i,5); if (v!="" && v!=last) { n++; last=v } } } END{print n+0}' "$sm")
-    secs=$(awk '$2=="wl=openstick-auto"{c++} END{print c*20}' "$sm")
-    if [ "${secs:-0}" -lt 1800 ]; then U "F-F: the dongle carried the device only ${secs:-0}s (< 30 min): no cadence can be read"
-    else
-      # window of W seconds: 600 s cadence -> about W/600 stamps; 1800 s cadence -> at most W/1800 + 1
-      fixed_max=$(( secs / 1800 + 1 )); old_min=$(( secs / 600 - 1 ))
-      if [ "$n" -lt 1 ]; then F "F-F: no probe stamp read in ${secs}s on the dongle (sampler fields unreadable) - nothing was measured"
-      elif [ "$EXPECT" = fixed ]; then [ "$n" -le "$fixed_max" ] && P "F-F: $n probe stamp(s) in ${secs}s on the dongle (metered cadence, <= $fixed_max)" || F "F-F: $n probe stamps in ${secs}s on the dongle - the 600 s cadence (expected <= $fixed_max)"
-      else [ "$n" -ge "$old_min" ] && P "F-F reproduces on the old ladder: $n stamps in ${secs}s (>= $old_min)" || F "F-F did NOT reproduce on the old ladder: $n stamps in ${secs}s"; fi
-    fi
+    # shellcheck disable=SC2046
+    set -- $(awk 'function fin(){ if (rs!="" && last-rs+20>best) { best=last-rs+20; bst=st } }
+      $2=="wl=openstick-auto" { t=$1; if (rs=="" || t-last>60) { fin(); rs=t; st=""; delete seen } last=t
+        for (i=3;i<=NF;i++) if ($i ~ /^pts=/) { v=substr($i,5); if (v!="" && v+0>=rs && !(v in seen)) { seen[v]=1; st=st " " v } } }
+      END { fin(); print best+0, bst }' "$sm")
+    secs=$1; shift
+    n=$#
+    mind=$(printf '%s\n' "$@" | sort -n | awk 'NR>1 { d=$1-p; if (m=="" || d<m) m=d } { p=$1 } END { print m+0 }')
+    if [ "${secs:-0}" -lt 1800 ]; then U "F-F: the dongle carried the device for ${secs:-0}s in one continuous window (< 30 min): no cadence can be read"
+    elif [ "$n" -lt 2 ]; then U "F-F: $n probe stamp(s) taken while the dongle carried the device in ${secs}s (need >= 2 for an interval)"
+    elif [ "$EXPECT" = fixed ]; then [ "$mind" -ge 1500 ] && P "F-F: $n probe stamps on the dongle, shortest interval ${mind}s (metered cadence 1800 s)" || F "F-F: probes ${mind}s apart on the dongle - the 600 s cadence"
+    else [ "$mind" -le 700 ] && P "F-F reproduces on the old ladder: probes ${mind}s apart on the dongle" || F "F-F did NOT reproduce on the old ladder: shortest interval ${mind}s"; fi
   else U "F-F: no sampler.log"; fi
   # the restore is part of the test
   grep -q ' RESTORE_OK' "$ev" && P "cleanup: every profile's autoconnect/priority and the Ethernet route metric are back as before" || F "cleanup: RESTORE_OK not recorded ($(grep -E ' (RESTORE_MISMATCH|CLEANUP_DONE)' "$ev" | tr '\n' ' '))"
@@ -294,13 +310,16 @@ selftest() {
   # the same data judged as expect=old -> green (the finding reproduces)
   LASTN="same data, expect=old: findings reproduce, green"; EXPECT=old expect 0 analyze "$s/r1"
   # sampler whose pts= field is unreadable / has a connection name in front: must be red, never vacuously green
-  mk r5 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp r5 150 1800; sed -i 's/ pts=[0-9]*/ pts=/' "$s/r5/sampler.log"; LASTN="no probe stamps readable: must be red"; EXPECT=fixed expect 1 analyze "$s/r5"
+  mk r5 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp r5 150 1800; sed -i 's/ pts=[0-9]*/ pts=/' "$s/r5/sampler.log"; LASTN="no probe stamps readable: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/r5"
   mk g5 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp g5 150 1800; sed -i 's/ eth= / eth=Wired_connection_1 /' "$s/g5/sampler.log"; LASTN="eth name in the sampler line: still green"; EXPECT=fixed expect 0 analyze "$s/g5"
   mk r6 out ETH_ARMED SWITCH_NOT_IN_JOURNAL $ok $cl; samp r6 150 1800; LASTN="dongle without ladder SWITCH line: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/r6"
   mk m1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp m1 150 1800; echo '^GA-[0-9]+$' > "$s/m1/metered_re"; LASTN="all good but the OLD METERED_RE installed, expect=fixed: must be red"; EXPECT=fixed expect 1 analyze "$s/m1"
   mk m2 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp m2 150 1800; : > "$s/m2/metered_re"; LASTN="installed METERED_RE unreadable: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/m2"
   mk u1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; samp u1 20 1800; LASTN="dongle carried 400 s only: F-F unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/u1"
   mk u2 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; LASTN="no sampler.log at all: unproven -> rc 3"; EXPECT=fixed expect 3 analyze "$s/u2"
+  # the stamp that existed BEFORE the dongle carried the device must not count: one real stamp in window = no interval
+  mk p1 out ETH_ARMED SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE $ok $cl; t=1200; i=0; while [ $i -lt 150 ]; do echo "$t wl=openstick-auto eth= pts=$([ $t -lt 3000 ] && echo 1000 || echo 3000) route=wlan0, block=1" >> "$s/p1/sampler.log"; t=$((t+20)); i=$((i+1)); done; echo "$t wl=home eth= pts=3000 route=wlan0, block=0" >> "$s/p1/sampler.log"
+  LASTN="one stamp before the dongle carried + one on it: 1 counted -> unproven rc 3 (the old counter said 2 = green)"; EXPECT=fixed expect 3 analyze "$s/p1"
   # F-D
   mk g2 in SWITCHED_TO_DONGLE $ok $cl; samp g2 20 1800; LASTN="F-D fixed: switched, must be green"; EXPECT=fixed expect 0 analyze "$s/g2"
   mk r2 in NO_SWITCH_TO_DONGLE $ok $cl; samp r2 20 1800; LASTN="F-D old: stayed, must be red when fixed is expected"; EXPECT=fixed expect 1 analyze "$s/r2"
@@ -308,6 +327,7 @@ selftest() {
   mk r3 out SWITCHED_TO_DONGLE RETURNED_FROM_DONGLE RESTORE_MISMATCH $cl; samp r3 150 1800; LASTN="restore mismatch: must be red"; EXPECT=fixed expect 1 analyze "$s/r3"
   mk r4 out "ABORT cable declared out but eth0 has carrier"; LASTN="abort: rc 2"; EXPECT=fixed expect 2 analyze "$s/r4"
   devtest || rc=1
+  hubtest || rc=1
   return $rc
 }
 
@@ -324,7 +344,9 @@ devtest() {
 #!/bin/sh
 S=$ST
 case "$*" in
-  "-t -f UUID,NAME connection show") printf 'u1:home-wifi\nu2:Wired connection 1\nu3:openstick-auto\n' ;;
+  "-t -f UUID,TYPE,NAME connection show") printf 'u0:loopback:lo\nu1:802-11-wireless:home-wifi\nu2:802-3-ethernet:Wired connection 1\nu3:802-11-wireless:openstick-auto\nu4:wireguard:wt0\n' ;;
+  "-g connection.autoconnect connection show uuid u0"|"-g connection.autoconnect connection show uuid u4")   # lo / the mesh profile: answer once, then the UUID is gone (re-created)
+      [ -e "$S/seen.$6" ] && exit 1; : > "$S/seen.$6"; echo no ;;
   "-g connection.autoconnect connection show uuid "*) cat "$S/ac.$6" 2>/dev/null || echo yes ;;
   "-g connection.autoconnect-priority connection show uuid "*) echo 0 ;;
   "connection modify uuid "*) echo "$6" > "$S/ac.$4" ;;
@@ -356,7 +378,7 @@ if [ -e "$ST/blk" ]; then echo openstick-auto > "$ST/wl"; : > "$ST/ladder-made-r
 exit 0
 FAKE
   printf '#!/bin/sh\necho "1 ga-uplink-ladder: SWITCH seq=1 from=home-wifi to=openstick-auto reason=x"\n' > "$bin/journalctl"
-  printf '#!/bin/sh\ncase "$*" in "-4 route show dev wlan0 scope link") echo "198.51.100.0/24 dev wlan0 scope link" ;; "-4 addr show wt0") echo "    inet 100.64.0.2/16" ;; esac\nexit 0\n' > "$bin/ip"
+  printf '#!/bin/sh\ncase "$*" in "-4 route show dev wlan0 scope link") echo "198.51.100.0/24 dev wlan0 scope link" ;; "-4 addr show wt0") echo "    inet (fake-address)/16" ;; esac\nexit 0\n' > "$bin/ip"
   printf '#!/bin/sh\necho "LISTEN 0 128 0.0.0.0:22222 0.0.0.0:*"\n' > "$bin/ss"
   printf '#!/bin/sh\nexit 0\n' > "$bin/systemctl"; cp "$bin/systemctl" "$bin/systemd-run"
   chmod +x "$bin"/*
@@ -386,6 +408,36 @@ FAKE
   return $ok
 }
 
+# The hub side: fail-closed order (preflight -> off-timer -> power on), `sudo -n uhubctl` only, off + timer disarm in the trap.
+hubtest() {
+  local r="${GA_BENCH_OUT:-./bench-2385-out}/hubtest" ok=0 saveH="${GA_BENCH_HUB_SSH:-}"
+  r=$(realpath -m "$r"); rm -rf "$r"; mkdir -p "$r"
+  cat > "$r/fakehub" <<'FAKE'
+#!/bin/sh
+echo "$*" >> "$HUBLOG"
+case "$FAIL_MODE" in
+  preflight) case "$*" in *"-a "*|*nohup*|*kill*) ;; *) exit 1 ;; esac ;;
+  arm) case "$*" in *nohup*) exit 1 ;; esac ;;
+esac
+exit 0
+FAKE
+  chmod +x "$r/fakehub"
+  export HUBLOG="$r/log" GA_BENCH_HUB_SSH="$r/fakehub" GA_BENCH_HUB_LOC=1-1.3 GA_BENCH_HUB_PORT=4
+  local BUDGET=150
+  : > "$HUBLOG"; FAIL_MODE='' hub_up; local rc=$?
+  [ $rc = 0 ] && [ "$(sed -n 1p "$HUBLOG")" = "sudo -n /usr/sbin/uhubctl -l 1-1.3 -p 4" ] && sed -n 2p "$HUBLOG" | grep -q 'nohup setsid sh -c .sleep 9300; sudo -n /usr/sbin/uhubctl -l 1-1.3 -p 4 -a off' \
+    && [ "$(sed -n 3p "$HUBLOG")" = "sudo -n /usr/sbin/uhubctl -l 1-1.3 -p 4 -a on" ] && echo "  hubtest ok   order: sudo -n preflight, off-timer (9300 s), then power on" || { echo "  hubtest FAIL normal order: $(tr '\n' '|' < "$HUBLOG")"; ok=1; }
+  grep -q 'a16\|systemd-run' "$HUBLOG" && { echo "  hubtest FAIL a16/systemd-run still used"; ok=1; }
+  : > "$HUBLOG"; FAIL_MODE=arm hub_up 2>/dev/null; rc=$?
+  [ $rc != 0 ] && ! grep -q ' -a on' "$HUBLOG" && echo "  hubtest ok   off-timer cannot be armed: dongle NOT powered (fail-closed)" || { echo "  hubtest FAIL powered although the timer failed"; ok=1; }
+  : > "$HUBLOG"; FAIL_MODE=preflight hub_up 2>/dev/null; rc=$?
+  [ $rc != 0 ] && ! grep -q 'nohup\| -a on' "$HUBLOG" && echo "  hubtest ok   sudo -n unusable: nothing armed, dongle NOT powered (fail-closed)" || { echo "  hubtest FAIL preflight failure ignored"; ok=1; }
+  : > "$HUBLOG"; FAIL_MODE='' hub_down >/dev/null 2>&1
+  grep -q ' -a off' "$HUBLOG" && grep -q 'kill' "$HUBLOG" && echo "  hubtest ok   trap path: power off + timer killed" || { echo "  hubtest FAIL hub_down: $(tr '\n' '|' < "$HUBLOG")"; ok=1; }
+  GA_BENCH_HUB_SSH="$saveH"
+  return $ok
+}
+
 collect() {
   mkdir -p "$OUT"
   for f in events.log sampler.log ladder-journal.log ladder.sha metered_re active.after; do dev "cat $D/$f" > "$OUT/$f" 2>/dev/null; done
@@ -400,7 +452,7 @@ case "${1:-}" in
     for g in device_common device_sampler device_cleanup device_runner; do "$g" > "$OUT/plan/$g.sh"; sh -n "$OUT/plan/$g.sh" && echo "  syntax ok  $g"; done
     cat <<EOF
 plan: 1 check the SSH path and the preconditions   2 write the device scripts to $D (device-side, not /tmp)
-      3 arm the device cleanup timer (+${BUDGET} min) and the hub-host timer that switches the dongle port off (+$((BUDGET+5)) min)
+      3 arm the device cleanup timer (+${BUDGET} min) and the hub-host background off-timer (+$((BUDGET+5)) min, pid file)
       4 power the dongle port on   5 start the device runner as a systemd unit (survives SSH loss)
       6 poll every 5 min (SSH may be gone while the device stands on the dongle: tolerated)   7 collect, power the dongle OFF, analyze
 EOF
@@ -413,14 +465,13 @@ need_env
 mkdir -p "$OUT"
 dev true || die "no SSH path to the device (certificate expired? the bench device must be reachable before the test starts)"
 dev "mkdir -p $D && test -w $D" || die "cannot create $D on the device"
-trap 'echo "bench: stopping the runner, device cleanup, dongle port OFF"; dev "systemctl stop ladder2385-runner.service; sh $D/cleanup.sh" >/dev/null 2>&1; hub_power off >/dev/null 2>&1' EXIT
+trap 'echo "bench: stopping the runner, device cleanup, dongle port OFF"; dev "systemctl stop ladder2385-runner.service; sh $D/cleanup.sh" >/dev/null 2>&1; hub_down' EXIT
 write_dev common.sh device_common; write_dev sampler.sh device_sampler; write_dev cleanup.sh device_cleanup; write_dev runner.sh device_runner
 device_env | dev "cat > $D/env.sh"
 dev "rm -f $D/events.log $D/sampler.log"
 # timers first: nothing is changed on the device or at the hub before the way back is armed
 dev "systemd-run --on-active=${BUDGET}m --unit=ladder2385-cleanup sh $D/cleanup.sh" || die "could not arm the device cleanup timer"
-hub "sudo systemd-run --on-active=$((BUDGET+5))m --unit=ladder2385-dongle-off sh -c '/usr/local/sbin/a16_port_power.sh $GA_BENCH_HUB_PORT off'" || die "could not arm the hub-host timer"
-hub_power on || die "dongle port power on failed"
+hub_up || die "hub preparation failed - the dongle was not powered"
 dev "systemd-run --unit=ladder2385-runner sh $D/runner.sh" || die "could not start the device runner"
 echo "bench: runner started; polling every 5 min (budget ${BUDGET} min)"
 end=$(( $(date +%s) + BUDGET * 60 + 120 )); done_=0
@@ -431,6 +482,6 @@ while [ "$(date +%s)" -lt "$end" ]; do
   case "$last" in *" DONE"*|*" ABORT"*) done_=1; break ;; esac
 done
 [ "$done_" = 1 ] || echo "bench: no DONE seen - the device cleanup timer ends the test at the budget; collecting what is there"
-hub_power off >/dev/null 2>&1
+hub_down
 collect
 analyze "$OUT"
