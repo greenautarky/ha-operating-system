@@ -158,13 +158,15 @@ export function restoreProblems(pre: OnboardingStatus, post: OnboardingStatus | 
  * Static check of the LIVE walk spec: the invariants that make it a gate and not a tour.
  * Each rule is the lesson of one defect found on 2026-12-20 (build 7) or a gate rule.
  */
-export function walkSpecProblems(src: string): string[] {
+export function walkSpecProblems(source: string): string[] {
   const p: string[] = [];
+  // comments never count as code
+  const src = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const need = (re: RegExp, why: string) => { if (!re.test(src)) p.push(why); };
   need(/walkProblems\(/, 'never judges the walk (walkProblems): the account-step loop would pass');
   need(/expect\(problems[^)]*\)\.toEqual\(\[\]\)/, 'does not assert the problem list is empty');
   need(/tracker\.enter\(step\)/, 'does not track the steps it visits (unknown / repeated step would pass)');
-  need(/completed/, 'never reads completed');
+  need(/status\?\.completed|\.completed/, 'never reads completed');
   need(/ONBOARDING_BROWSER_HOST \|\| process\.env\.PINRESET_BROWSER_HOST/, 'has no browser host name option (a mesh IP is refused by Core as client_id)');
   need(/--host-resolver-rules=MAP/, 'does not map the browser host name to DEVICE_IP');
   need(/process\.env\.ONBOARDING_WALK/, 'is not opt-in (ONBOARDING_WALK)');
@@ -175,6 +177,7 @@ export function walkSpecProblems(src: string): string[] {
   need(/ha backups restore/, 'never restores the backup');
   need(/restoreProblems\(/, 'does not verify the restore');
   need(/restore-verified\.json/, 'leaves no restore-verified marker for the runner');
+  need(/rm -f \$\{STORE_DIR\}\/greenautarky_telemetry/, 'does not remove the old consent store before the reset: pre-existing tiers would pass the consent check');
   need(/readTiers\(\)/, 'does not read the stored consent tiers');
   if (/toContain\(\s*['"]telemetry['"]\s*\)/.test(src)) p.push('asserts "telemetry" in steps_done: the page writes the consent over the websocket, steps_done never has it');
   const before = src.indexOf('ha backups new'), reset = src.indexOf('resetOnboarding();');

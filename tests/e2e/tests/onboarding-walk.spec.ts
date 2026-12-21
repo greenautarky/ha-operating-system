@@ -79,6 +79,7 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
   let deviceUrlSaved = '';
 
   test.beforeAll(async ({ deviceUrl }) => {
+    if (test.info().project.name !== 'desktop') return; // one walk: no backup for the other projects
     test.setTimeout(30 * 60_000); // a full backup of a loaded device takes minutes
     deviceUrlSaved = deviceUrl;
     // ONBW-01: nothing is touched before the opt-ins hold and a verified FULL backup exists.
@@ -115,7 +116,7 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
   });
 
   test('ONBW-02..06 wizard -> completed -> resident non-admin -> consent stored -> resident login', async ({ page, browser, deviceUrl, resetOnboarding }, testInfo) => {
-    test.setTimeout(900_000);
+    test.setTimeout(1_500_000);
     test.skip(testInfo.project.name !== 'desktop', 'one walk, desktop project');
     const pin = process.env.DEVICE_PIN;
     expect(pin, 'DEVICE_PIN required (run-with-device-secrets.sh)').toBeTruthy();
@@ -123,6 +124,9 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
 
     // The destructive fixture keeps its own guard (RESET_ONBOARDING) - it is called, never bypassed.
     resetDone = true;
+    // The reset only rewrites the wizard store: remove the old consent store (the backup holds it) so the
+    // tiers read after the walk can only come from the walk itself.
+    sshCmd(`rm -f ${STORE_DIR}/greenautarky_telemetry`);
     resetOnboarding();
     const st0 = await getGAOnboardingStatus(deviceUrl);
     expect(st0.completed, 'the reset did not open the wizard').toBe(false);

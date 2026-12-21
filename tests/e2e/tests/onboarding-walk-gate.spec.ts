@@ -127,6 +127,7 @@ test.describe('the live walk spec keeps its gate properties', () => {
     ['restore removed', (s) => s.replace('ha backups restore', 'ha info'), /never restores/],
     ['restore not verified', (s) => s.replace('restoreProblems(', 'noop('), /does not verify the restore/],
     ['consent tiers not read', (s) => s.replace(/readTiers\(\)/g, 'null'), /consent tiers/],
+    ['old consent store not removed before the reset', (s) => s.replace(/rm -f \$\{STORE_DIR\}\/greenautarky_telemetry/, 'true'), /consent store/],
     ['telemetry asserted in steps_done', (s) => s + "\nexpect(status.steps_done).toContain('telemetry');\n", /steps_done/],
   ];
   for (const [name, mutate, re] of mutants) {
