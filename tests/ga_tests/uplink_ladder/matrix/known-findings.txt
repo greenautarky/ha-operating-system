@@ -49,7 +49,6 @@ dsgw:prim=dead,spare=full|reboot@50|180t  I4  F-B
 dsgw:prim=dead,spare=full|reboot@50|180t  I7a  F-C
 dsgw:prim=dead,spare=full|reboot@50|180t  I7b  F-C
 dsgw:prim=dead,spare=lim1|180t  I7a  F-C
-dsgw:prim=dead,spare=lim1|ethiffix|180t  I5  F-A
 dsgw:prim=dead,spare=lim1|ethiffix|180t  I7a  F-C
 dsgw:prim=dead,spare=lim1|lazyNM|180t  I7a  F-C
 dsgw:prim=dead,spare=lim3|180t  I4  F-B
@@ -136,17 +135,7 @@ dsgw:spare=lim3|prim@30=nocarrier|180t  I7a  F-C
 dsgw:spare=lim3|prim@30=nocarrier,prim@90=full|180t  I7a  F-C
 dsgw:spare=lim3|prim@30=nodhcp|180t  I7a  F-C
 dsgw:spare=lim3|prim@30=nodhcp,prim@90=full|180t  I7a  F-C
-ihost3:eth=dead,prim=dead,spare=full|180t  I1  F-D
-ihost3:eth=dead,prim=dead,spare=full|180t  I5  F-D
-ihost3:eth=dead,prim=dead,spare=lim3|180t  I1  F-D
-ihost3:eth=dead,prim=dead,spare=lim3|180t  I5  F-D
-ihost3:eth=dead,prim=nocarrier,spare=full|180t  I7b  F-C
-ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I1  F-D
-ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I5  F-D
-ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I1  F-D
-ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I5  F-D
 ihost3:eth=full,prim=nocarrier,spare=full|eth@30=dead,eth@90=full|180t  I7a  F-C
-ihost3:eth=full,prim=nocarrier,spare=full|eth@30=dead,eth@90=full|180t  I7b  F-C
 ihost3:eth=nodhcp,prim=dead,spare=lim3|180t  I4  F-B
 ihost:prim=dead|spare@40=lim3,spare@100=full|180t  I4  F-B
 ihost:prim=dead,spare=lim3|180t  I4  F-B
@@ -164,3 +153,52 @@ A-1  A-1  F-A
 dsgw:|180t  I7a  F-C
 dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I4  F-B
 dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I7a  F-C
+#
+# --- Odoo #2385 (2026-12-20): the iHost field-configuration matrix (ihx-* scenarios; see matrix.py LAYOUTS / class_matrix) ---------------------------
+# F-D (again, on the iHost with Ethernet enabled): Ethernet, customer Wi-Fi and install Wi-Fi all dead behind one router, the dongle healthy: the
+#      failover_tick "no clean alternative" branch returns 0, the rung logic never runs, the device stays on the dead Ethernet (I1/I5).
+# F-E  return_check ranks an Ethernet profile with autoconnect=yes (= Ethernet ENABLED) above every Wi-Fi and checks the medium of that one winner only.
+#      With no cable in the socket (the documented "armed, not activated" state) it never counts as a candidate, the function ends with no log line, and a
+#      healed customer / install Wi-Fi is never considered: the device stays on the SIM dongle for ever (I9 + I14 silence). ga-uplink-ladder:910-932.
+# F-F  METERED_RE (^GA-[0-9]+$) never matches the dongle profile the image really creates (ga-openstick-autoconnect names it 'openstick-auto'), so the
+#      SIM dongle is probed on the 600 s cadence instead of 1800 s, as a standby route and while carrying (I7a/I7b), and gets the extra score probes.
+#      The older boards of this matrix name the dongle 'GA-5320', which hides it.
+# F-G  same function, second half: with a customer Wi-Fi profile that is OUT of range (a higher priority than the install Wi-Fi), the best candidate is that
+#      one, it is not in range, and a lower-ranked Wi-Fi that IS in range and healthy (the install Wi-Fi) is never tried either (I9 + I14).
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|P-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|P-dead|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|P-flap3|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|P-nocarrier-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|P-nodhcp-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|cable-pulled-replugged|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|idle|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|reboot-on-fallback|P=eth|reboot@50|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=nocarrier,spare=full|dongleonly|router-dead-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|P-dead-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|P-dead|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|P-flap3|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|P-nocarrier-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|P-nodhcp-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|cable-pulled-replugged|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|idle|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|reboot-on-fallback|P=eth|reboot@50|120t  I7a  F-F
+ihx-ed:eth=full,inst=nocarrier,spare=full|siteok|router-dead-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=nocarrier,inst=nocarrier,spare=full|nocable|cable-plugged-later|P=spare|120t  I7a  F-F
+#
+# --- after the Odoo #2385 fixes (2026-12-21) -------------------------------------------------------------------------------------------------
+# F-D/F-E/F-G and the I7b (cadence) part of F-F are fixed and their entries are gone. What remains of F-F is its I7a part: a metered SIM path that keeps a
+#      standby default route while Ethernet carries the device is still probed on the 1800 s cadence (no longer on 600 s). The F-D hand-over makes this state
+#      reachable in the ten scenarios below (device went to the dongle, Ethernet healed, NM keeps the dongle route): one 3-attempt probe per 30 min, i.e. the
+#      same cost class as the older entries of this finding. Out of scope for this change: skipping standby metered paths in path_probe_tick is a separate change.
+ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I7a  F-F
+ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I7a  F-F
+ihx-ed:eth=full,inst=full,spare=full|allin|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ed:eth=full,inst=full,spare=full|allin|router-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=full,prim=full,spare=full|allin|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=full,prim=full,spare=full|allin|router-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|router-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|all-dead-heal|P=eth|120t  I7a  F-F
+ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|router-dead-heal|P=eth|120t  I7a  F-F
