@@ -10,25 +10,33 @@
 ### mf/duplicate-signoff.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - signoff_ahmad appears more than once in mf/duplicate-signoff.gate.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/duplicate-signoff.gate.txt BOSv1.6.2 relabel rc=1
   - signoff_ahmad appears more than once in mf/duplicate-signoff.relabel.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/duplicate-signoff.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - signoff_ahmad appears more than once in mf/duplicate-signoff.gate.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/duplicate-signoff.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - signoff_ahmad appears more than once in mf/duplicate-signoff.relabel.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/duplicate-signoff.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/duplicate-signoff.gate.txt BOSv1.5.3 relabel rc=1
@@ -47,25 +55,33 @@
 ### mf/empty-verdict.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - k31_reflash_verdict is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/empty-verdict.gate.txt BOSv1.6.2 relabel rc=1
   - k31_reflash_verdict is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/empty-verdict.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - k31_reflash_verdict is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/empty-verdict.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - k31_reflash_verdict is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/empty-verdict.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/empty-verdict.gate.txt BOSv1.5.3 relabel rc=1
@@ -84,25 +100,33 @@
 ### mf/onboarding-missing.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - onboarding is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
 ### mf/onboarding-missing.gate.txt BOSv1.6.2 relabel rc=1
   - onboarding is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
 ### mf/onboarding-missing.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - onboarding is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
 ### mf/onboarding-missing.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - onboarding is missing or empty
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
 ### mf/onboarding-missing.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/onboarding-missing.gate.txt BOSv1.5.3 relabel rc=1
@@ -126,28 +150,36 @@
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - k31_reflash_verdict is missing or empty
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/run-stopped-at-step-10.gate.txt BOSv1.6.2 relabel rc=1
   - k31_reflash_verdict is missing or empty
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/run-stopped-at-step-10.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - k31_reflash_verdict is missing or empty
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/run-stopped-at-step-10.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - k31_reflash_verdict is missing or empty
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/run-stopped-at-step-10.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/run-stopped-at-step-10.gate.txt BOSv1.5.3 relabel rc=1
@@ -166,25 +198,33 @@
 ### mf/sha-mismatch.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - image_sha256 mismatch: evidence says 0000000000000000000000000000000000000000000000000000000000000000, the image being released is f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/sha-mismatch.gate.txt BOSv1.6.2 relabel rc=1
   - image_sha256 mismatch: evidence says 0000000000000000000000000000000000000000000000000000000000000000, the image being released is f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/sha-mismatch.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - image_sha256 mismatch: evidence says 0000000000000000000000000000000000000000000000000000000000000000, the image being released is f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/sha-mismatch.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - image_sha256 mismatch: evidence says 0000000000000000000000000000000000000000000000000000000000000000, the image being released is f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/sha-mismatch.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/sha-mismatch.gate.txt BOSv1.5.3 relabel rc=1
@@ -203,25 +243,33 @@
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.6.2 relabel rc=1
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - k31 run stopped at step '10', not 11 (no verdict was reached)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/step-10-with-pass-verdict.gate.txt BOSv1.5.3 relabel rc=1
@@ -240,25 +288,33 @@
 ### mf/ui-pending.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - ui_hand_test_thomas is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/ui-pending.gate.txt BOSv1.6.2 relabel rc=1
   - ui_hand_test_thomas is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/ui-pending.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - ui_hand_test_thomas is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/ui-pending.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - ui_hand_test_thomas is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/ui-pending.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/ui-pending.gate.txt BOSv1.5.3 relabel rc=1
@@ -277,25 +333,33 @@
 ### mf/unsigned-ahmad.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - signoff_ahmad is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ahmad.gate.txt BOSv1.6.2 relabel rc=1
   - signoff_ahmad is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ahmad.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - signoff_ahmad is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ahmad.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - signoff_ahmad is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ahmad.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/unsigned-ahmad.gate.txt BOSv1.5.3 relabel rc=1
@@ -314,25 +378,33 @@
 ### mf/unsigned-ramin.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - signoff_ramin is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ramin.gate.txt BOSv1.6.2 relabel rc=1
   - signoff_ramin is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ramin.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - signoff_ramin is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ramin.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - signoff_ramin is 'PENDING' (want 'SIGNED <date> by <name>') - not signed
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/unsigned-ramin.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/unsigned-ramin.gate.txt BOSv1.5.3 relabel rc=1
@@ -350,25 +422,33 @@
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_fresh_sd is 'PASS' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_fresh_sd is 'PASS' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_fresh_sd is 'PASS' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_fresh_sd is 'PASS' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-fresh-bare-pass.gate.txt BOSv1.5.3 relabel rc=1
@@ -386,25 +466,33 @@
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_fresh_sd appears more than once in mf/vccio5-fresh-duplicated.gate.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_fresh_sd appears more than once in mf/vccio5-fresh-duplicated.relabel.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_fresh_sd appears more than once in mf/vccio5-fresh-duplicated.gate.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_fresh_sd appears more than once in mf/vccio5-fresh-duplicated.relabel.txt (ambiguous)
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-fresh-duplicated.gate.txt BOSv1.5.3 relabel rc=1
@@ -422,25 +510,33 @@
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_fresh_sd is 'FAIL 2026-11-17 boot read ga.vccio5=1v8' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_fresh_sd is 'FAIL 2026-11-17 boot read ga.vccio5=1v8' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_fresh_sd is 'FAIL 2026-11-17 boot read ga.vccio5=1v8' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_fresh_sd is 'FAIL 2026-11-17 boot read ga.vccio5=1v8' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-fresh-fail.gate.txt BOSv1.5.3 relabel rc=1
@@ -458,25 +554,33 @@
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_fresh_sd is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_fresh_sd is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_fresh_sd is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_fresh_sd is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-fresh-missing.gate.txt BOSv1.5.3 relabel rc=1
@@ -494,25 +598,33 @@
 ### mf/vccio5-ota-fail.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_ota_keeps_1v8 is 'FAIL 2026-11-17 device came up on 3v3' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-fail.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_ota_keeps_1v8 is 'FAIL 2026-11-17 device came up on 3v3' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-fail.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_ota_keeps_1v8 is 'FAIL 2026-11-17 device came up on 3v3' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-fail.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_ota_keeps_1v8 is 'FAIL 2026-11-17 device came up on 3v3' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-fail.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-ota-fail.gate.txt BOSv1.5.3 relabel rc=1
@@ -530,25 +642,33 @@
 ### mf/vccio5-ota-missing.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_ota_keeps_1v8 is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-missing.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_ota_keeps_1v8 is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-missing.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_ota_keeps_1v8 is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-missing.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_ota_keeps_1v8 is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-missing.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-ota-missing.gate.txt BOSv1.5.3 relabel rc=1
@@ -566,25 +686,33 @@
 ### mf/vccio5-ota-pending.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - vccio5_ota_keeps_1v8 is 'PENDING' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-pending.gate.txt BOSv1.6.2 relabel rc=1
   - vccio5_ota_keeps_1v8 is 'PENDING' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-pending.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - vccio5_ota_keeps_1v8 is 'PENDING' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-pending.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - vccio5_ota_keeps_1v8 is 'PENDING' (want 'PASS <evidence pointer>')
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/vccio5-ota-pending.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/vccio5-ota-pending.gate.txt BOSv1.5.3 relabel rc=1
@@ -603,25 +731,33 @@
 ### mf/verdict-fail.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - k31_reflash_verdict is 'FAIL', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-fail.gate.txt BOSv1.6.2 relabel rc=1
   - k31_reflash_verdict is 'FAIL', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-fail.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - k31_reflash_verdict is 'FAIL', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-fail.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - k31_reflash_verdict is 'FAIL', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-fail.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/verdict-fail.gate.txt BOSv1.5.3 relabel rc=1
@@ -640,25 +776,33 @@
 ### mf/verdict-prefix-trick.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - k31_reflash_verdict is 'PASSED', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-prefix-trick.gate.txt BOSv1.6.2 relabel rc=1
   - k31_reflash_verdict is 'PASSED', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-prefix-trick.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - k31_reflash_verdict is 'PASSED', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-prefix-trick.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - k31_reflash_verdict is 'PASSED', not PASS
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/verdict-prefix-trick.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/verdict-prefix-trick.gate.txt BOSv1.5.3 relabel rc=1
@@ -677,25 +821,33 @@
 ### mf/wrong-image.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
   - evidence image 'bos_other.img.xz' is not the file being released 'bos_ihost-18.4.1.6_dev_20261117100010.img.xz'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-image.gate.txt BOSv1.6.2 relabel rc=1
   - evidence image 'bos_other.img.xz' is not the file being released 'bos_ihost-18.4.1.6_dev_20261117100010.img.xz'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-image.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
   - evidence image 'bos_other.img.xz' is not the file being released 'bos_ihost-18.4.1.6_dev_20261117100010.img.xz'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-image.gate.txt BOSv1.6.3-rc1 relabel rc=1
   - evidence image 'bos_other.img.xz' is not the file being released 'bos_ihost-18.4.1.6_dev_20261117100010.img.xz'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-image.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/wrong-image.gate.txt BOSv1.5.3 relabel rc=1
@@ -712,22 +864,30 @@
 
 ### mf/wrong-release.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc1', not 'BOSv1.6.2'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-release.gate.txt BOSv1.6.2 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-release.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc1', not 'BOSv1.6.3-rc1'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-release.gate.txt BOSv1.6.3-rc1 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mf/wrong-release.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mf/wrong-release.gate.txt BOSv1.5.3 relabel rc=1
@@ -744,22 +904,30 @@
 
 ### mp/complete-rc2.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/complete-rc2.gate.txt BOSv1.6.2 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/complete-rc2.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/complete-rc2.gate.txt BOSv1.6.3-rc1 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/complete-rc2.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mp/complete-rc2.gate.txt BOSv1.5.3 relabel rc=1
@@ -776,22 +944,30 @@
 
 ### mp/ui-done-wording.gate.txt BOSv1.6.2 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.2'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/ui-done-wording.gate.txt BOSv1.6.2 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/ui-done-wording.gate.txt BOSv1.6.3-rc1 asis rc=1
   - evidence is for release 'BOSv1.6.1-rc2', not 'BOSv1.6.3-rc1'
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/ui-done-wording.gate.txt BOSv1.6.3-rc1 relabel rc=1
-  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
-  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak)
+  - auto_gate is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - bundle_sha256 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - soak_k7 is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - resident_pin_reset_ui is missing or empty (iHost >= BOSv1.6.2 needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)
+  - onboarding does not name sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 (the browser walk passed for another image, or names none)
 ### mp/ui-done-wording.gate.txt BOSv1.5.3 asis rc=1
   - release line mismatch: 'BOSv1.5.3' is line 1.5, this branch is release line 1.6 (<ROOT>/version.yaml). Cut it from the 1.5 line's branch; this gate lacks that line's evidence fields. Not overridable.
 ### mp/ui-done-wording.gate.txt BOSv1.5.3 relabel rc=1

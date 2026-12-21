@@ -725,7 +725,15 @@ jobs:
             tests/heating-cards-gate.spec.ts \
             tests/resident-surface-gate.spec.ts \
             tests/destructive-fixture-gate.spec.ts \
-            tests/reset-walk-gate.spec.ts
+            tests/reset-walk-gate.spec.ts \
+            tests/onboarding-walk-gate.spec.ts
+
+      - name: the onboarding gate runner - PASS only on a real pass (green, broken spec, skip, no restore proof)
+        # tests/e2e/run-onboarding-gate.sh writes the `onboarding=PASS ... sha256=` release evidence.
+        # Driven through real Playwright against fixture projects: a broken spec, a skipped walk and a
+        # passing walk without restore proof must all come out FAIL, and a selftest line can never
+        # carry the real key. node_modules comes from the step above.
+        run: bash tests/e2e/test_onboarding_runner.sh
 
       - name: ga-telemetry-gate + consent-apply (consent markers and shippers)
         # Fixture-driven: the gate against v1/v2/stale stores, and the apply

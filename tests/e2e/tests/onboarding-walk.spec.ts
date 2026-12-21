@@ -1,89 +1,192 @@
 import { randomUUID } from 'crypto';
-import { mkdirSync, writeFileSync } from 'fs';
-import { dirname } from 'path';
+import { mkdirSync, writeFileSync, rmSync } from 'fs';
+import { dirname, join } from 'path';
 import type { Page } from '@playwright/test';
 
-import { test, expect } from '../fixtures/device';
+import { test, expect, sshCmd } from '../fixtures/device';
 import { getGAOnboardingStatus } from '../helpers/ha-api';
+import { adminAccessToken } from '../helpers/auth';
+import { ws, clientIdFor } from '../helpers/ha-ws';
+import {
+  KNOWN_STEPS, WalkTracker, parseTiers, parseExpectedTiers, walkProblems,
+  backupProblems, backupSlug, restoreProblems,
+} from '../helpers/onboarding-walk';
+import type { AuthUser, OnboardingStatus, Step } from '../helpers/onboarding-walk';
 
 /**
- * ONE full walk through the customer onboarding wizard, a screenshot of every
- * page BEFORE it is acted on (gate norm: a person reviews each page per release).
+ * ONBW - the customer onboarding wizard, walked through the BROWSER from the first page to the
+ * resident's own login. release gate step (REQUIRED; tests/e2e/run-onboarding-gate.sh).
  *
- * Opt-in: ONBOARDING_WALK=1. It is NOT destructive in the reset sense (no SSH, no
- * state wipe) but it COMPLETES the customer onboarding of the device and creates
- * one resident account, so it only runs on a bench device whose wizard is still
- * open. Needs DEVICE_PIN (run-with-device-secrets.sh) and SCREENSHOT_DIR + RELEASE.
+ *   ONBW-01  full backup of the device is taken and verified BEFORE anything is reset
+ *   ONBW-02  the wizard is walked page by page, following the pages the build really shows
+ *            (an unknown page, a page shown twice, or a page that does not advance = FAIL)
+ *   ONBW-03  the onboarding status says completed=true
+ *   ONBW-04  the new account is a resident: non-admin, non-owner, group system-users
+ *   ONBW-05  the stored telemetry consent tiers exist (the page writes them over the websocket, so
+ *            steps_done does NOT list "telemetry": the store is the truth)
+ *   ONBW-06  the resident logs in through the login page and the frontend reports is_admin=false
+ *   ONBW-07  (afterAll, always) the backup is restored and the device is verified to be where it was
  *
- * The resident account is a throwaway generated HERE at run time; its secret goes
- * to a 0600 file (WALK_ACCOUNT_FILE) for the resident-view phase, never to stdout.
- * A rejected PIN or a failed account step stops the walk with evidence and is
- * never retried (wrong PINs count toward the lockout; the account step has a
- * known dead end after a dropped request).
+ * DESTRUCTIVE (bench device only). It resets the onboarding state, restarts Core, completes the
+ * onboarding and creates one account, then restores the full backup. It never runs without BOTH
+ * ONBOARDING_WALK=1 and RESET_ONBOARDING=1 (the latter is also the guard inside the resetOnboarding
+ * fixture) and refuses before the first change when the backup is not usable.
  *
+ * Env: DEVICE_IP / DEVICE_URL, DEVICE_PIN + HA_ADMIN_PASS (run-with-device-secrets.sh), SCREENSHOT_DIR,
+ *   RELEASE, E2E_SSH_ARGS (ssh options + target, no secrets; fixtures/device.ts),
+ *   ONBOARDING_BROWSER_HOST (else PINRESET_BROWSER_HOST): the NAME the browser uses for the device,
+ *     mapped to DEVICE_IP inside the browser only. Core's login flow refuses a bare mesh IP as client_id;
+ *     a resident reaches the device by name. Needed on any mesh-IP bench (2026-12-20 run 1).
+ *   WALK_EXPECT_STEPS ("ga-setup-welcome,...") pins the exact page sequence of a release;
+ *   WALK_EXPECT_TIERS ("tier1=true,tier2=false") pins the consent the default answers must store;
+ *   WALK_ACCOUNT_FILE (0600) receives the throwaway account for a resident-view phase.
+ * The throwaway account's secret never reaches stdout, argv or a screenshot of typed digits.
  * Run with --retries=0 --project=desktop.
  */
-const STEPS = ['ga-setup-welcome', 'ga-setup-pin', 'ga-setup-gdpr', 'ga-setup-create-user',
-  'ga-setup-info-pages', 'ga-setup-analytics', 'ga-setup-ethernet'] as const;
+const BROWSER_HOST = process.env.ONBOARDING_BROWSER_HOST || process.env.PINRESET_BROWSER_HOST || '';
+if (BROWSER_HOST && process.env.DEVICE_IP) {
+  test.use({ launchOptions: { args: [`--host-resolver-rules=MAP ${BROWSER_HOST} ${process.env.DEVICE_IP}`] } });
+}
 
-test.describe('Onboarding wizard — full walk with screenshots', () => {
-  test.skip(!process.env.ONBOARDING_WALK, 'Set ONBOARDING_WALK=1: completes the customer onboarding of the device');
+const STORE_DIR = '/mnt/data/supervisor/homeassistant/.storage';
+const SHOTS = process.env.SCREENSHOT_DIR || join(__dirname, '..', 'test-results', 'onboarding-walk');
+const RELEASE = process.env.RELEASE || 'unreleased';
+const STEP_TIMEOUT: Record<string, number> = { 'ga-setup-create-user': 60_000, 'ga-setup-pin': 25_000 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  test('walk start to landing', async ({ page, deviceUrl }, testInfo) => {
-    test.setTimeout(240_000);
+async function waitForStatus(url: string, ms: number): Promise<OnboardingStatus | null> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { return await getGAOnboardingStatus(url); } catch { await sleep(3000); }
+  }
+  return null;
+}
+const readTiers = () => parseTiers((() => { try { return sshCmd(`cat ${STORE_DIR}/greenautarky_telemetry 2>/dev/null || true`); } catch { return ''; } })());
+async function authUsers(url: string): Promise<AuthUser[]> {
+  const tok = await adminAccessToken(url, clientIdFor(url));
+  const list = (await ws(url.replace(/^http/, 'ws') + '/api/websocket', tok, [{ type: 'config/auth/list' }]))[0];
+  return Array.isArray(list) ? (list as AuthUser[]) : [];
+}
+
+test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after', () => {
+  test.skip(!process.env.ONBOARDING_WALK, 'Set ONBOARDING_WALK=1: resets and completes the onboarding of a BENCH device (backup + restore)');
+
+  const email = `e2e-walk-${Date.now()}@example.invalid`;
+  const secret = `Ee2!${randomUUID()}`;
+  let slug = '', resetDone = false;
+  let pre: OnboardingStatus = {};
+  let tiersBefore = { tier1: null as boolean | null, tier2: null as boolean | null };
+  let deviceUrlSaved = '';
+
+  test.beforeAll(async ({ deviceUrl }) => {
+    test.setTimeout(30 * 60_000); // a full backup of a loaded device takes minutes
+    deviceUrlSaved = deviceUrl;
+    // ONBW-01: nothing is touched before the opt-ins hold and a verified FULL backup exists.
+    if (!process.env.RESET_ONBOARDING) throw new Error('ONBOARDING_WALK resets the device: set RESET_ONBOARDING=1 too, bench device only');
+    if (!process.env.DEVICE_IP) throw new Error('DEVICE_IP not set');
+    mkdirSync(SHOTS, { recursive: true });
+    rmSync(join(SHOTS, 'restore-verified.json'), { force: true });
+    pre = await getGAOnboardingStatus(deviceUrl);
+    tiersBefore = readTiers();
+    const made = sshCmd(`ha backups new --name onboarding-gate-${Date.now()} --raw-json`, 20 * 60_000);
+    const s = backupSlug(made);
+    if (!s) throw new Error('full backup was not created (no slug in the answer): nothing was reset');
+    slug = s;
+    writeFileSync(join(SHOTS, 'backup-slug.txt'), slug + '\n'); // survives a killed run: restore by hand from it
+    const problems = backupProblems(sshCmd(`ha backups info ${slug} --raw-json`));
+    if (problems.length) throw new Error(`backup ${slug} is not a usable full backup: ${problems.join('; ')} - nothing was reset`);
+  });
+
+  test.afterAll(async () => {
+    test.setTimeout(45 * 60_000); // a full restore restarts every container
+    if (!slug) return;
+    if (!resetDone) { // nothing changed on the device: keep no stray backup
+      try { sshCmd(`ha backups remove ${slug}`, 120_000); } catch { /* reported by the next run */ }
+      return;
+    }
+    // ONBW-07: restore the full backup, then prove the device is where it was.
+    sshCmd(`ha backups restore ${slug} --raw-json`, 25 * 60_000);
+    const post = await waitForStatus(deviceUrlSaved, 10 * 60_000);
+    const users = await authUsers(deviceUrlSaved);
+    const problems = restoreProblems(pre, post, users, email, tiersBefore, readTiers());
+    expect(problems, `restore of backup ${slug} not verified (the backup is KEPT)`).toEqual([]);
+    writeFileSync(join(SHOTS, 'restore-verified.json'), JSON.stringify({ slug, at: new Date().toISOString(), post }));
+    try { sshCmd(`ha backups remove ${slug}`, 120_000); } catch { /* a leftover backup is not a failure */ }
+  });
+
+  test('ONBW-02..06 wizard -> completed -> resident non-admin -> consent stored -> resident login', async ({ page, browser, deviceUrl, resetOnboarding }, testInfo) => {
+    test.setTimeout(900_000);
     test.skip(testInfo.project.name !== 'desktop', 'one walk, desktop project');
-    const dir = process.env.SCREENSHOT_DIR;
-    const release = process.env.RELEASE;
     const pin = process.env.DEVICE_PIN;
-    expect(dir && release, 'SCREENSHOT_DIR and RELEASE required').toBeTruthy();
-    expect(pin, 'DEVICE_PIN required').toBeTruthy();
-    mkdirSync(dir!, { recursive: true });
+    expect(pin, 'DEVICE_PIN required (run-with-device-secrets.sh)').toBeTruthy();
+    const base = BROWSER_HOST ? `http://${BROWSER_HOST}` : deviceUrl;
 
+    // The destructive fixture keeps its own guard (RESET_ONBOARDING) - it is called, never bypassed.
+    resetDone = true;
+    resetOnboarding();
     const st0 = await getGAOnboardingStatus(deviceUrl);
-    expect(st0.completed, 'wizard already completed: not resetting, stopping').toBe(false);
+    expect(st0.completed, 'the reset did not open the wizard').toBe(false);
 
     let n = 0;
-    const shot = async (name: string) => {
+    const shot = async (name: string, p: Page = page) => {
       n += 1;
-      await page.screenshot({ path: `${dir}/${String(n).padStart(2, '0')}-${name}-${release}.png` });
+      await p.screenshot({ path: `${SHOTS}/${String(n).padStart(2, '0')}-${name}-${RELEASE}.png` });
     };
-    const settle = async () => { await page.waitForTimeout(2500); };
-    const current = async (): Promise<string | null> => {
-      for (const s of STEPS) if (await page.locator(s).first().isVisible().catch(() => false)) return s;
+    const visibleSetupTags = () => page.evaluate(() => {
+      const seen = new Set<string>();
+      const walk = (root: Document | ShadowRoot | Element) => {
+        for (const el of Array.from(root.querySelectorAll('*'))) {
+          if (el.localName.startsWith('ga-setup-') && (el as HTMLElement).getClientRects().length) seen.add(el.localName);
+          if ((el as HTMLElement).shadowRoot) walk((el as HTMLElement).shadowRoot!);
+        }
+      };
+      walk(document);
+      return [...seen];
+    }).catch(() => [] as string[]);
+    const current = async (): Promise<Step | null> => {
+      for (const s of KNOWN_STEPS) if (await page.locator(s).first().isVisible().catch(() => false)) return s;
       return null;
     };
 
-    const email = `e2e-walk-${Date.now()}@example.invalid`;
-    const secret = `Ee2!${randomUUID()}`;
-    const visited: string[] = [];
+    const tracker = new WalkTracker();
+    await page.goto(`${base}/greenautarky-setup.html`);
+    await page.waitForSelector('ha-panel-greenautarky-setup, ga-setup-welcome', { timeout: 60_000 });
 
-    await page.goto(`${deviceUrl}/greenautarky-setup.html`);
-    await page.waitForSelector('ha-panel-greenautarky-setup, ga-setup-welcome', { timeout: 30_000 });
-
-    for (let i = 0; i < 14; i++) {
-      await page.waitForTimeout(1500);
+    let acted: Step | null = null, actedAt = 0, noStepSince = 0;
+    const walkEnd = Date.now() + 8 * 60_000;
+    while (Date.now() < walkEnd) {
+      await sleep(1500);
       const step = await current();
       if (!step) {
+        if ((await getGAOnboardingStatus(deviceUrl).catch(() => null))?.completed === true) break;
         if (!/greenautarky-setup/.test(page.url())) break; // left the wizard
-        await page.waitForTimeout(3000);
+        noStepSince ||= Date.now();
+        if (Date.now() - noStepSince > 45_000) {
+          await shot('NO-KNOWN-STEP-evidence');
+          throw new Error(`no known wizard page for 45 s after ${tracker.visited.join(' > ') || 'start'}; visible ga-setup-* elements: ${(await visibleSetupTags()).join(', ') || 'none'} - unknown step, the walk must be updated deliberately`);
+        }
         continue;
       }
-      if (visited[visited.length - 1] === step && step !== 'ga-setup-create-user') { await page.waitForTimeout(2000); }
-      visited.push(step);
-      await settle();
+      noStepSince = 0;
+      if (step === acted) { // acted on, and the wizard still shows it
+        if (Date.now() - actedAt > (STEP_TIMEOUT[step] ?? 30_000)) {
+          await shot(`STUCK-${step}-evidence`);
+          throw new Error(`wizard did not leave ${step} within ${(STEP_TIMEOUT[step] ?? 30_000) / 1000} s after it was submitted (after ${tracker.visited.join(' > ')}) - the wizard loops, STOPPING without a retry`);
+        }
+        continue;
+      }
+      tracker.enter(step); // unknown / repeated / out-of-order page: throws
+      await sleep(1500);
       if (step === 'ga-setup-welcome') {
         await shot('welcome');
         await page.getByRole('button', { name: /einrichten|start|begin/i }).first().click();
       } else if (step === 'ga-setup-pin') {
         await shot('pin-empty');
-        const input = page.locator('ga-setup-pin input').first();
-        await input.fill(pin!);
-        // the typed digits are never screenshotted; the step auto-submits at 6 digits
-        const hidden = await page.locator('ga-setup-pin').waitFor({ state: 'hidden', timeout: 20_000 }).then(() => true, () => false);
-        if (!hidden) {
-          await shot('pin-rejected-or-stuck');
-          throw new Error('PIN step did not advance — stopping, NOT retrying (lockout counter)');
-        }
+        await page.locator('ga-setup-pin input').first().fill(pin!);
+        // the typed digits are never screenshotted; the step auto-submits at 6 digits.
+        // A rejected PIN is never retried (wrong PINs count toward the lockout).
+        const gone = await page.locator('ga-setup-pin').waitFor({ state: 'hidden', timeout: 25_000 }).then(() => true, () => false);
+        if (!gone) { await shot('pin-rejected-or-stuck'); throw new Error('PIN step did not advance - stopping, NOT retrying (lockout counter)'); }
       } else if (step === 'ga-setup-gdpr') {
         await shot('privacy-unchecked');
         await page.locator('ga-setup-gdpr ha-checkbox').first().click();
@@ -95,10 +198,10 @@ test.describe('Onboarding wizard — full walk with screenshots', () => {
         const pw = page.locator('ga-setup-create-user input[type="password"]');
         await pw.nth(0).fill(secret);
         await pw.nth(1).fill(secret);
-        await page.waitForTimeout(800);
+        await sleep(800);
         await shot('account-filled-password-masked');
-        mkdirSync(dirname(process.env.WALK_ACCOUNT_FILE || '/dev/null'), { recursive: true });
         if (process.env.WALK_ACCOUNT_FILE) {
+          mkdirSync(dirname(process.env.WALK_ACCOUNT_FILE), { recursive: true });
           writeFileSync(process.env.WALK_ACCOUNT_FILE, JSON.stringify({ username: email, password: secret }), { mode: 0o600 });
         }
         const resp = page.waitForResponse((r) => r.url().includes('/api/greenautarky_site/create_user'), { timeout: 60_000 });
@@ -106,7 +209,7 @@ test.describe('Onboarding wizard — full walk with screenshots', () => {
         const r = await resp.catch(() => null);
         if (!r || r.status() !== 200) {
           await shot('account-FAILED-evidence');
-          throw new Error(`account step failed (status ${r ? r.status() : 'no response'}) — known dead end on retry, STOPPING`);
+          throw new Error(`account step failed (status ${r ? r.status() : 'no response'}) - known dead end on retry, STOPPING`);
         }
       } else if (step === 'ga-setup-info-pages') {
         await shot('info-page');
@@ -115,15 +218,53 @@ test.describe('Onboarding wizard — full walk with screenshots', () => {
         await shot('telemetry-consent-defaults');
         await page.locator('ga-setup-analytics ha-button').filter({ hasText: /fertig|weiter/i }).first().click();
       } else if (step === 'ga-setup-ethernet') {
-        await shot('network-ethernet-page-UNEXPECTED-in-1.6.2');
+        await shot('network-ethernet-page');
         await page.locator('ga-setup-ethernet ha-button').first().click();
       }
+      acted = step; actedAt = Date.now();
     }
-    await page.waitForTimeout(8000);
+    await sleep(8000);
     await shot('final-landing');
-    const st1 = await getGAOnboardingStatus(deviceUrl).catch(() => null);
-    console.log('steps visited:', visited.join(' > '), '| url:', new URL(page.url()).pathname,
-      '| status after:', JSON.stringify(st1));
-    expect(visited).toContain('ga-setup-create-user');
+
+    // ONBW-03/04/05: judged from the device, never from what the page claims.
+    let status: OnboardingStatus | null = null;
+    for (const end = Date.now() + 60_000; Date.now() < end;) {
+      status = await getGAOnboardingStatus(deviceUrl).catch(() => null);
+      if (status?.completed === true) break;
+      await sleep(3000);
+    }
+    let tiers = readTiers();
+    for (const end = Date.now() + 30_000; (tiers.tier1 === null || tiers.tier2 === null) && Date.now() < end;) { await sleep(3000); tiers = readTiers(); }
+    const users = await authUsers(deviceUrl);
+
+    // ONBW-06: the resident logs in through the real login page (a fresh browser context).
+    const ctx = await browser.newContext();
+    const rp = await ctx.newPage();
+    let residentIsAdmin: boolean | null = null;
+    try {
+      await rp.goto(`${base}/`);
+      await rp.waitForSelector('input[name="username"], input[type="text"]', { timeout: 60_000 });
+      await rp.locator('input[name="username"], input[type="text"]').first().fill(email);
+      await rp.locator('input[type="password"]').first().fill(secret);
+      await rp.locator('input[type="password"]').first().press('Enter');
+      await rp.waitForFunction(() => !/auth\/authorize|login/.test(location.pathname + location.search), null, { timeout: 60_000 }).catch(() => undefined);
+      for (const end = Date.now() + 60_000; residentIsAdmin === null && Date.now() < end;) {
+        residentIsAdmin = await rp.evaluate(() => {
+          const u = (document.querySelector('home-assistant') as any)?.hass?.user;
+          return u ? !!u.is_admin : null;
+        }).catch(() => null);
+        if (residentIsAdmin === null) await sleep(2000);
+      }
+      await shot('resident-after-login', rp);
+    } finally { await ctx.close(); }
+
+    console.log('steps visited:', tracker.visited.join(' > '), '| completed:', String(status?.completed),
+      '| consent tiers:', JSON.stringify(tiers), '| resident is_admin:', String(residentIsAdmin), '| backup:', slug);
+    const problems = walkProblems({
+      visited: tracker.visited, status, users, email, tiers, residentIsAdmin,
+      expectedSteps: process.env.WALK_EXPECT_STEPS ? process.env.WALK_EXPECT_STEPS.split(',').map((s) => s.trim()) : null,
+      expectedTiers: parseExpectedTiers(process.env.WALK_EXPECT_TIERS),
+    });
+    expect(problems, 'onboarding walk is not a pass').toEqual([]);
   });
 });

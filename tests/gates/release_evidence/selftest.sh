@@ -117,8 +117,8 @@ GA_RELEASE_LINE_FILE_DEFAULT="$LIVE_LINE_FILE"
 
 echo "== weekly sprint (KB #381): auto_gate / bundle_sha256 / soak_k7, driven by the LIVE field list"
 # Pinned constants (rule 7), never read back from the lib they guard.
-[[ "${GA_GATE_AUTO_FIELDS:-}" == "auto_gate bundle_sha256 soak_k7 resident_pin_reset_ui" ]] \
-  && ok "live auto field list is exactly the pinned four" || bad "live auto field list is '${GA_GATE_AUTO_FIELDS:-<unset>}'"
+[[ "${GA_GATE_AUTO_FIELDS:-}" == "auto_gate bundle_sha256 soak_k7 resident_pin_reset_ui onboarding" ]] \
+  && ok "live auto field list is exactly the pinned five" || bad "live auto field list is '${GA_GATE_AUTO_FIELDS:-<unset>}'"
 [[ "${GA_GATE_AUTO_FROM:-}" == "1.6.2" ]] && ok "switch point is pinned BOSv1.6.2" || bad "switch point is '${GA_GATE_AUTO_FROM:-<unset>}'"
 AUTO="$HERE/auto/complete-162.gate.txt"; AREL=BOSv1.6.2-rc1
 out="$(ga_release_gate_check "$AUTO" "$AREL" "$IMG")"; rc=$?
@@ -146,13 +146,22 @@ for k in ${GA_GATE_AUTO_FIELDS:-}; do
     [[ $rc -ne 0 && "$out" == *"$k"* ]] && ok "$k $mut -> refused, names $k" || bad "$k $mut: rc=$rc out=$out"
   done
 done
-[[ $na -ge 4 ]] || bad "only $na live auto keys inspected (zero-coverage guard)"
+[[ $na -ge 5 ]] || bad "only $na live auto keys inspected (zero-coverage guard)"
 # A changed bundle_sha256 (soak line untouched) means the soak was for another bundle.
 sed -E "s/^bundle_sha256=.*/bundle_sha256=$OTHER/" "$AUTO" > "$T/a.gate.txt"
 out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
 [[ $rc -ne 0 && "$out" == *"soak_k7 does not name bundle_sha256=$OTHER"* ]] && ok "soak for another bundle -> refused" || bad "soak/bundle mismatch: rc=$rc $out"
+# onboarding (rule 69): from BOSv1.6.2 the hand-typed line of the old gate is no longer evidence; it must be
+# the browser walk's line naming THIS image. (Names the key, so a different check cannot be what refuses it.)
+sed -E 's/^onboarding=.*/onboarding=PASS 2026-11-17 ~12:45 testbewohner1116/' "$AUTO" > "$T/a.gate.txt"
+out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"onboarding does not name sha256="* ]] && ok "1.6.2 hand-typed onboarding (no image sha) -> refused" || bad "hand-typed onboarding on 1.6.2: rc=$rc $out"
+sed -E 's/^onboarding=PASS/onboarding=FAIL/' "$AUTO" > "$T/a.gate.txt"
+out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"onboarding is 'FAIL"* ]] && ok "1.6.2 onboarding=FAIL from the runner -> refused" || bad "onboarding FAIL on 1.6.2: rc=$rc $out"
 # Scope: below 1.6.2 not required; non-iHost not required; 1.6.2 rc/final and later required.
-astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7|resident_pin_reset_ui)=/d' "$AUTO"; }
+# onboarding is also a generic key: below the switch point it is the hand-typed line, so it is rewritten, not removed.
+astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7|resident_pin_reset_ui)=/d; s/^onboarding=.*/onboarding=PASS 2026-11-17 ~12:45 testbewohner1116/' "$AUTO"; }
 for r in BOSv1.6.1 BOSv1.6.1-rc5; do
   line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
