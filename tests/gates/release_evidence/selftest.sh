@@ -160,7 +160,7 @@ sed -E 's/^onboarding=PASS/onboarding=FAIL/' "$AUTO" > "$T/a.gate.txt"
 out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
 [[ $rc -ne 0 && "$out" == *"onboarding is 'FAIL"* ]] && ok "1.6.2 onboarding=FAIL from the runner -> refused" || bad "onboarding FAIL on 1.6.2: rc=$rc $out"
 # Scope: below 1.6.2 not required; non-iHost not required; 1.6.2 rc/final and later required.
-# onboarding is also a generic key: below the switch point it is the hand-typed line, so it is rewritten, not removed.
+# onboarding is also a generic key: below the switch point it is the hand-typed line, so its value is replaced instead of the line being dropped.
 astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7|resident_pin_reset_ui)=/d; s/^onboarding=.*/onboarding=PASS 2026-11-17 ~12:45 testbewohner1116/' "$AUTO"; }
 for r in BOSv1.6.1 BOSv1.6.1-rc5; do
   line_for "$r"
