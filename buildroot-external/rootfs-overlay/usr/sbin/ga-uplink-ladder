@@ -83,8 +83,12 @@
 # keeps its address and its route, and can be probed while it is demoted.
 #   leave eth0   2 strikes: the active eth0 probe is not clean, and again after
 #                $GA_UPLINK_STRIKE_GAP_S (30 s) - AND the Wi-Fi path probes
-#                clean. No clean alternative = stay (never leave the last
-#                working path), loudly.
+#                clean. Never SWITCH BY METRIC to a path that is not clean
+#                (the last working path stays up) - but then the decision is
+#                handed to the rung logic below (Odoo #2385 F-D): Ethernet and
+#                Wi-Fi dead behind one router must still bring a spare (the
+#                dongle, the modem) up. Same for an already demoted Ethernet
+#                whose fallback has died too.
 #   back to eth0 hysteresis: $GA_UPLINK_RETURN_CLEAN clean eth0 probes in a row
 #                AND $GA_UPLINK_MIN_DWELL_S on the fallback (no ping-pong); at
 #                once if the fallback itself stops being clean while eth0 is.
@@ -191,7 +195,11 @@ RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
 PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
-METERED_RE="${GA_UPLINK_METERED_RE:-^GA-[0-9]+$}"
+# A metered (SIM) rung is identified by its PROFILE NAME - the only handle that tells the dongle from the
+# customer Wi-Fi on the one shared radio (wlan0). `openstick-auto` is what ga-openstick-autoconnect creates
+# (its CONN_NAME; pinned by a test that reads it from that script); `GA-<n>` is the older profile named after
+# the stick's SSID. Before Odoo #2385 F-F only `GA-<n>` matched, so the real dongle was probed every 600 s.
+METERED_RE="${GA_UPLINK_METERED_RE:-^(GA-[0-9]+|openstick-auto)$}"
 PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
 PATHS_JSON="[]"
 FAILOVER="${GA_UPLINK_FAILOVER:-1}"
@@ -717,7 +725,12 @@ failover_tick() {
         # $GA_UPLINK_ACTIVE_ALT_S (one attempt; it may be the metered SIM path)
         if [ -n "$_alt" ]; then
             _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
-            [ $((NOW - _at)) -ge "${GA_UPLINK_ACTIVE_ALT_S:-300}" ] && probe_now "$_alt" 1 >/dev/null
+            # a metered SIM carrying the device keeps its own (longer) cadence: a dead Ethernet that is
+            # demoted for hours must not turn the dongle into a probe every 5 min (Odoo #2385 F-D/F-F)
+            _ai="${GA_UPLINK_ACTIVE_ALT_S:-300}"
+            _ac=$($NMCLI -t -f GENERAL.CONNECTION device show "$_alt" 2>/dev/null | cut -d: -f2-)
+            if printf '%s' "$_ac" | grep -Eq "$METERED_RE" && [ "$_ai" -lt "$PATHS_METERED_S" ]; then _ai="$PATHS_METERED_S"; fi
+            [ $((NOW - _at)) -ge "$_ai" ] && probe_now "$_alt" 1 >/dev/null
         fi
         _va=dead; [ -n "$_alt" ] && _va=$(sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p' "$PATHS_DIR/$_alt.json" 2>/dev/null)
         if [ "$_ve" = clean ]; then _good=$((_good + 1)); else _good=0; fi
@@ -726,6 +739,11 @@ failover_tick() {
             eth_restore "fallback ${_alt:-none} is ${_va:-unmeasured}, $ETH_IF clean - never stay on the worse path" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
         elif [ "$_good" -ge "$RETURN_CLEAN" ] && [ $((NOW - _since)) -ge "$MIN_DWELL_S" ]; then
             eth_restore "$ETH_IF clean on $_good probes in a row after $((NOW - _since))s on ${_alt:-none}" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
+        elif [ "$_ve" != clean ] && [ "${_va:-dead}" != clean ]; then
+            # Ethernet demoted earlier, now the fallback is not clean either (one router behind both): the
+            # metric has nothing left to offer - let the rung logic bring a spare up (Odoo #2385 F-D, demoted branch)
+            log warning "$ETH_IF demoted since $((NOW - _since))s and the fallback ${_alt:-none} is '${_va:-?}' too ($ETH_IF=$_ve) - handing over to the rung logic"
+            return 1
         else
             log notice "$ETH_IF demoted since $((NOW - _since))s: $ETH_IF=$_ve ($_good/$RETURN_CLEAN clean), ${_alt:-none}=${_va:-?}"
         fi
@@ -747,8 +765,11 @@ failover_tick() {
     fi
     _va=$(probe_now "$_alt" 3)
     if [ "$_va" != clean ]; then
-        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - keeping $ETH_IF (no clean path to switch to)"
-        return 0
+        # Not a decision: no clean path by METRIC. The rung logic below may still bring a spare
+        # UP (dongle Wi-Fi, modem) - Ethernet and the Wi-Fi dead behind one router must not pin
+        # the device to the dead cable for ever (Odoo #2385 F-D, a regression against 1.6.1).
+        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - no clean path to switch to by metric, handing over to the rung logic"
+        return 1
     fi
     if ! $NMCLI device modify "$ETH_IF" ipv4.route-metric "$DEMOTE_METRIC" >/dev/null 2>&1; then
         log warning "could not demote $ETH_IF (nmcli device modify failed) - staying"
@@ -940,9 +961,12 @@ return_check() {
     read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
     if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
     _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
-    # candidates: another Wi-Fi profile ranked above the active one, allowed to
-    # autoconnect, neither parked nor recently tried. Highest priority first.
-    _best=""; _bp=""
+    # candidates: another Wi-Fi or Ethernet profile ranked above the active one, allowed to
+    # autoconnect, neither parked nor recently tried, AND whose medium is there (a cable with
+    # carrier / an SSID in a fresh scan). The medium is part of the candidate test: ranking
+    # first and checking only the winner let an armed Ethernet profile with no cable shadow a
+    # healed Wi-Fi for ever (Odoo #2385, F-E). Highest priority first.
+    _best=""; _bp=""; _rs=0; _skipped=""
     $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
     while IFS=: read -r _n _t _a; do
         [ "$_n" = "$_act" ] && continue
@@ -955,14 +979,19 @@ return_check() {
         fi
         if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
         [ "$_pp" -gt "$_ap" ] || continue
-        if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
+        [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ] || continue
+        if [ "$_t" = 802-3-ethernet ]; then
+            eth_has_carrier "$_n" || { _skipped="$_skipped '$_n' (no carrier)"; continue; }
+        else
+            # the scan cache goes stale: ask the radio once (no data cost), then require the SSID
+            [ "$_rs" = 1 ] || { rescan_wait; _rs=1; }
+            wifi_in_range "$_n" || { _skipped="$_skipped '$_n' (not in range)"; continue; }
+        fi
+        _best="$_n"; _bp="$_pp"
     done < "$STATE.ret-list"
     rm -f "$STATE.ret-list"
-    [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
-    # the scan cache goes stale: ask the radio (no data cost), then require the SSID
-    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
-    if ! $_have "$_best"; then
-        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
+    if [ -z "$_best" ]; then
+        [ -f "$RET_SEEN" ] && log notice "return: no higher-ranked rung is usable any more${_skipped:+ -$_skipped} - stability count reset"
         rm -f "$RET_SEEN"; return 1
     fi
     read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }

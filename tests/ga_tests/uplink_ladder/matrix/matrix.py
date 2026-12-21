@@ -44,6 +44,29 @@ BOARDS = {
 PARK = {"ihost": 900, "ihost3": 900, "dsgw": 600}      # COOLDOWN_S / GA_LADDER_MODEM_BACK_S of the code under test
 UNSCORED_STAY_S = 1800
 
+# --- field-configuration layouts (Odoo #2385, 2026-12-20): the iHost as it is REALLY configured -------------------------------
+# ihx-<E><c?><d?>   E = e: Ethernet profile with autoconnect=yes (enabled by the fm; the cable may or may not be in)
+#                       o: Ethernet profile present but autoconnect=no (the shipped default, "Ethernet off")
+#                   c = a customer Wi-Fi profile ('home-wifi', priority 10)       d = the SIM dongle profile
+# EVERY layout carries the image's install Wi-Fi ('GreenAutarky-Install', priority -10, seeded by the image) and names the dongle
+# profile as ga-openstick-autoconnect does ('openstick-auto', priority -20) - the old boards call it 'GA-5320', a name the field never has.
+ORDER = ("eth", "prim", "inst", "spare")         # rank, best first (Ethernet > customer Wi-Fi > install Wi-Fi > dongle)
+def _ihx_roles(e, c, d):
+    r = []
+    if e in "eo": r.append(("eth", "Wired connection 1", "802-3-ethernet", "eth0", "eth0", 100, 0))
+    if c: r.append(("prim", "home-wifi", "802-11-wireless", "wlan0", "wlan0", 600, 10))
+    r.append(("inst", "GreenAutarky-Install", "802-11-wireless", "wlan0", "wlan0", 600, -10))
+    if d: r.append(("spare", "openstick-auto", "802-11-wireless", "wlan0", "wlan0", 600, -20))
+    return r
+LAYOUTS = []
+for _e in "eo":
+    for _c in (0, 1):
+        for _d in (0, 1):
+            _k = f"ihx-{_e}{'c' if _c else ''}{'d' if _d else ''}"
+            BOARDS[_k] = {"modem": 0, "ethif": "eth0", "roles": _ihx_roles(_e, _c, _d), "off": (["eth"] if _e == "o" else [])}
+            PARK[_k] = 900
+            LAYOUTS.append(_k)
+
 # --- the stated bounds (pinned constants, derived from the code; NOT read from the ladder, rule 7) -------------
 def bounds(board):
     p = PARK[board]
@@ -86,7 +109,7 @@ class World:
         with open(os.path.join(w, "world/rungs"), "w") as f:
             for role, name, typ, dev, ipif, met, prio in self.b["roles"]:
                 f.write(f"{name}|{typ}|{dev}|{ipif}|{met}|{prio}\n")
-                open(f"{w}/world/auto/{name}", "w").write("yes\n")
+                open(f"{w}/world/auto/{name}", "w").write("no\n" if role in self.b.get("off", ()) else "yes\n")
                 os.makedirs(f"{w}/sys/{dev}", exist_ok=True)
                 open(f"{w}/sys/{dev}/carrier", "w").write("1\n")
         shutil.copy(os.path.join(FX, "logger"), os.path.join(w, "bin/logger"))
@@ -226,7 +249,8 @@ def judge(w):
     def flag(inv, k, msg): bad.setdefault(inv, []).append(f"t{k}: {msg}")
     n = len(tr)
     S = lambda rec, r: rec["states"][r]
-    simname = {w.name("spare")}
+    simname = {w.name("spare")} if "spare" in w.roles else set()
+    avail = [r for r in w.roles if r not in w.b.get("off", ())]     # a profile with autoconnect=no is no rung (Ethernet default-off)
     nm_ = lambda rec: rec["nm"]
     text = lambda rec: "\n".join(f"{l[1]}|{l[2]}" for l in rec["log"])
 
@@ -238,7 +262,7 @@ def judge(w):
     # I1 / I5: parked on a 0/3 rung while another rung carries internet (I1: 3/3, I5: any >0/3)
     for inv, good in (("I1", INTERNET), ("I5", INTERNET + ("lim1",))):
         fl = [rec["post"] is not None and S(rec, rec["post"]) == "dead"
-              and any(S(rec, r) in good for r in w.roles if r != rec["post"]) for rec in tr]
+              and any(S(rec, r) in good for r in avail if r != rec["post"]) for rec in tr]
         for s, ln in runs_of(fl):
             if ln * TICK > B[inv]:
                 flag(inv, s, f"on a 0/3 rung '{tr[s]['post']}' for {ln * TICK}s (> {B[inv]}s) while another rung had {'3/3' if inv == 'I1' else '>0/3'} probes")
@@ -275,9 +299,9 @@ def judge(w):
     # I4: a HARM RUN = ticks on which the device is on a dead rung or has no default route although another rung carries internet.
     # The ladder makes harm runs by TRYING a rung it cannot know is bad (return / modem-return trial). Two harm runs that start
     # less than RETURN_GAP_S (1800 s, the ladder's own anti-flap constant for returns) apart in a steady world = a loop.
-    order = [r for r in ("eth", "prim", "spare") if r in w.roles]
+    order = [r for r in ORDER if r in avail]
     harm = [(rec["post"] is None or S(rec, rec["post"]) in ("dead", "nodhcp"))
-            and any(S(rec, r) in INTERNET for r in w.roles if r != rec["post"]) for rec in tr]
+            and any(S(rec, r) in INTERNET for r in avail if r != rec["post"]) for rec in tr]
     starts = [s for s, ln in runs_of(harm) if s > 0 and not tr[s]["ev"] and not tr[s - 1]["ev"]]
     for a_, b_ in zip(starts, starts[1:]):
         if b_ - a_ < B["I4_window"] and not any(tr[j]["ev"] for j in range(a_, b_ + 1)):
@@ -295,7 +319,7 @@ def judge(w):
     fl, last_try = [], {}
     for rec in tr:
         on = rec["post"]
-        others = [r for r in w.roles if on is not None and r != on and S(rec, r) in ("full", "lim3", "lim1", "dead", "nodhcp")]
+        others = [r for r in avail if on is not None and r != on and S(rec, r) in ("full", "lim3", "lim1", "dead", "nodhcp")]
         fl.append(on is not None and S(rec, on) in ("lim3", "lim1") and bool(others))
     demoting = any(c.startswith("device modify") for rec in tr for c in rec["nm"])   # failover by metric: the spare is already up and probed every tick
     for s, ln in ([] if demoting else runs_of(fl)):
@@ -306,7 +330,7 @@ def judge(w):
                 flag("I11", s, f"on limited rung '{w.name(tr[s]['post'])}' for {(x - s) * TICK}s without ever trying a spare that has carrier (> {B['I11']}s)"); break
 
     # I6: default route
-    usable = lambda rec: any(S(rec, r) in ROUTEABLE for r in w.roles)
+    usable = lambda rec: any(S(rec, r) in ROUTEABLE for r in avail)
     nr = [rec["post"] is None and usable(rec) for rec in tr]
     for s, ln in runs_of(nr):
         cause_ladder = tr[s]["pre"] is not None
@@ -329,12 +353,12 @@ def judge(w):
 
     # I8: on a limited rung (3/3 or 1/3 probes) while another rung is `full`
     fl = [rec["post"] is not None and S(rec, rec["post"]) in ("lim3", "lim1")
-          and any(S(rec, r) == "full" for r in w.roles if r != rec["post"]) for rec in tr]
+          and any(S(rec, r) == "full" for r in avail if r != rec["post"]) for rec in tr]
     for s, ln in runs_of(fl):
         if ln * TICK > B["I8"]:
             flag("I8", s, f"on limited rung '{tr[s]['post']}' ({S(tr[s], tr[s]['post'])}) for {ln * TICK}s (> {B['I8']}s) while another rung was full")
     # I9: a higher-ranked rung that is `full` again carries the device again (Ethernet > customer Wi-Fi > SIM)
-    order = [r for r in ("eth", "prim", "spare") if r in w.roles]
+    order = [r for r in ORDER if r in avail]
     for hi in order[:-1]:
         for tag, cond, bnd in (("full", lambda r: r == "full", B["I9"]), ("limited", lambda r: r != "full", B["I9_lim"])):
             fl = [rec["post"] is not None and rec["post"] != hi and order.index(rec["post"]) > order.index(hi)
@@ -342,6 +366,30 @@ def judge(w):
             for s, ln in runs_of(fl):
                 if ln * TICK > bnd:
                     flag("I9", s, f"healed '{w.name(hi)}' is full but the device stays on lower rung '{w.name(tr[s]['post'])}' ({tag}) for {ln * TICK}s (> {bnd}s)")
+    # I14: no silent stay (Odoo #2385, F-E). A higher-ranked rung that is `full` again and in range, with the device standing on a lower
+    # rung that is `full` too, for more than 14 ticks (one park window + the return guards): the ladder must SAY something about that rung
+    # in the run (a `return:` line - waiting, in range, no carrier ...). A stay without a single log line is a decision nobody can read.
+    # Not judged on the modem board (its return path is the park-window one and logs differently).
+    if not w.b["modem"]:
+        order = [r for r in ORDER if r in avail] or [r for r in ("eth", "prim", "spare") if r in w.roles]
+        for hi in order[:-1]:
+            fl = [rec["post"] is not None and rec["post"] != hi and rec["post"] in order and order.index(rec["post"]) > order.index(hi)
+                  and S(rec, hi) == "full" and S(rec, rec["post"]) == "full" for rec in tr]
+            for s, ln in runs_of(fl):
+                if ln > 14 and not any(w.name(hi) in l[2] and "return" in l[2] for x in range(s, s + ln) for l in tr[x]["log"]):
+                    flag("I14", s, f"healed '{w.name(hi)}' is full for {ln} ticks while the device stays on '{w.name(tr[s]['post'])}' and the ladder logs nothing about '{w.name(hi)}'")
+    # I13: no needless switch. Leaving a rung that is `full` (and has been for 3 ticks, no world event since) for a lower-ranked one
+    # is a switch the world did not ask for (a healthy device must cost nothing: no probe storm, no park, no reconnect).
+    nm2role = {w.name(r): r for r in w.roles}
+    rank = lambda r: ORDER.index(r) if r in ORDER else 99
+    for i, rec in enumerate(tr):
+        if i < 3 or any(tr[j]["ev"] for j in range(i - 2, i + 1)): continue
+        for l in rec["log"]:
+            m = re.match(r"SWITCH seq=\d+ from=(.+?) to=(.+?) reason=", l[2])
+            if not m or m.group(1) not in nm2role or m.group(2) not in nm2role: continue
+            f_, t_ = nm2role[m.group(1)], nm2role[m.group(2)]
+            if S(tr[i - 1], f_) == "full" and S(rec, f_) == "full" and rank(t_) > rank(f_):
+                flag("I13", rec["k"], f"needless switch away from healthy rung '{m.group(1)}' to lower-ranked '{m.group(2)}' (no world event for 3 ticks)")
     return bad, {"gap_hits": gap_hits}
 
 
@@ -363,6 +411,10 @@ def S_(board, init, events=(), reboots=(), ticks=180, eager=1, ethif_fix=0, labe
 
 
 def full_matrix():
+    return old_full_matrix() + class_matrix()
+
+
+def old_full_matrix():
     out = []
     for b in ("ihost", "dsgw"):
         for p in STATES:
@@ -400,6 +452,77 @@ def full_matrix():
     return out
 
 
+# ---------------------------------------------------------------------------------------------------
+# the field-configuration matrix (Odoo #2385): layout x initial wiring x failure sequence, for the iHost
+# ---------------------------------------------------------------------------------------------------
+def _variants(lay):
+    """initial states per layout: (tag, {role: state}). Wi-Fi 'in range' = full, out of range = nocarrier."""
+    roles = [r[0] for r in BOARDS[lay]["roles"]]
+    has = lambda r: r in roles
+    out = []
+    def mk(tag, **kw):
+        init = {r: kw.get(r, "full") for r in roles}
+        out.append((tag, init))
+    mk("allin")                                                  # everything in range / plugged, all with internet
+    mk("siteok", inst="nocarrier")                               # customer site: install Wi-Fi out of range
+    if has("eth"): mk("nocable", eth="nocarrier", inst="nocarrier")   # Ethernet profile armed, no cable in the socket (F-E)
+    if has("prim"): mk("nocust", prim="nocarrier")               # customer Wi-Fi out of range, install Wi-Fi in range
+    if has("eth"): mk("nocable-install", eth="nocarrier", **{k: "nocarrier" for k in ("prim",) if has(k)})   # install phase: Ethernet armed without cable, only the install Wi-Fi (+ dongle) in range
+    mk("dongleonly", **{k: "nocarrier" for k in ("prim", "inst") if has(k)})   # only the cable (if any) and the dongle
+    seen, res = set(), []
+    for t, i in out:
+        key = tuple(sorted(i.items()))
+        if key in seen or _primary(lay, i) is None: continue
+        seen.add(key); res.append((t, i))
+    return res
+
+
+def _primary(lay, init):
+    """the rung that should carry the device: best-ranked ENABLED rung that has internet"""
+    off = BOARDS[lay].get("off", ())
+    for r in ORDER:
+        if r in init and r not in off and init[r] in INTERNET: return r
+    return None
+
+
+def _sequences(lay, init, P):
+    seqs = [("idle", [], [])]
+    if P is None: return seqs
+    ranked = [r for r in ORDER if r in init and r not in BOARDS[lay].get("off", ()) and r != P and init[r] in INTERNET]   # in range
+    seqs += [("P-dead", [(20, P, "dead")], []),
+             ("P-dead-heal", [(20, P, "dead"), (50, P, "full")], []),
+             ("P-nocarrier-heal", [(20, P, "nocarrier"), (50, P, "full")], []),
+             ]
+    # A rung passing 1 of 3 probes: the path-probe fixture answers the FIRST attempt of every probe, so the Ethernet failover's
+    # single-attempt strike probe always passes and the Ethernet is never demoted (I8). With real loss the strike probe fails
+    # about 2 of 3 times, so this is a fixture artefact, not a ladder finding: not generated for Ethernet (see report, "unproven").
+    if P != "eth": seqs.append(("P-lim-heal", [(20, P, "lim1"), (50, P, "full")], []))
+    if P == "eth": seqs.append(("P-nodhcp-heal", [(20, P, "nodhcp"), (50, P, "full")], []))
+    seqs.append(("all-dead-heal", [(20, r, "dead") for r in [P] + ranked] + [(50, P, "full")], []))
+    if "spare" in init and P != "spare":   # F-D: everything but the SIM dongle dies together (one router, one line)
+        seqs.append(("router-dead-heal", [(20, r, "dead") for r in ranked + [P] if r != "spare"] + [(50, P, "full")], []))
+    seqs.append(("reboot-on-fallback", [(20, P, "dead"), (70, P, "full")], [50]))
+    ev, k, cur = [], 20, "dead"
+    while k < 110: ev.append((k, P, cur)); cur = "full" if cur == "dead" else "dead"; k += 3
+    seqs.append(("P-flap3", ev, []))
+    if "eth" in init and P != "eth" and "eth" not in BOARDS[lay].get("off", ()):
+        seqs.append(("cable-plugged-later", [(30, "eth", "full")], []))
+    if P == "eth": seqs.append(("cable-pulled-replugged", [(20, "eth", "nocarrier"), (60, "eth", "full")], []))
+    return seqs
+
+
+def class_matrix():
+    out = []
+    for lay in LAYOUTS:
+        for tag, init in _variants(lay):
+            P = _primary(lay, init)
+            for sn, ev, rb in _sequences(lay, init, P):
+                s = S_(lay, init, ev, rb, ticks=120, label=f"{tag}|{sn}|P={P}")
+                s["P"] = P; s["seq"] = sn; s["variant"] = tag
+                out.append(s)
+    return out
+
+
 # the sample the CI job runs: one or more per behaviour, ~6 h each
 CI_SET = [
     S_("dsgw", {}),                                                                                         # healthy (all rungs full); the I3 golden covers the iHost too
@@ -410,6 +533,26 @@ CI_SET = [
     S_("dsgw", {"prim": "dead", "spare": "lim3"}, [(60, "prim", "full")], reboots=[100], eager=0),          # healed Ethernet, NM does not help, reboot wipes the scores
     S_("ihost", {"prim": "nodhcp", "spare": "full"}),                                                       # Wi-Fi associated without DHCP, dongle works
     S_("ihost3", {"eth": "dead", "prim": "dead", "spare": "full"}),                                         # Ethernet + Wi-Fi dead behind one router, dongle works
+]
+
+
+def _cls(lay, variant, seq):
+    for s_ in class_matrix():
+        if s_["board"] == lay and s_["variant"] == variant and s_["seq"] == seq: return s_
+    raise SystemExit(f"class scenario {lay}/{variant}/{seq} no longer generated")
+
+
+# Field-configuration scenarios (Odoo #2385). F-E RED PROOF: Ethernet enabled (profile armed) but NO cable, customer Wi-Fi dies and heals while the
+# dongle carries: the device must go back to the Wi-Fi (I9); on the head it stays on the SIM for ever (known-findings F-E). The two known-good twins
+# differ in exactly one thing each (Ethernet off / cable plugged) and stay green.
+CI_SET += [
+    _cls("ihx-ecd", "nocable", "P-dead-heal"),           # F-E (red on the head, listed in known-findings.txt)
+    _cls("ihx-ocd", "siteok", "P-dead-heal"),            # known good: same wiring, Ethernet profile OFF -> returns to the Wi-Fi
+    _cls("ihx-ecd", "siteok", "P-dead-heal"),            # known good (I9/I14; F-F only): Ethernet armed WITH cable and internet, Ethernet dies and heals -> returns
+    _cls("ihx-e", "allin", "P-dead-heal"),               # known good, every invariant: Ethernet enabled + cable, install Wi-Fi, no dongle (the commonest prod class)
+    _cls("ihx-oc", "allin", "P-dead-heal"),              # known good, every invariant: Ethernet off, customer + install Wi-Fi, no dongle
+    _cls("ihx-ecd", "allin", "router-dead-heal"),        # F-D on the iHost with Ethernet enabled
+    _cls("ihx-ocd", "nocust", "P-dead-heal"),            # F-G: customer Wi-Fi profile out of range hides a healed install Wi-Fi
 ]
 
 
@@ -455,6 +598,20 @@ def measure(w, sc):
     ex = {}
     ev = sc["events"]
     spare = "spare"
+    P = sc.get("P")
+    if P:   # class matrix: seconds from the first failure of P to a working other rung, and from P's last heal back onto P
+        ok = lambda rec, r: rec["states"][r] in INTERNET
+        fails = [k for k, r, s_ in ev if r == P and s_ != "full"]
+        heals = [k for k, r, s_ in ev if r == P and s_ == "full"]
+        if fails:
+            k0 = fails[0]
+            ex["to_fallback_s"] = next(((r["k"] - k0) * TICK for r in w.trace if r["k"] >= k0 and r["post"] not in (None, P) and ok(r, r["post"])), None)
+        if heals:
+            k1 = heals[-1]
+            ex["return_s"] = next(((r["k"] - k1) * TICK for r in w.trace if r["k"] >= k1 and r["post"] == P), None)
+        ex["final"] = w.name(w.trace[-1]["post"]) if w.trace[-1]["post"] else None
+        ex["final_on_P"] = w.trace[-1]["post"] == P
+        ex["switches"] = sum(1 for r in w.trace for l in r["log"] if l[2].startswith("SWITCH seq="))
     for k, r, s in ev:
         if r == "prim" and s in ("dead", "lim1", "nocarrier", "nodhcp", "lim3") and "to_spare" not in ex and sc["init"].get("prim", "full") == "full":
             d = first_post(w, spare, k)
