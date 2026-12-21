@@ -83,8 +83,12 @@
 # keeps its address and its route, and can be probed while it is demoted.
 #   leave eth0   2 strikes: the active eth0 probe is not clean, and again after
 #                $GA_UPLINK_STRIKE_GAP_S (30 s) - AND the Wi-Fi path probes
-#                clean. No clean alternative = stay (never leave the last
-#                working path), loudly.
+#                clean. Never SWITCH BY METRIC to a path that is not clean
+#                (the last working path stays up) - but then the decision is
+#                handed to the rung logic below (Odoo #2385 F-D): Ethernet and
+#                Wi-Fi dead behind one router must still bring a spare (the
+#                dongle, the modem) up. Same for an already demoted Ethernet
+#                whose fallback has died too.
 #   back to eth0 hysteresis: $GA_UPLINK_RETURN_CLEAN clean eth0 probes in a row
 #                AND $GA_UPLINK_MIN_DWELL_S on the fallback (no ping-pong); at
 #                once if the fallback itself stops being clean while eth0 is.
