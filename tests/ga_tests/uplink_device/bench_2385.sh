@@ -463,7 +463,7 @@ esac
 
 need_env
 mkdir -p "$OUT"
-dev true || die "no SSH path to the device (certificate expired? the bench device must be reachable before the test starts)"
+dev true || die "no SSH path to the device (certificate invalid or missing? the bench device must be reachable before the test starts)"
 dev "mkdir -p $D && test -w $D" || die "cannot create $D on the device"
 trap 'echo "bench: stopping the runner, device cleanup, dongle port OFF"; dev "systemctl stop ladder2385-runner.service; sh $D/cleanup.sh" >/dev/null 2>&1; hub_down' EXIT
 write_dev common.sh device_common; write_dev sampler.sh device_sampler; write_dev cleanup.sh device_cleanup; write_dev runner.sh device_runner

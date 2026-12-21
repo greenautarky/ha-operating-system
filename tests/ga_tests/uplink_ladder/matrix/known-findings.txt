@@ -191,7 +191,7 @@ ihx-ed:eth=nocarrier,inst=nocarrier,spare=full|nocable|cable-plugged-later|P=spa
 # F-D/F-E/F-G and the I7b (cadence) part of F-F are fixed and their entries are gone. What remains of F-F is its I7a part: a metered SIM path that keeps a
 #      standby default route while Ethernet carries the device is still probed on the 1800 s cadence (no longer on 600 s). The F-D hand-over makes this state
 #      reachable in the ten scenarios below (device went to the dongle, Ethernet healed, NM keeps the dongle route): one 3-attempt probe per 30 min, i.e. the
-#      same cost class as the older entries of this finding. Not fixed here: skipping standby metered paths in path_probe_tick is a separate change.
+#      same cost class as the older entries of this finding. Out of scope for this change: skipping standby metered paths in path_probe_tick is a separate change.
 ihost3:eth=full,prim=dead,spare=full|eth@30=dead,eth@90=full|180t  I7a  F-F
 ihost3:eth=full,prim=dead,spare=lim3|eth@30=dead,eth@90=full|180t  I7a  F-F
 ihx-ed:eth=full,inst=full,spare=full|allin|all-dead-heal|P=eth|120t  I7a  F-F
