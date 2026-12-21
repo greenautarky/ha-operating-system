@@ -141,6 +141,16 @@ env GA_BOARD=dsgw210 PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$RR" bas
 grep -qE '^Board: dsgw210 .*channel file: https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1\.6/dsgw210/stable\.json$' "$W/out" \
   && ok "dsgw210 on stable: the channel file is line/1.6/dsgw210/stable.json (rc=$RC)" || { bad "dsgw210 on stable: wrong channel file: $(grep -m1 '^Board:' "$W/out")"; tail -n 3 "$W/out" | sed 's/^/          /'; }
 
+# ... and a copy of the script whose tree has NO board-channel-dir.sh refuses for the DSGW (exit 1, the cause named)
+# instead of silently reading the iHost files; the iHost is not affected by the missing rule.
+mkdir -p "$W/norule/scripts/lib"; cp "$ROOT/scripts/check-images.sh" "$W/norule/scripts/"; cp "$ROOT/scripts/lib/"*.sh "$W/norule/scripts/lib/"
+printf '#!/bin/sh\nprintf "%%s\\n" "HASSIO_VERSION_URL ?= \\"https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1.6/\\""\n' > "$W/norule/scripts/apply-haos-patches.sh"; chmod +x "$W/norule/scripts/apply-haos-patches.sh"
+env GA_BOARD=dsgw210 PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$RR" bash "$W/norule/scripts/check-images.sh" > "$W/out" 2>&1; RC=$?
+{ [ "$RC" = 1 ] && grep -q "board-channel-dir.sh missing" "$W/out"; } && ok "dsgw210 without board-channel-dir.sh: refused (exit 1, cause named)" || { bad "dsgw210 without the rule: rc=$RC"; tail -n 3 "$W/out" | sed 's/^/          /'; }
+env PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$ROOT" bash "$W/norule/scripts/check-images.sh" > "$W/out" 2>&1
+grep -qE '^Board: ihost .*channel file: https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1\.6/stable\.json$' "$W/out" \
+  && ok "ihost without board-channel-dir.sh: unchanged channel file line/1.6/stable.json" || bad "ihost without the rule: $(grep -m1 '^Board:' "$W/out")"
+
 # ---- red proof: the pre-change script (iHost pin file + armv7 whatever the board) --------------------
 mkdir -p "$W/old/lib"; cp "$ROOT/scripts/lib/tree-paths.sh" "$W/old/lib/"
 cp "$ROOT/scripts/check-images.sh" "$W/old/check-images.sh"
