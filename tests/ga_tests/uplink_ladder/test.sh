@@ -667,6 +667,34 @@ fo_reset; pv eth0 dead; pv wlan0 dead; fotick 1000000
 fo_reset; pv eth0 unclean; pv wlan0 clean; fotick 1000000
 demoted && PASS "FO-05 'unclean' (loss/slow/portal) counts like dead: switch to the clean path" || FAIL "FO-05" "$(tr '\n' ';' < "$WORK/nm.all")"
 
+# Odoo #2385 F-D (regression against 1.6.1): Ethernet AND the Wi-Fi dead behind one router, the dongle healthy. The old
+# "no clean alternative" branch of failover_tick said "decided" (return 0), so the rung logic - the only code that can bring the
+# dongle up - never ran and the device stayed on the dead cable for ever.
+fo_reset
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+pv eth0 dead; pv wlan0 dead
+for t in 1000000 1000120 1000240; do tick limited "$WORK/fo3-profiles" $t; done
+grep -q "connection up openstick-auto" "$WORK/nm.all" && ! demoted && PASS "FO-04b F-D: eth0 AND Wi-Fi dead, dongle spare: the rung logic runs and brings the dongle up (no metric demotion)" \
+  || FAIL "FO-04b F-D (the device stays on the dead cable)" "$(tr '\n' ';' < "$WORK/nm.all")"
+# must-not-flag: a clean alternative is still handled by the metric alone - no rung logic, nothing parked or taken down
+fo_reset; pv eth0 dead; pv wlan0 clean; for t in 1000000 1000120 1000240; do fotick $t; done
+demoted && nodown && [ "$(parked_count)" = 0 ] && PASS "FO-04c F-D must-not-flag: eth0 dead + clean Wi-Fi is still a pure metric demotion (nothing parked, nothing down)" || FAIL "FO-04c" "$(tr '\n' ';' < "$WORK/nm.all")"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"
+
+# the fallback that carries the device is re-probed every 300 s - but a METERED SIM path keeps its 1800 s cadence (a dead cable that stays
+# demoted for hours must not turn the dongle into a probe every 5 minutes; found by the matrix once F-D could reach this branch)
+for _c in home-wifi openstick-auto; do
+  fo_reset; pv eth0 dead; pv wlan0 clean; NM_CONN=$_c fotick 1000000; : > "$WORK/probe.log"
+  printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+  for t in 1000300 1000600 1000900 1001200 1001500; do NM_CONN=$_c fotick $t; done
+  _n=$(grep -c '^wlan0$' "$WORK/probe.log")
+  if [ "$_c" = home-wifi ]; then [ "$_n" -ge 4 ] && PASS "FO-04d the demoted-Ethernet fallback '$_c' is re-probed every 300 s ($_n probes in 1500 s)" || FAIL "FO-04d" "$_n probes"
+  else [ "$_n" = 0 ] && PASS "FO-04e F-F the metered dongle '$_c' carrying the device is NOT probed inside 1800 s (0 probes in 1500 s)" || FAIL "FO-04e metered fallback probed on the 300 s cadence" "$_n probes"
+  fi
+done
+NM_CONN=openstick-auto fotick 1001800; [ "$(grep -c '^wlan0$' "$WORK/probe.log")" = 1 ] && PASS "FO-04f ...and once after 1800 s" || FAIL "FO-04f" "$(grep -c '^wlan0$' "$WORK/probe.log")"
+
 echo "--- failover: return to eth0 with hysteresis, no ping-pong ---"
 fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
 printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"

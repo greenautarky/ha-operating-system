@@ -686,7 +686,12 @@ failover_tick() {
         # $GA_UPLINK_ACTIVE_ALT_S (one attempt; it may be the metered SIM path)
         if [ -n "$_alt" ]; then
             _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
-            [ $((NOW - _at)) -ge "${GA_UPLINK_ACTIVE_ALT_S:-300}" ] && probe_now "$_alt" 1 >/dev/null
+            # a metered SIM carrying the device keeps its own (longer) cadence: a dead Ethernet that is
+            # demoted for hours must not turn the dongle into a probe every 5 min (Odoo #2385 F-D/F-F)
+            _ai="${GA_UPLINK_ACTIVE_ALT_S:-300}"
+            _ac=$($NMCLI -t -f GENERAL.CONNECTION device show "$_alt" 2>/dev/null | cut -d: -f2-)
+            if printf '%s' "$_ac" | grep -Eq "$METERED_RE" && [ "$_ai" -lt "$PATHS_METERED_S" ]; then _ai="$PATHS_METERED_S"; fi
+            [ $((NOW - _at)) -ge "$_ai" ] && probe_now "$_alt" 1 >/dev/null
         fi
         _va=dead; [ -n "$_alt" ] && _va=$(sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p' "$PATHS_DIR/$_alt.json" 2>/dev/null)
         if [ "$_ve" = clean ]; then _good=$((_good + 1)); else _good=0; fi
@@ -716,8 +721,11 @@ failover_tick() {
     fi
     _va=$(probe_now "$_alt" 3)
     if [ "$_va" != clean ]; then
-        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - keeping $ETH_IF (no clean path to switch to)"
-        return 0
+        # Not a decision: no clean path by METRIC. The rung logic below may still bring a spare
+        # UP (dongle Wi-Fi, modem) - Ethernet and the Wi-Fi dead behind one router must not pin
+        # the device to the dead cable for ever (Odoo #2385 F-D, a regression against 1.6.1).
+        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - no clean path to switch to by metric, handing over to the rung logic"
+        return 1
     fi
     if ! $NMCLI device modify "$ETH_IF" ipv4.route-metric "$DEMOTE_METRIC" >/dev/null 2>&1; then
         log warning "could not demote $ETH_IF (nmcli device modify failed) - staying"
