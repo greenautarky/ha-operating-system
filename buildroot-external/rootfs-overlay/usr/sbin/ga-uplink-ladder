@@ -700,6 +700,11 @@ failover_tick() {
             eth_restore "fallback ${_alt:-none} is ${_va:-unmeasured}, $ETH_IF clean - never stay on the worse path" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
         elif [ "$_good" -ge "$RETURN_CLEAN" ] && [ $((NOW - _since)) -ge "$MIN_DWELL_S" ]; then
             eth_restore "$ETH_IF clean on $_good probes in a row after $((NOW - _since))s on ${_alt:-none}" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
+        elif [ "$_ve" != clean ] && [ "${_va:-dead}" != clean ]; then
+            # Ethernet demoted earlier, now the fallback is not clean either (one router behind both): the
+            # metric has nothing left to offer - let the rung logic bring a spare up (Odoo #2385 F-D, demoted branch)
+            log warning "$ETH_IF demoted since $((NOW - _since))s and the fallback ${_alt:-none} is '${_va:-?}' too ($ETH_IF=$_ve) - handing over to the rung logic"
+            return 1
         else
             log notice "$ETH_IF demoted since $((NOW - _since))s: $ETH_IF=$_ve ($_good/$RETURN_CLEAN clean), ${_alt:-none}=${_va:-?}"
         fi
