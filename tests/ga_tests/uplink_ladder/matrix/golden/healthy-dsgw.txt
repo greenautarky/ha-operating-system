@@ -8,12 +8,12 @@
 00 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 00 nm  -t -f NAME,DEVICE connection show --active
 00 nm  -t -f CONNECTIVITY general status
-00 nm  -t -f connection.type connection show Wired connection 1
 00 nm  -t -f NAME,DEVICE connection show --active
 00 log warning|path end0 (Wired connection 1): unmeasured -> clean (sim)
 00 log warning|path ppp0 (?): unmeasured -> clean (sim)
 00 probe end0 3 Wired connection 1
 00 probe ppp0 3 DSGW-210 LTE
+00 probe end0 1 Wired connection 1
 00 route prim
 01 nm  -t -f NAME,DEVICE connection show --active
 01 nm  -t -f NAME,DEVICE connection show --active
@@ -25,8 +25,8 @@
 01 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 01 nm  -t -f NAME,DEVICE connection show --active
 01 nm  -t -f CONNECTIVITY general status
-01 nm  -t -f connection.type connection show Wired connection 1
 01 nm  -t -f NAME,DEVICE connection show --active
+01 probe end0 1 Wired connection 1
 01 route prim
 02 nm  -t -f NAME,DEVICE connection show --active
 02 nm  -t -f NAME,DEVICE connection show --active
@@ -38,8 +38,8 @@
 02 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 02 nm  -t -f NAME,DEVICE connection show --active
 02 nm  -t -f CONNECTIVITY general status
-02 nm  -t -f connection.type connection show Wired connection 1
 02 nm  -t -f NAME,DEVICE connection show --active
+02 probe end0 1 Wired connection 1
 02 route prim
 03 nm  -t -f NAME,DEVICE connection show --active
 03 nm  -t -f NAME,DEVICE connection show --active
@@ -51,8 +51,8 @@
 03 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 03 nm  -t -f NAME,DEVICE connection show --active
 03 nm  -t -f CONNECTIVITY general status
-03 nm  -t -f connection.type connection show Wired connection 1
 03 nm  -t -f NAME,DEVICE connection show --active
+03 probe end0 1 Wired connection 1
 03 route prim
 04 nm  -t -f NAME,DEVICE connection show --active
 04 nm  -t -f NAME,DEVICE connection show --active
@@ -64,8 +64,8 @@
 04 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 04 nm  -t -f NAME,DEVICE connection show --active
 04 nm  -t -f CONNECTIVITY general status
-04 nm  -t -f connection.type connection show Wired connection 1
 04 nm  -t -f NAME,DEVICE connection show --active
+04 probe end0 1 Wired connection 1
 04 route prim
 05 nm  -t -f NAME,DEVICE connection show --active
 05 nm  -t -f NAME,DEVICE connection show --active
@@ -77,10 +77,9 @@
 05 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 05 nm  -t -f NAME,DEVICE connection show --active
 05 nm  -t -f CONNECTIVITY general status
-05 nm  -t -f connection.type connection show Wired connection 1
 05 nm  -t -f NAME,DEVICE connection show --active
-05 probe end0 3 Wired connection 1
 05 probe ppp0 3 DSGW-210 LTE
+05 probe end0 1 Wired connection 1
 05 route prim
 06 nm  -t -f NAME,DEVICE connection show --active
 06 nm  -t -f NAME,DEVICE connection show --active
@@ -92,8 +91,8 @@
 06 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 06 nm  -t -f NAME,DEVICE connection show --active
 06 nm  -t -f CONNECTIVITY general status
-06 nm  -t -f connection.type connection show Wired connection 1
 06 nm  -t -f NAME,DEVICE connection show --active
+06 probe end0 1 Wired connection 1
 06 route prim
 07 nm  -t -f NAME,DEVICE connection show --active
 07 nm  -t -f NAME,DEVICE connection show --active
@@ -105,8 +104,8 @@
 07 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 07 nm  -t -f NAME,DEVICE connection show --active
 07 nm  -t -f CONNECTIVITY general status
-07 nm  -t -f connection.type connection show Wired connection 1
 07 nm  -t -f NAME,DEVICE connection show --active
+07 probe end0 1 Wired connection 1
 07 route prim
 08 nm  -t -f NAME,DEVICE connection show --active
 08 nm  -t -f NAME,DEVICE connection show --active
@@ -118,8 +117,8 @@
 08 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 08 nm  -t -f NAME,DEVICE connection show --active
 08 nm  -t -f CONNECTIVITY general status
-08 nm  -t -f connection.type connection show Wired connection 1
 08 nm  -t -f NAME,DEVICE connection show --active
+08 probe end0 1 Wired connection 1
 08 route prim
 09 nm  -t -f NAME,DEVICE connection show --active
 09 nm  -t -f NAME,DEVICE connection show --active
@@ -131,8 +130,8 @@
 09 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 09 nm  -t -f NAME,DEVICE connection show --active
 09 nm  -t -f CONNECTIVITY general status
-09 nm  -t -f connection.type connection show Wired connection 1
 09 nm  -t -f NAME,DEVICE connection show --active
+09 probe end0 1 Wired connection 1
 09 route prim
 10 nm  -t -f NAME,DEVICE connection show --active
 10 nm  -t -f NAME,DEVICE connection show --active
@@ -144,10 +143,9 @@
 10 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 10 nm  -t -f NAME,DEVICE connection show --active
 10 nm  -t -f CONNECTIVITY general status
-10 nm  -t -f connection.type connection show Wired connection 1
 10 nm  -t -f NAME,DEVICE connection show --active
-10 probe end0 3 Wired connection 1
 10 probe ppp0 3 DSGW-210 LTE
+10 probe end0 1 Wired connection 1
 10 route prim
 11 nm  -t -f NAME,DEVICE connection show --active
 11 nm  -t -f NAME,DEVICE connection show --active
@@ -159,8 +157,8 @@
 11 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 11 nm  -t -f NAME,DEVICE connection show --active
 11 nm  -t -f CONNECTIVITY general status
-11 nm  -t -f connection.type connection show Wired connection 1
 11 nm  -t -f NAME,DEVICE connection show --active
+11 probe end0 1 Wired connection 1
 11 route prim
 12 nm  -t -f NAME,DEVICE connection show --active
 12 nm  -t -f NAME,DEVICE connection show --active
@@ -172,8 +170,8 @@
 12 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 12 nm  -t -f NAME,DEVICE connection show --active
 12 nm  -t -f CONNECTIVITY general status
-12 nm  -t -f connection.type connection show Wired connection 1
 12 nm  -t -f NAME,DEVICE connection show --active
+12 probe end0 1 Wired connection 1
 12 route prim
 13 nm  -t -f NAME,DEVICE connection show --active
 13 nm  -t -f NAME,DEVICE connection show --active
@@ -185,6 +183,6 @@
 13 nm  -g GENERAL.IP-IFACE device show ttyUSB2
 13 nm  -t -f NAME,DEVICE connection show --active
 13 nm  -t -f CONNECTIVITY general status
-13 nm  -t -f connection.type connection show Wired connection 1
 13 nm  -t -f NAME,DEVICE connection show --active
+13 probe end0 1 Wired connection 1
 13 route prim
