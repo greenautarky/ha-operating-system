@@ -203,7 +203,10 @@ METERED_RE="${GA_UPLINK_METERED_RE:-^(GA-[0-9]+|openstick-auto)$}"
 PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
 PATHS_JSON="[]"
 FAILOVER="${GA_UPLINK_FAILOVER:-1}"
-ETH_IF="${GA_UPLINK_ETH_IF:-eth0}"
+# The wired interface is board data (GA_ETH_IFACE in ga-board.conf, sourced above: end0 on the DSGW-210);
+# before F-A (review 2026-12-18) the ladder ignored it and watched eth0, so on the DSGW the metric failover
+# (D1/D3) never ran. GA_UPLINK_ETH_IF still wins for tests; eth0 stays the fallback of a board without the key.
+ETH_IF="${GA_UPLINK_ETH_IF:-${GA_ETH_IFACE:-eth0}}"
 DEMOTE_METRIC="${GA_UPLINK_DEMOTE_METRIC:-20000}"
 STRIKE_GAP_S="${GA_UPLINK_STRIKE_GAP_S:-30}"
 RETURN_CLEAN="${GA_UPLINK_RETURN_CLEAN:-2}"

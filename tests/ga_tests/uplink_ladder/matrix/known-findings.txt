@@ -2,6 +2,8 @@
 # The suite is green while a run shows exactly these, RED on any other invariant failure, and RED (STALE) when an exact-name entry no longer
 # reproduces - fix the ladder, delete the line. Do not add a line to make a red run green without a written reason in the finding text below.
 #
+# F-A  FIXED 2026-12-22 (ga-uplink-ladder reads GA_ETH_IFACE from ga-board.conf; A-1 is now a must-pass check, the DSGW scenarios
+#      get end0 from board data as on a device; their F-B/F-C entries no longer reproduce and were removed). Original text:
 # F-A  failover_tick (D1/D3: demote a dead Ethernet by route metric) watches ETH_IF=${GA_UPLINK_ETH_IF:-eth0}; the DSGW's Ethernet is end0
 #      (GA_ETH_IFACE in ga-board.conf, which the ladder sources but never reads), so on the DSGW the metric failover never runs (check A-1).
 #      With the interface set right (|ethiffix scenarios) a dead Ethernet is demoted within one tick and F-B disappears on the DSGW - but then
@@ -51,8 +53,6 @@ dsgw:prim=dead,spare=full|reboot@50|180t  I7b  F-C
 dsgw:prim=dead,spare=lim1|180t  I7a  F-C
 dsgw:prim=dead,spare=lim1|ethiffix|180t  I7a  F-C
 dsgw:prim=dead,spare=lim1|lazyNM|180t  I7a  F-C
-dsgw:prim=dead,spare=lim3|180t  I4  F-B
-dsgw:prim=dead,spare=lim3|180t  I7a  F-C
 dsgw:prim=dead,spare=lim3|lazyNM|180t  I4  F-B
 dsgw:prim=dead,spare=lim3|lazyNM|180t  I7a  F-C
 dsgw:prim=dead,spare=lim3|prim@60=full|lazyNM|180t  I4  F-B
@@ -102,7 +102,6 @@ dsgw:spare=dead|prim@30=nodhcp,prim@90=full|180t  I7a  F-C
 dsgw:spare=full|prim@30=dead|180t  I4  F-B
 dsgw:spare=full|prim@30=dead|180t  I7a  F-C
 dsgw:spare=full|prim@30=dead|180t  I7b  F-C
-dsgw:spare=full|prim@30=dead,prim@90=full|180t  I4  F-B
 dsgw:spare=full|prim@30=dead,prim@90=full|180t  I7a  F-C
 dsgw:spare=full|prim@30=dead,prim@90=full|180t  I7b  F-C
 dsgw:spare=full|prim@30=lim1|180t  I7a  F-C
@@ -149,9 +148,10 @@ ihost:spare=lim3|prim@30=dead|180t  I4  F-B
 ihost:spare=lim3|prim@30=dead,prim@90=full|180t  I4  F-B
 ihost:spare=lim3|prim@30=nodhcp|180t  I4  F-B
 ihost:spare=lim3|prim@30=nodhcp,prim@90=full|180t  I4  F-B
-A-1  A-1  F-A
 dsgw:|180t  I7a  F-C
-dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I4  F-B
+# with the metric failover OFF the DSGW's dead Ethernet goes through the rung logic, where F-B and F-C still hold (they predate F-A):
+dsgw:prim=dead,spare=lim3|failover0|180t  I4  F-B
+dsgw:prim=dead,spare=lim3|failover0|180t  I7a  F-C
 dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|180t  I7a  F-C
 #
 # --- Odoo #2385 (2026-12-20): the iHost field-configuration matrix (ihx-* scenarios; see matrix.py LAYOUTS / class_matrix) ---------------------------

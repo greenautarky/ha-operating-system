@@ -153,7 +153,9 @@ class World:
             "GA_UPLINK_STRIKE_GAP_S": "0", "GA_LADDER_RESCAN_WAIT_S": "0", "GA_LADDER_NOW": str(now),
         })
         if self.b["modem"]: e["GA_BUILTIN_MODEM"] = "1"
-        # The ladder's Ethernet defaults to eth0; the DSGW's is end0 (FINDING F-A). ethif_fix=1 sets what a fix would.
+        # The board's wired interface comes from ga-board.conf (GA_ETH_IFACE; end0 on the DSGW), as on a device. Before
+        # F-A was fixed the ladder ignored it; ethif_fix=1 additionally sets the explicit override (both must agree).
+        if self.b["ethif"]: e["GA_ETH_IFACE"] = self.b["ethif"]
         if self.ethif_fix and self.b["ethif"]: e["GA_UPLINK_ETH_IF"] = self.b["ethif"]
         e.update(self.env_extra)
         return e
@@ -405,9 +407,9 @@ def first_post(w, role, k0):
 # ---------------------------------------------------------------------------------------------------
 # scenario sets
 # ---------------------------------------------------------------------------------------------------
-def S_(board, init, events=(), reboots=(), ticks=180, eager=1, ethif_fix=0, label=""):
+def S_(board, init, events=(), reboots=(), ticks=180, eager=1, ethif_fix=0, label="", env=None):
     return dict(board=board, init=dict(init), events=list(events), reboots=list(reboots), ticks=ticks, eager=eager,
-                ethif_fix=ethif_fix, label=label)
+                ethif_fix=ethif_fix, label=label, env=dict(env or {}))
 
 
 def full_matrix():
@@ -533,6 +535,7 @@ CI_SET = [
     S_("dsgw", {"prim": "dead", "spare": "lim3"}, [(60, "prim", "full")], reboots=[100], eager=0),          # healed Ethernet, NM does not help, reboot wipes the scores
     S_("ihost", {"prim": "nodhcp", "spare": "full"}),                                                       # Wi-Fi associated without DHCP, dongle works
     S_("ihost3", {"eth": "dead", "prim": "dead", "spare": "full"}),                                         # Ethernet + Wi-Fi dead behind one router, dongle works
+    S_("dsgw", {"prim": "dead", "spare": "lim3"}, env={"GA_UPLINK_FAILOVER": "0"}),                         # #2358 rung logic on the DSGW with the metric failover off (F-A fixed: with it on, end0 is demoted first)
 ]
 
 
@@ -561,7 +564,7 @@ def run_one(args):
     name = sc_name(sc)
     t0 = time.time()
     w = run_scenario(ladder, sc["board"], sc["init"], sc["events"], sc["reboots"], sc["ticks"], sc["eager"],
-                     sc["ethif_fix"], shell, keep=False)
+                     sc["ethif_fix"], shell, env_extra=sc.get("env") or None, keep=False)
     try:
         bad, info = judge(w)
         res = {"name": name, "bad": {k: v[:3] for k, v in bad.items()}, "n_bad": {k: len(v) for k, v in bad.items()},
@@ -663,16 +666,25 @@ MUTANTS = [
 # id -> (scenario, invariant that must go red on the mutant and stay green on the head). M04 (F1 clobber) and M05 (F2 same-tick strike)
 # are applied too but no invariant turns red on any scenario in this world - see MUTANT_NOT_OBSERVABLE.
 _T = S_
+# The DSGW cases of the RUNG logic (#2358 stay, score age, F5) switch the metric failover off: since F-A is fixed (the
+# ladder reads GA_ETH_IFACE=end0) a dead Ethernet is demoted by metric first and the rung code these mutants target is
+# not reached with it on. GA_UPLINK_FAILOVER=0 is a supported setting, so this drives real, reachable code.
+_FO0 = {"GA_UPLINK_FAILOVER": "0"}
+# COVERAGE GAP (review of #1337, 2026-12-22): without _FO0 none of the DSGW default-configuration scenarios catches M01, M02,
+# M06 or M11 (measured: 4 of 4 not caught) - with F-A fixed a dead end0 is demoted by metric before the rung logic runs, so
+# in the default DSGW configuration that logic is reached only when end0 has no carrier/route or the failover hands over
+# ("Ethernet and the alternative both not clean"). M03 and M12 are still caught in the default configuration. Follow-up:
+# a default-config DSGW scenario that reaches the rung logic through the handover path.
 MUTANT_CASES = {
-    "M01-no-stay": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40), "I10"),
-    "M02-inverted-score": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40), "I10"),
+    "M01-no-stay": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
+    "M02-inverted-score": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
     "M03-n1-unbounded": (_T("dsgw", {"prim": "nodhcp", "spare": "lim3"}, ticks=100), "I11"),
-    "M06-score-age-unbounded": (_T("dsgw", {"prim": "full", "spare": "lim3"}, [(20, "prim", "dead"), (60, "prim", "full")], ticks=120), "I9"),
+    "M06-score-age-unbounded": (_T("dsgw", {"prim": "full", "spare": "lim3"}, [(20, "prim", "dead"), (60, "prim", "full")], ticks=120, env=_FO0), "I9"),
     "M07-silent-park": (_T("ihost", {"spare": "full"}, [(20, "prim", "dead"), (60, "prim", "full")], ticks=80), "I2"),
     "M08-silent-switch": (_T("ihost", {"spare": "full"}, [(20, "prim", "dead"), (60, "prim", "full")], ticks=80), "I2"),
     "M09-no-tried-bar": (_T("ihost", {"prim": "nodhcp", "spare": "full"}, ticks=60), "I6b"),
     "M10-metered-cadence": (_T("ihost", {"prim": "nocarrier", "spare": "full"}, ticks=60), "I7b"),
-    "M11-f5-hold-healed": (_T("dsgw", {"prim": "dead", "spare": "full"}, [(3, "prim", "full")], ticks=40), "I9"),
+    "M11-f5-hold-healed": (_T("dsgw", {"prim": "dead", "spare": "full"}, [(3, "prim", "full")], ticks=40, env=_FO0), "I9"),
     "M12-f3-no-working-modem-stay": (_T("dsgw", {"prim": "nodhcp", "spare": "lim3"}, ticks=60), "I10"),
     "M13-no-orphan-restore": (_T("ihost", {}, [(10, "prim", "dead"), (40, "prim", "full")], reboots=[14], ticks=100), "I9"),
     "M14-healthy-chatter": ("ihost", "I3"),
@@ -708,7 +720,11 @@ def load_known(path):
     return out
 
 
-def sc_name(s): return sname(s["board"], s["init"], s["events"], s["reboots"], s["eager"], s["ethif_fix"], s["ticks"], s.get("label", ""))
+def sc_name(s):
+    n = sname(s["board"], s["init"], s["events"], s["reboots"], s["eager"], s["ethif_fix"], s["ticks"], s.get("label", ""))
+    if not s.get("env"): return n
+    head, ticks = n.rsplit("|", 1)          # the env goes before the trailing |<ticks>t, which readers parse
+    return head + "|" + ",".join(f"{k.replace('GA_UPLINK_', '').lower()}{v}" for k, v in sorted(s["env"].items())) + "|" + ticks
 
 
 def run_pool(sets, ladder, shell, jobs, out):
