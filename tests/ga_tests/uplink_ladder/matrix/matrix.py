@@ -138,7 +138,7 @@ class World:
         except FileNotFoundError: return ""
 
     def env(self, now):
-        e = dict(os.environ)
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("GA_UPLINK_", "GA_LADDER_", "GA_ETH_IFACE", "GA_BUILTIN_MODEM"))}
         e.update({
             "PATH": f"{self.W}/bin:" + e["PATH"], "SIM_W": self.W, "SIM_NMCLI": self.nmcli, "NM_EAGER": str(self.eager),
             "SIM_MODEM": self.modem_name if self.b["modem"] else "",
@@ -535,8 +535,8 @@ CI_SET = [
     S_("dsgw", {"prim": "dead", "spare": "lim3"}, [(60, "prim", "full")], reboots=[100], eager=0),          # healed Ethernet, NM does not help, reboot wipes the scores
     S_("ihost", {"prim": "nodhcp", "spare": "full"}),                                                       # Wi-Fi associated without DHCP, dongle works
     S_("ihost3", {"eth": "dead", "prim": "dead", "spare": "full"}),                                         # Ethernet + Wi-Fi dead behind one router, dongle works
-    S_("dsgw", {"prim": "dead", "spare": "lim3"}, env={"GA_UPLINK_FAILOVER": "0"}),
-    S_("dsgw", {"prim": "dead", "spare": "lim1"}),                                                          # default config: dead end0 + modem passing 1/3 -> failover hands over to the rung logic                         # #2358 rung logic on the DSGW with the metric failover off (F-A fixed: with it on, end0 is demoted first)
+    S_("dsgw", {"prim": "dead", "spare": "lim3"}, env={"GA_UPLINK_FAILOVER": "0"}),                         # #2358 rung logic on the DSGW with the metric failover off (F-A fixed: with it on, end0 is demoted first)
+    S_("dsgw", {"prim": "dead", "spare": "lim1"}),                                                          # default config: dead end0 + modem passing 1/3 -> failover hands over to the rung logic
 ]
 
 
@@ -671,18 +671,19 @@ _T = S_
 # ladder reads GA_ETH_IFACE=end0) a dead Ethernet is demoted by metric first and the rung code these mutants target is
 # not reached with it on. GA_UPLINK_FAILOVER=0 is a supported setting, so this drives real, reachable code.
 _FO0 = {"GA_UPLINK_FAILOVER": "0"}
-# DEFAULT-CONFIGURATION COVERAGE (review of #1337, closed 2026-12-22): with F-A fixed a dead end0 is demoted by metric
-# before the rung logic runs. The "@default" cases below reach the rung logic WITHOUT _FO0, through the hand-over path:
-# a dead Ethernet and a modem passing only 1 of 3 probes ("Ethernet and the alternative both not clean"), where the
-# failover hands over and the #2358 stay / score age decide (M01, M02, M06 red there, head green). M11 (F5: hold a HEALED
-# Ethernet on the score while the modem is NM-full) has no default-configuration case: searched 40 DSGW scenarios
-# (dead/nodhcp/nocarrier/lim1 Ethernet healing after 3..30 ticks, eager and lazy NM, flaps) - with the failover on, a
-# healed end0 is restored by eth_restore before the F5 branch runs. See DEFAULT_CONFIG_UNREACHED.
+# DEFAULT-CONFIGURATION COVERAGE (review of #1337, closed 2026-12-22): with F-A fixed a dead end0 is DEMOTED by metric
+# before the rung logic runs, so the "@default" cases reach the rung logic WITHOUT _FO0 by other paths:
+#   M01/M02/M06: dead end0 + a modem passing only 1 of 3 probes - the failover hands over ("Ethernet and the
+#                alternative both not clean") and the #2358 stay / score age decide;
+#   M11 (F5):    end0 and modem both dead, then both heal (modem first): end0 gets PARKED by the rung logic (no default
+#                route, so failover_tick does not act) and release_expired reaches the F5 branch (found by the review of
+#                #1338 in a 360-scenario search; my first claim "unreachable" was wrong).
 MUTANT_CASES = {
     "M01-no-stay": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
     "M01-no-stay@default": (_T("dsgw", {"prim": "dead", "spare": "lim1"}, ticks=60), "I10"),
     "M02-inverted-score@default": (_T("dsgw", {"prim": "dead", "spare": "lim1"}, ticks=60), "I10"),
     "M06-score-age-unbounded@default": (_T("dsgw", {"prim": "dead", "spare": "lim1"}, ticks=60), "I11"),
+    "M11-f5-hold-healed@default": (_T("dsgw", {"prim": "dead", "spare": "dead"}, [(15, "spare", "full"), (16, "prim", "full")], ticks=100), "I9"),
     "M02-inverted-score": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
     "M03-n1-unbounded": (_T("dsgw", {"prim": "nodhcp", "spare": "lim3"}, ticks=100), "I11"),
     "M06-score-age-unbounded": (_T("dsgw", {"prim": "full", "spare": "lim3"}, [(20, "prim", "dead"), (60, "prim", "full")], ticks=120, env=_FO0), "I9"),
@@ -694,11 +695,6 @@ MUTANT_CASES = {
     "M12-f3-no-working-modem-stay": (_T("dsgw", {"prim": "nodhcp", "spare": "lim3"}, ticks=60), "I10"),
     "M13-no-orphan-restore": (_T("ihost", {}, [(10, "prim", "dead"), (40, "prim", "full")], reboots=[14], ticks=100), "I9"),
     "M14-healthy-chatter": ("ihost", "I3"),
-}
-# Rung-logic mutants with no DSGW case in the DEFAULT configuration (the metric failover on), with the reason.
-DEFAULT_CONFIG_UNREACHED = {
-    "M11-f5-hold-healed": "with the failover on, a healed end0 is restored by eth_restore before the F5 branch of the rung logic runs "
-                          "(40 DSGW scenarios searched 2026-12-22); covered with GA_UPLINK_FAILOVER=0 and on the iHost's rung logic",
 }
 MUTANT_NOT_OBSERVABLE = {
     "M04-f1-clobber": "release_expired's `_r` is clobbered only after a fresh-score comparison that says 'go'; every scenario that reaches it ends the same way without the clobber (the fallback path unparks the rung anyway)",
@@ -826,8 +822,6 @@ def mutant_check(ladder, shell, jobs, rep):
             g = open(os.path.join(HERE, "golden", f"healthy-{board}.txt")).read()
             if d != g: rep.ok(f"mutant {mid} ({why}): I3 red against the release/1.6.2 golden ({len(set(d.splitlines()) ^ set(g.splitlines()))} differing lines)")
             else: rep.bad(f"mutant {mid} ({why})", "I3 did not notice")
-        for mid, why in DEFAULT_CONFIG_UNREACHED.items():
-            rep.ok(f"mutant {mid}: no DSGW default-configuration case (documented): {why[:150]}")
         for mid, why in MUTANT_NOT_OBSERVABLE.items():
             dst = os.path.join(tmp, mid + ".sh"); make_mutant(ladder, mid, dst)   # it must still APPLY (a mutant that no longer applies is a stale test)
             print(f"  NOTE  mutant {mid} applies but no invariant can see it in this world: {why}")
