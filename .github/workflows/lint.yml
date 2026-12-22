@@ -733,13 +733,6 @@ jobs:
             tests/reset-walk-gate.spec.ts \
             tests/onboarding-walk-gate.spec.ts
 
-      - name: the onboarding gate runner - PASS only on a real pass (green, broken spec, skip, no restore proof)
-        # tests/e2e/run-onboarding-gate.sh writes the `onboarding=PASS ... sha256=` release evidence.
-        # Driven through real Playwright against fixture projects: a broken spec, a skipped walk and a
-        # passing walk without restore proof must all come out FAIL, and a selftest line can never
-        # carry the real key. node_modules comes from the step above.
-        run: bash tests/e2e/test_onboarding_runner.sh
-
       - name: ga-telemetry-gate + consent-apply (consent markers and shippers)
         # Fixture-driven: the gate against v1/v2/stale stores, and the apply
         # script with a stub systemctl — both directions (grant → start,
@@ -1247,6 +1240,13 @@ jobs:
             tests/onboarding-walk-gate.spec.ts
           jq -e '.stats | .expected >= 10 and .skipped == 0 and .unexpected == 0 and .flaky == 0' browser-gate.json
           jq -r '.stats | "browser fixtures: passed=\(.expected) skipped=\(.skipped) failed=\(.unexpected)"' browser-gate.json
+
+      - name: the onboarding gate runner - PASS only on a real pass (green, broken spec, skip, no restore proof)
+        # tests/e2e/run-onboarding-gate.sh writes the `onboarding=PASS ... sha256=` release evidence.
+        # Driven through real Playwright against fixture projects: a broken spec, a skipped walk and a
+        # passing walk without restore proof must all come out FAIL, and a selftest line can never
+        # carry the real key. Two fixtures open a page (splash, dashboard), so it needs the browser of this job.
+        run: bash tests/e2e/test_onboarding_runner.sh
 
   # Prove the GATES can go red AND green — the thing review cannot see.
   #
