@@ -10,7 +10,7 @@ import { join } from 'path';
 
 import {
   WalkTracker, walkProblems, parseTiers, parseExpectedTiers, backupProblems, backupSlug,
-  restoreProblems, walkSpecProblems,
+  restoreProblems, walkSpecProblems, dashboardProblems, readDashboard, waitForDashboard,
 } from '../helpers/onboarding-walk';
 import type { WalkEvidence } from '../helpers/onboarding-walk';
 
@@ -116,7 +116,10 @@ test.describe('the live walk spec keeps its gate properties', () => {
   });
   const mutants: Array<[string, (s: string) => string, RegExp]> = [
     ['walk not judged', (s) => s.replace('walkProblems({', 'noop({'), /never judges/],
-    ['problems not asserted', (s) => s.replace(/expect\(problems, 'onboarding walk is not a pass'\)\.toEqual\(\[\]\)/, ''), /not assert/],
+    ['problems not asserted', (s) => s.replace(/expect\(\[\.\.\.problems, \.\.\.dashProblems\], 'onboarding walk is not a pass'\)\.toEqual\(\[\]\)/, ''), /not assert/],
+    ['dashboard wait removed everywhere', (s) => s.replace(/waitForDashboard\(/g, 'noop('), /rendered dashboard/],
+    ['dashboard wait removed after the resident login only', (s) => s.replace('const resDash = await waitForDashboard(', 'const resDash = await noop('), /rendered dashboard/],
+    ['dashboard result not judged', (s) => s.replace(/dashProblems\.push/g, 'void'), /judge the dashboard/],
     ['steps not tracked', (s) => s.replace('tracker.enter(step)', 'void step'), /does not track/],
     ['browser host option removed', (s) => s.replace('ONBOARDING_BROWSER_HOST || process.env.PINRESET_BROWSER_HOST', "'x'"), /host name option/],
     ['host mapping removed', (s) => s.replace('--host-resolver-rules=MAP', '--x'), /does not map/],
@@ -138,4 +141,55 @@ test.describe('the live walk spec keeps its gate properties', () => {
       expect(p.some((x) => re.test(x)), `got ${JSON.stringify(p)}`).toBe(true);
     });
   }
+});
+
+// The visible outcome: fixture pages in a REAL browser, read by the same reader the live walk uses.
+const SPLASH = '<div id="ha-launch-screen" style="width:300px;height:200px">Wird geladen ...</div><home-assistant></home-assistant>';
+const dashboardPage = (opts: { admin?: boolean; card?: boolean; tabs?: boolean; splash?: boolean; noUser?: boolean } = {}) => `
+<div id="ha-launch-screen" style="${opts.splash ? '' : 'display:none'};width:300px;height:200px">Wird geladen ...</div>
+<home-assistant></home-assistant>
+<script>
+  class GaHeatingCard extends HTMLElement { connectedCallback() { this.attachShadow({mode:'open'}).innerHTML = '<div style="width:300px;height:200px">Heizplan</div>'; this.style.display='block'; } }
+  customElements.define('ga-heating-card', GaHeatingCard);
+  const ha = document.querySelector('home-assistant');
+  ha.attachShadow({mode:'open'}).innerHTML = '<div>${opts.tabs === false ? '' : '<ha-tab>Office</ha-tab><ha-tab>Wohnzimmer</ha-tab>'}</div>${opts.card === false ? '' : '<ga-heating-card></ga-heating-card>'}';
+  ${opts.noUser ? '' : `ha.hass = { user: { is_admin: ${opts.admin ? 'true' : 'false'} } };`}
+</script>`;
+test.describe('the rendered dashboard, not the splash (fixture pages, real browser)', () => {
+  const judge = async (page: import('@playwright/test').Page, html: string) => {
+    await page.setContent(html);
+    return dashboardProblems(await readDashboard(page));
+  };
+  test('GREEN: a rendered dashboard (tabs, heating card, no splash, non-admin) passes', async ({ page }) => {
+    expect(await judge(page, dashboardPage())).toEqual([]);
+  });
+  test('RED: a page that stays on the loading splash fails', async ({ page }) => {
+    const p = await judge(page, SPLASH);
+    expect(p.join(' | ')).toMatch(/splash is still shown/);
+    expect(p.join(' | ')).toMatch(/heating-plan card/);
+  });
+  test('RED: waitForDashboard on the splash times out with a clear problem list', async ({ page }) => {
+    await page.setContent(SPLASH);
+    const t0 = Date.now();
+    const r = await waitForDashboard(page, 2500);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(2000);
+    expect(r.problems.length).toBeGreaterThan(0);
+  });
+  test('GREEN: waitForDashboard returns at once on a rendered dashboard', async ({ page }) => {
+    await page.setContent(dashboardPage());
+    const t0 = Date.now();
+    const r = await waitForDashboard(page, 20_000);
+    expect(r.problems).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  test('GREEN (late): the splash goes away after a while and the wait sees it', async ({ page }) => {
+    await page.setContent(dashboardPage({ splash: true }));
+    setTimeout(() => { void page.evaluate("document.getElementById('ha-launch-screen').style.display='none'").catch(() => undefined); }, 1500);
+    expect((await waitForDashboard(page, 15_000)).problems).toEqual([]);
+  });
+  test('RED: no heating-plan card', async ({ page }) => { expect((await judge(page, dashboardPage({ card: false }))).join()).toMatch(/heating-plan card/); });
+  test('RED: no room tab or heading', async ({ page }) => { expect((await judge(page, dashboardPage({ tabs: false }))).join()).toMatch(/no room tab or heading/); });
+  test('RED: an admin user', async ({ page }) => { expect((await judge(page, dashboardPage({ admin: true }))).join()).toMatch(/ADMIN/); });
+  test('RED: no hass.user', async ({ page }) => { expect((await judge(page, dashboardPage({ noUser: true }))).join()).toMatch(/hass\.user is not available/); });
+  test('RED: an unreadable page', () => { expect(dashboardProblems(null).join()).toMatch(/could not be read/); });
 });

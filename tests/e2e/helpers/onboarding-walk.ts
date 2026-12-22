@@ -7,6 +7,8 @@
  * account step (found 2026-12-20) must be impossible to write again.
  */
 
+import type { Page } from '@playwright/test';
+
 /** Every wizard step the page can show, in the order the product shows them. */
 export const KNOWN_STEPS = [
   'ga-setup-welcome',
@@ -164,7 +166,7 @@ export function walkSpecProblems(source: string): string[] {
   const src = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const need = (re: RegExp, why: string) => { if (!re.test(src)) p.push(why); };
   need(/walkProblems\(/, 'never judges the walk (walkProblems): the account-step loop would pass');
-  need(/expect\(problems[^)]*\)\.toEqual\(\[\]\)/, 'does not assert the problem list is empty');
+  need(/expect\(\[\.\.\.problems, \.\.\.dashProblems\][^)]*\)\.toEqual\(\[\]\)/, 'does not assert the problem list is empty');
   need(/tracker\.enter\(step\)/, 'does not track the steps it visits (unknown / repeated step would pass)');
   need(/status\?\.completed|\.completed/, 'never reads completed');
   need(/ONBOARDING_BROWSER_HOST \|\| process\.env\.PINRESET_BROWSER_HOST/, 'has no browser host name option (a mesh IP is refused by Core as client_id)');
@@ -179,8 +181,64 @@ export function walkSpecProblems(source: string): string[] {
   need(/restore-verified\.json/, 'leaves no restore-verified marker for the runner');
   need(/rm -f \$\{STORE_DIR\}\/greenautarky_telemetry/, 'does not remove the old consent store before the reset: pre-existing tiers would pass the consent check');
   need(/readTiers\(\)/, 'does not read the stored consent tiers');
+  if ((src.match(/waitForDashboard\(/g) || []).length < 2) p.push('does not wait for the rendered dashboard after BOTH the wizard landing and the resident login (a screenshot of the loading splash would pass)');
+  need(/dashProblems\.push/, 'does not judge the dashboard wait result');
   if (/toContain\(\s*['"]telemetry['"]\s*\)/.test(src)) p.push('asserts "telemetry" in steps_done: the page writes the consent over the websocket, steps_done never has it');
   const before = src.indexOf('ha backups new'), reset = src.indexOf('resetOnboarding();');
   if (before >= 0 && reset >= 0 && before > reset) p.push('the backup is taken after the reset');
   return p;
+}
+
+
+/* ---------------------------------------------------------------------------------------------
+ * The VISIBLE outcome: after the wizard and after the resident login the browser must show the
+ * rendered dashboard, not the loading splash (2026-12-22: the first bench run counted a screenshot of
+ * the splash as PASS). Judgement is pure (dashboardProblems); the reader runs in the page, through
+ * every shadow root, and is proven against fixture pages in tests/onboarding-walk-gate.spec.ts.
+ * The history curves are NOT asserted: they load late and are not the onboarding's outcome.
+ * ------------------------------------------------------------------------------------------- */
+export interface DashboardReading {
+  splash: boolean;            // the launch splash (#ha-launch-screen) is still visible
+  titles: number;             // visible room tabs / headings with text
+  heatingCard: boolean;       // the heating-plan card (ga-heating-card) is visible with a real size
+  isAdmin: boolean | null;    // hass.user.is_admin as the frontend reports it (null = no hass.user yet)
+}
+
+export function dashboardProblems(r: DashboardReading | null): string[] {
+  if (!r) return ['the page could not be read (navigation or crash)'];
+  const p: string[] = [];
+  if (r.splash) p.push('the loading splash is still shown');
+  if (r.titles < 1) p.push('no room tab or heading is visible');
+  if (!r.heatingCard) p.push('the heating-plan card (ga-heating-card) is not visible');
+  if (r.isAdmin === null) p.push('hass.user is not available in the page');
+  else if (r.isAdmin) p.push('the dashboard belongs to an ADMIN user, the resident must be non-admin');
+  return p;
+}
+
+export const DASHBOARD_READER = `(() => {
+  const all = [];
+  const walk = (root) => { for (const el of Array.from(root.querySelectorAll('*'))) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+  walk(document);
+  const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const sp = document.getElementById('ha-launch-screen');
+  const titles = all.filter((e) => vis(e) && ((/(^|-)tab$/.test(e.localName)) || /^h[1-3]$/.test(e.localName) || e.getAttribute('role') === 'heading') && (e.textContent || '').trim().length > 0).length;
+  const card = all.find((e) => e.localName === 'ga-heating-card');
+  const r = card ? card.getBoundingClientRect() : null;
+  const u = document.querySelector('home-assistant') && document.querySelector('home-assistant').hass && document.querySelector('home-assistant').hass.user;
+  return { splash: !!sp && vis(sp), titles, heatingCard: !!card && vis(card) && r.height > 20 && r.width > 20, isAdmin: u ? !!u.is_admin : null };
+})()`;
+
+export async function readDashboard(page: Page): Promise<DashboardReading | null> {
+  try { return (await page.evaluate(DASHBOARD_READER)) as DashboardReading; } catch { return null; }
+}
+
+/** Polls until the dashboard is rendered (no problems) or `ms` elapsed; returns the last reading and its problems. */
+export async function waitForDashboard(page: Page, ms: number): Promise<{ reading: DashboardReading | null; problems: string[] }> {
+  const end = Date.now() + ms;
+  let reading = await readDashboard(page), problems = dashboardProblems(reading);
+  while (problems.length && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 2000));
+    reading = await readDashboard(page); problems = dashboardProblems(reading);
+  }
+  return { reading, problems };
 }

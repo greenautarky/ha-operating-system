@@ -5,6 +5,8 @@
 #   red     a broken spec (completed=false)   -> FAIL, rc != 0
 #   norestore a passing walk that left no restore-verified.json -> FAIL
 #   skipped the opt-in is missing             -> FAIL (a skip is not a pass)
+#   splash  walk + verified restore, but the browser stays on the loading splash -> FAIL
+#   dashboard the same with a rendered dashboard                                 -> PASS
 # plus the refusals (no image sha, no --confirm-device-reset) and the invariant that a selftest
 # line can never carry the real evidence key "onboarding=".
 set -uo pipefail
@@ -36,6 +38,12 @@ run skipped; rc=$?; line="$(cat "$T/out")"
 run norestore; rc=$?; line="$(cat "$T/out")"
 [[ $rc -ne 0 && "$line" == "onboarding-selftest=FAIL "*"passed=1 skipped=0 failed=0"*"restore=missing"* ]] && ok "passing walk WITHOUT a verified restore -> FAIL" || bad "norestore: rc=$rc line=$line"
 
+run splash; rc=$?; line="$(cat "$T/out")"
+[[ $rc -ne 0 && "$line" == "onboarding-selftest=FAIL "*"failed=1"*"restore=verified"* && "$line" != *PASS* ]] && ok "browser stuck on the loading splash -> FAIL" || bad "splash: rc=$rc line=$line"
+
+run dashboard; rc=$?; line="$(cat "$T/out")"
+[[ $rc -eq 0 && "$line" == "onboarding-selftest=PASS "*"passed=1 skipped=0 failed=0"*"restore=verified"* ]] && ok "rendered dashboard -> PASS" || { bad "dashboard: rc=$rc line=$line"; tail -5 "$T/err" | sed 's/^/        /'; }
+
 env -u GA_IMAGE_SHA256 GA_ONBOARDING_SELFTEST_DIR="$FIX/green" "$RUN" --confirm-device-reset >/dev/null 2>&1; rc=$?
 [[ $rc -eq 64 ]] && ok "no image sha -> refused (64)" || bad "no sha: rc=$rc"
 env GA_IMAGE_SHA256="$SHA" GA_ONBOARDING_SELFTEST_DIR="$FIX/green" "$RUN" >/dev/null 2>&1; rc=$?
@@ -44,4 +52,4 @@ env -u E2E_SSH_ARGS -u PINRESET_SSH_ARGS -u GA_ONBOARDING_SELFTEST_DIR GA_IMAGE_
 [[ $rc -ne 0 && $rc -ne 127 ]] && grep -q 'E2E_SSH_ARGS or PINRESET_SSH_ARGS required' "$T/err" && ok "real path without ssh args -> refused for that reason, before touching anything" || bad "real path without ssh args: rc=$rc $(head -c 200 "$T/err")"
 
 echo "onboarding runner selftest: $pass passed, $fail failed"
-[[ $fail -eq 0 && $pass -ge 8 ]]
+[[ $fail -eq 0 && $pass -ge 10 ]]

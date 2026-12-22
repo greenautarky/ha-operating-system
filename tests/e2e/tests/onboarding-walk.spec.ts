@@ -9,7 +9,7 @@ import { adminAccessToken } from '../helpers/auth';
 import { ws, clientIdFor } from '../helpers/ha-ws';
 import {
   KNOWN_STEPS, WalkTracker, parseTiers, parseExpectedTiers, walkProblems,
-  backupProblems, backupSlug, restoreProblems,
+  backupProblems, backupSlug, restoreProblems, waitForDashboard,
 } from '../helpers/onboarding-walk';
 import type { AuthUser, OnboardingStatus, Step } from '../helpers/onboarding-walk';
 
@@ -227,8 +227,11 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
       }
       acted = step; actedAt = Date.now();
     }
-    await sleep(8000);
-    await shot('final-landing');
+    // ONBW-03b: the visible outcome. A screenshot of the loading splash is no landing (2026-12-22).
+    const dashProblems: string[] = [];
+    const landing = await waitForDashboard(page, 120_000);
+    await shot(landing.problems.length ? 'final-landing-NOT-RENDERED-evidence' : 'final-landing');
+    dashProblems.push(...landing.problems.map((x) => `wizard landing: ${x}`));
 
     // ONBW-03/04/05: judged from the device, never from what the page claims.
     let status: OnboardingStatus | null = null;
@@ -252,14 +255,12 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
       await rp.locator('input[type="password"]').first().fill(secret);
       await rp.locator('input[type="password"]').first().press('Enter');
       await rp.waitForFunction(() => !/auth\/authorize|login/.test(location.pathname + location.search), null, { timeout: 60_000 }).catch(() => undefined);
-      for (const end = Date.now() + 60_000; residentIsAdmin === null && Date.now() < end;) {
-        residentIsAdmin = await rp.evaluate(() => {
-          const u = (document.querySelector('home-assistant') as any)?.hass?.user;
-          return u ? !!u.is_admin : null;
-        }).catch(() => null);
-        if (residentIsAdmin === null) await sleep(2000);
-      }
-      await shot('resident-after-login', rp);
+      // ONBW-06b: the resident sees the rendered dashboard (room tab/heading + heating-plan card, splash gone,
+      // non-admin) before the screenshot is taken; the history curves are deliberately not asserted.
+      const resDash = await waitForDashboard(rp, 120_000);
+      residentIsAdmin = resDash.reading?.isAdmin ?? null;
+      await shot(resDash.problems.length ? 'resident-DASHBOARD-NOT-RENDERED-evidence' : 'resident-after-login', rp);
+      dashProblems.push(...resDash.problems.map((x) => `resident dashboard: ${x}`));
     } finally { await ctx.close(); }
 
     console.log('steps visited:', tracker.visited.join(' > '), '| completed:', String(status?.completed),
@@ -269,6 +270,6 @@ test.describe.serial('ONBW - onboarding wizard walk, backup first, restore after
       expectedSteps: process.env.WALK_EXPECT_STEPS ? process.env.WALK_EXPECT_STEPS.split(',').map((s) => s.trim()) : null,
       expectedTiers: parseExpectedTiers(process.env.WALK_EXPECT_TIERS),
     });
-    expect(problems, 'onboarding walk is not a pass').toEqual([]);
+    expect([...problems, ...dashProblems], 'onboarding walk is not a pass').toEqual([]);
   });
 });
