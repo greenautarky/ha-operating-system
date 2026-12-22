@@ -97,7 +97,14 @@ TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 _ha_url_for() {  # <ip> -> http://<ip>[:port]
   # shellcheck source=../ga_tests/lib/ha_port.sh
   . "$SCRIPT_DIR/../ga_tests/lib/ha_port.sh"
-  GA_HA_INFO_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 ${SSH_KEY:+-i '$SSH_KEY'} -p '${SSH_PORT:-22222}' 'root@$1' 'ha core info --raw-json --no-progress'"
+  # A device on short-lived SSH certificates (ADR-0019) is reachable only with the options + target in
+  # E2E_SSH_ARGS / PINRESET_SSH_ARGS (the same value the specs use); the static-key line below is the fallback.
+  local sshargs="${E2E_SSH_ARGS:-${PINRESET_SSH_ARGS:-}}"
+  if [[ -n "$sshargs" ]]; then
+    GA_HA_INFO_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10 $sshargs 'ha core info --raw-json --no-progress'"
+  else
+    GA_HA_INFO_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 ${SSH_KEY:+-i '$SSH_KEY'} -p '${SSH_PORT:-22222}' 'root@$1' 'ha core info --raw-json --no-progress'"
+  fi
   _ga_ha_port_resolve || die "cannot resolve the Home Assistant port on $1 (no SSH answer from 'ha core info') — export GA_HA_PORT or DEVICE_URL"
   printf 'http://%s%s' "$1" "$(ga_ha_url_port "$GA_HA_PORT")"
 }
