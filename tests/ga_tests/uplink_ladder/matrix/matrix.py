@@ -138,7 +138,9 @@ class World:
         except FileNotFoundError: return ""
 
     def env(self, now):
-        e = {k: v for k, v in os.environ.items() if not k.startswith(("GA_UPLINK_", "GA_LADDER_", "GA_ETH_IFACE", "GA_BUILTIN_MODEM"))}
+        # no host GA_* reaches the simulated device (a developer shell must not turn "default" into non-default);
+        # every GA_* the ladder needs is set below
+        e = {k: v for k, v in os.environ.items() if not k.startswith("GA_")}
         e.update({
             "PATH": f"{self.W}/bin:" + e["PATH"], "SIM_W": self.W, "SIM_NMCLI": self.nmcli, "NM_EAGER": str(self.eager),
             "SIM_MODEM": self.modem_name if self.b["modem"] else "",
@@ -667,9 +669,9 @@ MUTANTS = [
 # id -> (scenario, invariant that must go red on the mutant and stay green on the head). M04 (F1 clobber) and M05 (F2 same-tick strike)
 # are applied too but no invariant turns red on any scenario in this world - see MUTANT_NOT_OBSERVABLE.
 _T = S_
-# The DSGW cases of the RUNG logic (#2358 stay, score age, F5) switch the metric failover off: since F-A is fixed (the
-# ladder reads GA_ETH_IFACE=end0) a dead Ethernet is demoted by metric first and the rung code these mutants target is
-# not reached with it on. GA_UPLINK_FAILOVER=0 is a supported setting, so this drives real, reachable code.
+# The plain DSGW cases of the RUNG logic (#2358 stay, score age, F5) switch the metric failover off (_FO0) to drive the
+# rung code directly: since F-A is fixed (the ladder reads GA_ETH_IFACE=end0) a dead Ethernet is demoted by metric
+# first. GA_UPLINK_FAILOVER=0 is a supported setting. The "@default" cases below cover the same mutants with it on.
 _FO0 = {"GA_UPLINK_FAILOVER": "0"}
 # DEFAULT-CONFIGURATION COVERAGE (review of #1337, closed 2026-12-22): with F-A fixed a dead end0 is DEMOTED by metric
 # before the rung logic runs, so the "@default" cases reach the rung logic WITHOUT _FO0 by other paths:
