@@ -670,6 +670,11 @@ _T = S_
 # ladder reads GA_ETH_IFACE=end0) a dead Ethernet is demoted by metric first and the rung code these mutants target is
 # not reached with it on. GA_UPLINK_FAILOVER=0 is a supported setting, so this drives real, reachable code.
 _FO0 = {"GA_UPLINK_FAILOVER": "0"}
+# COVERAGE GAP (review of #1337, 2026-12-22): without _FO0 none of the DSGW default-configuration scenarios catches M01, M02,
+# M06 or M11 (measured: 4 of 4 not caught) - with F-A fixed a dead end0 is demoted by metric before the rung logic runs, so
+# in the default DSGW configuration that logic is reached only when end0 has no carrier/route or the failover hands over
+# ("Ethernet and the alternative both not clean"). M03 and M12 are still caught in the default configuration. Follow-up:
+# a default-config DSGW scenario that reaches the rung logic through the handover path.
 MUTANT_CASES = {
     "M01-no-stay": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
     "M02-inverted-score": (_T("dsgw", {"prim": "dead", "spare": "lim3"}, ticks=40, env=_FO0), "I10"),
