@@ -711,6 +711,11 @@ jobs:
         # the load-budget measurement, which needs exactly that combination.
         run: bash tests/e2e/test_runner_argv.sh
 
+      - name: the e2e secrets runner resolves the Core port over the certificate ssh options
+        # run-with-device-secrets.sh --device-ip looked the port up with a static key line and failed
+        # closed on a device that has only a short-lived certificate (first onboarding gate run).
+        run: bash tests/e2e/test_secrets_ssh_args.sh
+
       - name: the e2e judgements, against their must-flag / must-not-flag fixtures
         # The device specs (resident-surface, heating-cards) keep their verdicts
         # in helpers/*.ts so these gate specs can prove them red and green with

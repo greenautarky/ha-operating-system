@@ -38,6 +38,12 @@ KEY=onboarding
 if [[ -z "$SELF" ]]; then
   export E2E_SSH_ARGS="${E2E_SSH_ARGS:-${PINRESET_SSH_ARGS:-}}"
   : "${E2E_SSH_ARGS:?E2E_SSH_ARGS or PINRESET_SSH_ARGS required (ssh options + target)}"
+  # The page sequence and the stored default consent of the BOSv1.6.2 line, as measured on a real device
+  # (2026-12-22, build 7): welcome, PIN, privacy, account, telemetry consent; defaults tier1=true tier2=false.
+  # A build that shows another page or stores another default FAILS until this is changed deliberately.
+  # Override with the new value for another line; set the variable EMPTY to switch the pin off.
+  export WALK_EXPECT_STEPS="${WALK_EXPECT_STEPS-ga-setup-welcome,ga-setup-pin,ga-setup-gdpr,ga-setup-create-user,ga-setup-analytics}"
+  export WALK_EXPECT_TIERS="${WALK_EXPECT_TIERS-tier1=true,tier2=false}"
 else
   KEY=onboarding-selftest
 fi
