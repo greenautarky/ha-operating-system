@@ -19,13 +19,18 @@ MONITOR_PATHS="/mnt/data /mnt/data/docker"
 
 # /tmp (Odoo #2112). runc writes its exec file there: a full /tmp fails every
 # container health check, and the Supervisor then restarts healthy add-ons
-# (K181, 2026-12-11: one forgotten 15 MB file, Zigbee2MQTT restarted every 5 min).
+# (field device, 2026-12-11: one forgotten 15 MB file, Zigbee2MQTT restarted every 5 min).
 TMP_DIR=/tmp
 TMP_WARN_PCT=70         # from here: report
 TMP_CRIT_PCT=90         # from here: delete old files that nobody uses, largest first
 TMP_MIN_AGE_MIN=60      # never younger than this ...
 TMP_FULL_PCT=98         # ... but when nothing fits any more, every minute counts:
-TMP_FULL_AGE_MIN=10     # then files from this age on (Thomas, 2026-12-11)
+TMP_FULL_AGE_MIN=10     # then files from this age on
+# Bounds of the /tmp work (it runs AFTER the /mnt/data cleanup, which it must never delay):
+TMP_BUDGET_S="${GA_DG_BUDGET_S:-30}"          # scan plus deletes, wall clock
+TMP_MAX_FILES=5000                             # candidates considered per run, largest first
+TMP_REPORT_TIMEOUT="${GA_DG_REPORT_TIMEOUT:-20}"
+TMP_REPORT_EVERY_S=3600                        # at most one entry in the shared watchdog log per hour
 
 # Thresholds (MiB) - conservative defaults for embedded
 SOFT_FREE_MIB=300       # below -> soft cleanup
@@ -34,7 +39,7 @@ TARGET_FREE_MIB=450     # try to recover to at least this on the worst FS
 
 # Allowlist: the script will only delete/truncate inside these roots.
 # Keep this short and explicit.
-ALLOWLIST="/tmp /var/tmp /var/log /mnt/data/"
+ALLOWLIST="/var/tmp /var/log /mnt/data/"   # /tmp is handled by one rule only: tmp_guard below
 
 # Cleanup rules: one per line: ACTION|PATH|PARAM
 # ACTIONS:
@@ -42,7 +47,6 @@ ALLOWLIST="/tmp /var/tmp /var/log /mnt/data/"
 #   del_glob       => delete files matching glob PARAM
 #   trunc_size_mib => truncate files larger than PARAM MiB (keeps inode)
 RULES="$(cat <<'EOF'
-del_age_days|/tmp|3
 del_age_days|/var/tmp|3
 
 # rotated/compressed logs (safe)
@@ -232,13 +236,17 @@ tmp_in_use() {
 # The age is the modification time. A file copied here with its time preserved
 # (cp -p, rsync -t, tar) therefore looks old at once; the cleanup only starts from
 # 90 % and never touches an open file, but nothing may be staged in /tmp for later.
-tmp_candidates() {   # MIN_AGE_MIN
-  find "$TMP_DIR" -xdev \( -path "$TMP_DIR/systemd-private-*" -o -path "$TMP_DIR/lost+found" \) -prune \
+tmp_candidates() {   # MIN_AGE_MIN SECONDS
+  timeout "$2" find "$TMP_DIR" -xdev \( -path "$TMP_DIR/systemd-private-*" -o -path "$TMP_DIR/lost+found" \) -prune \
     -o -type f ! -path '*
-*' -mmin +"$1" -exec stat -c '%s %Y %d:%i %n' {} \; 2>/dev/null | sort -rn
+*' -mmin +"$1" -exec stat -c '%s %Y %d:%i %n' {} + 2>/dev/null | sort -rn | head -n "$TMP_MAX_FILES"
 }
 tmp_odd_names() { find "$TMP_DIR" -xdev -type f -path '*
 *' 2>/dev/null | wc -l; }
+
+# Open files, now. Taken again right before each delete: a process may open the file
+# after the listing was made.
+tmp_open_list() { stat -L -c '%d:%i' /proc/[0-9]*/fd/* 2>/dev/null | sort -u || true; }
 
 # Right before the delete: still the same plain file (not a link, not swapped), in a
 # directory that really is under $TMP_DIR (no symlinked directory in the path), and
@@ -249,16 +257,26 @@ tmp_still_ok() {   # PATH DEVINO
   [ "$(stat -c '%F %d:%i' "$1" 2>/dev/null)" = "regular file $2" ] || return 1
   _dir=$(cd -P "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
   case "$_dir" in "$TMP_DIR"|"$TMP_DIR"/*) ;; *) return 1 ;; esac
+  TMP_OPEN=$(tmp_open_list)
   ! tmp_in_use "$1"
 }
 
 # One entry in the common watchdog log, which ga_manager reads (Odoo #2112). Only when
 # something was deleted: the fill level itself is reported by ga-host-stats.
 tmp_report() {   # BEFORE AFTER DELETED BIGGEST
-  if [ "$3" -eq 0 ] || [ ! -x "$WDLOG" ]; then return 0; fi
-  _id=$(timeout 20 "$WDLOG" action disk-guard tmp-cleanup device "$TMP_DIR was $1% full; deleted $3 file(s), biggest $4" 2>/dev/null | head -n 1)
+  if [ "$3" -eq 0 ]; then return 0; fi
+  if [ ! -x "$WDLOG" ]; then
+    echo "<5>ga_disk_guard: cleanup of $TMP_DIR not reported to ga_manager: $WDLOG is not on this system"
+    return 0
+  fi
+  # A runaway writer must not fill the shared log: one entry per hour (by uptime, not by the clock).
+  _up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+  _last=$(cat "$STATE_DIR/tmp_reported_at" 2>/dev/null || echo "")
+  case "$_last" in ''|*[!0-9]*) ;; *) if [ "$_up" -ge "$_last" ] && [ $((_up - _last)) -lt "$TMP_REPORT_EVERY_S" ]; then return 0; fi ;; esac
+  mkdir -p "$STATE_DIR"; echo "$_up" > "$STATE_DIR/tmp_reported_at"
+  _id=$(timeout "$TMP_REPORT_TIMEOUT" "$WDLOG" action disk-guard tmp-cleanup device "$TMP_DIR was $1% full; deleted $3 file(s), biggest $4" 2>/dev/null | head -n 1)
   if [ "$2" -lt "$TMP_CRIT_PCT" ]; then _r=ok; else _r=failed; fi
-  timeout 20 "$WDLOG" result "$_id" "$_r" "now $2% full" >/dev/null 2>&1 || true
+  timeout "$TMP_REPORT_TIMEOUT" "$WDLOG" result "$_id" "$_r" "now $2% full" >/dev/null 2>&1 || true
 }
 
 tmp_guard() {
@@ -275,10 +293,11 @@ tmp_guard() {
   else
     phase=crit
     echo "<3>ga_disk_guard: $TMP_DIR is ${pct}% full - container health checks fail when it is full"
-    TMP_OPEN=$(stat -L -c '%d:%i' /proc/[0-9]*/fd/* 2>/dev/null | sort -u || true)
+    TMP_OPEN=$(tmp_open_list)
     min_age=$TMP_MIN_AGE_MIN
     if [ "$pct" -ge "$TMP_FULL_PCT" ]; then min_age=$TMP_FULL_AGE_MIN; fi
-    list=$(tmp_candidates "$min_age")
+    _t0=$(date +%s); deadline=$((_t0 + TMP_BUDGET_S))
+    list=$(tmp_candidates "$min_age" "$TMP_BUDGET_S")
     before=$pct; deleted=0; biggest=""
     now=$(date +%s); up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     # /tmp is empty at boot, so no file can be older than the uptime. If the clock jumped
@@ -291,6 +310,7 @@ tmp_guard() {
     [ "${odd:-0}" -eq 0 ] || echo "<4>ga_disk_guard: $odd name(s) in $TMP_DIR contain a line break - never deleted by the guard"
     while read -r bytes mtime devino path; do
       [ -n "${path:-}" ] || continue
+      if [ "$(date +%s)" -ge "$deadline" ]; then echo "<4>ga_disk_guard: $TMP_DIR work stopped after ${TMP_BUDGET_S}s - the rest waits for the next run"; break; fi
       age=$((now - mtime))
       if [ "$age" -lt $((min_age * 60)) ] || [ "$age" -gt "$up" ]; then continue; fi   # too young, or the clock is not trustworthy for this file
       [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
@@ -314,11 +334,7 @@ EOF
   mkdir -p "$STATE_DIR"; echo "$phase" > "$STATE_DIR/tmp_phase"
 }
 
-main() {
-  acquire_lock
-  # Own limits, own cleanup; a problem here must not stop the guard for /mnt/data.
-  tmp_guard || echo "<4>ga_disk_guard: the $TMP_DIR check failed"
-
+data_guard() {
   set -- $(worst_fs)
   before="$1"
   mnt="$2"
@@ -326,13 +342,13 @@ main() {
   # If we cannot determine, do nothing
   if [ "$before" -le 0 ]; then
     log "Could not determine free space; aborting"
-    exit 0
+    return 0
   fi
 
   # No action needed
   if [ "$before" -ge "$SOFT_FREE_MIB" ]; then
     write_state "idle" "$before" "$before" "$mnt" "none"
-    exit 0
+    return 0
   fi
 
   log "Low space detected: worst=${before}MiB on ${mnt} -> soft cleanup"
@@ -347,7 +363,7 @@ main() {
   # Done if we recovered sufficiently
   if [ "$after" -ge "$TARGET_FREE_MIB" ]; then
     log "Recovered after soft: ${mnt2} ${after} MiB free"
-    exit 0
+    return 0
   fi
 
   # Hard cleanup if critically low
@@ -368,6 +384,14 @@ main() {
       log "Recovered after hard: ${mnt3} ${after2} MiB free"
     fi
   fi
+}
+
+main() {
+  acquire_lock
+  # /mnt/data first: it is the one that keeps the device alive. /tmp has its own limits and
+  # time budget, and a failure in either part never stops the other.
+  data_guard || echo "<4>ga_disk_guard: the $MONITOR_PATHS check failed"
+  tmp_guard || echo "<4>ga_disk_guard: the $TMP_DIR check failed"
 }
 
 main "$@"

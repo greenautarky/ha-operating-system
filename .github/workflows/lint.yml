@@ -954,8 +954,10 @@ jobs:
       - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
         # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB
         # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and
-        # young files, private directories, sockets, the journal. Red on the old
-        # guard (6 of 15) and when /tmp is added to MONITOR_PATHS.
+        # young files, private directories, sockets, links, the journal. The firewall
+        # cases need real nft in a network namespace; the suite prints how many cases
+        # ran and fails when any firewall case would be skipped. Red on the guard and
+        # gate before the PR and on every mutation listed in the PR.
         run: |
           command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
           bash tests/ga_tests/disk_guard_tmp/test.sh

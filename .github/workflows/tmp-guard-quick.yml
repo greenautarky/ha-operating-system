@@ -1,0 +1,24 @@
+name: tmp-guard-quick (temporary, removed before merge)
+on:
+  pull_request:
+    paths: ['.github/workflows/tmp-guard-quick.yml', 'tests/ga_tests/disk_guard_tmp/**']
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq bubblewrap nftables jq busybox
+      - name: Diagnose
+        run: |
+          uptime; uname -r; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1 || true
+          sudo -n true && echo sudo-ok
+          NFT=$(command -v nft || ls /usr/sbin/nft); echo "nft=$NFT"
+          for c in "bwrap --unshare-net --unshare-user --uid 0 --gid 0 --cap-add CAP_NET_ADMIN" "sudo -n bwrap --unshare-net" "sudo -n unshare -n bwrap" "sudo -n unshare -n"; do
+            echo "== $c"; $c --unshare-pid --ro-bind / / --proc /proc --dev /dev "$NFT" add table inet ga_probe; echo "rc=$?"
+          done
+          echo "== plain sudo unshare -n nft"; sudo -n unshare -n "$NFT" add table inet ga_probe; echo "rc=$?"
+      - name: Suite
+        run: bash tests/ga_tests/disk_guard_tmp/test.sh

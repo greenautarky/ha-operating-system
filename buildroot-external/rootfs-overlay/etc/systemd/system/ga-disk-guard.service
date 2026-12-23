@@ -5,6 +5,9 @@ After=local-fs.target
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/ga_disk_guard
+# The /mnt/data cleanup first, then the /tmp work with its own 30 s budget (ga_disk_guard).
+# A hung child must not wedge the timer.
+TimeoutStartSec=180s
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
