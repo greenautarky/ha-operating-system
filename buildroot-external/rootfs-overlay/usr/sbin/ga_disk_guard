@@ -292,7 +292,7 @@ tmp_guard() {
     while read -r bytes mtime devino path; do
       [ -n "${path:-}" ] || continue
       age=$((now - mtime))
-      [ "$age" -ge $((min_age * 60)) ] && [ "$age" -le "$up" ] || continue   # clock not trustworthy for this file
+      if [ "$age" -lt $((min_age * 60)) ] || [ "$age" -gt "$up" ]; then continue; fi   # too young, or the clock is not trustworthy for this file
       [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
       tmp_in_use "$path" && continue
       tmp_still_ok "$path" "$devino" || continue

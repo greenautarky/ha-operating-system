@@ -120,6 +120,9 @@ SCAN="buildroot-external/rootfs-overlay buildroot-external/package buildroot-dsg
 left=$(cd "$ROOT" && { grep -rnIE '/tmp([/"'"'"' ]|$)' $SCAN; grep -rnIE 'mktemp( +-[a-zA-Z]+)* *[)`|;&]' $SCAN; } 2>/dev/null \
     | grep -vE ':[0-9]+: *#|/mnt/data|\.md:|/(ga_disk_guard|ga-host-stats|ga-disk-guard\.service|collect_crash_bundle\.sh):' )
 if [ -z "$left" ]; then pass=$((pass+1)); echo "  PASS  DGT-31 no GA script writes to /tmp"; else fail=$((fail+1)); echo "  FAIL  DGT-31 $left"; fi
-t=0; for u in docker containerd; do grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$OV/lib/systemd/system/$u.service.d/20-ga-tmpdir.conf" && grep -q '^ExecStartPre=.*mkdir -p .*/run/ga-docker-tmp$' "$OV/lib/systemd/system/$u.service.d/20-ga-tmpdir.conf" && t=$((t+1)); done
-if [ $t = 2 ]; then pass=$((pass+1)); echo "  PASS  DGT-32 docker and containerd have their own temp directory"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
+C="$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"; T="$OV/lib/tmpfiles.d/ga-docker-tmp.conf"
+# dockerd resets TMPDIR to a directory below its data root, so a docker.service entry would be dead; it must not come back.
+if grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$C" && grep -q '^ExecStartPre=-/bin/mkdir -p .*/run/ga-docker-tmp$' "$C" \
+   && grep -qx 'd /run/ga-docker-tmp 0700 root root -' "$T" && [ ! -e "$OV/lib/systemd/system/docker.service.d/20-ga-tmpdir.conf" ]
+then pass=$((pass+1)); echo "  PASS  DGT-32 containerd (and so the shims and runc) has its own temp directory, made at boot, and its failure cannot stop containerd"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
 echo "$((pass+fail)) checks, $fail failed"; [ $((pass+fail)) -eq 34 ] || exit 1; [ $fail = 0 ]
