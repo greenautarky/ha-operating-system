@@ -106,10 +106,10 @@ echo "  Active: $CONNS"
 ROUTE=$(serial_cmd "ip route show default 2>/dev/null | head -2" 3)
 echo "  Routes: $ROUTE"
 
-run_test "FC-01" "Ethernet active" "$(echo "$CONNS" | grep -q eth0 && echo true || echo false)"
-run_test "FC-02" "OpenStick active (openstick-auto on wlan0)" "$(echo "$CONNS" | grep -q openstick-auto && echo true || echo false)"
-run_test "FC-03" "Ethernet is default route (metric 100)" "$(echo "$ROUTE" | grep -q 'eth0.*metric 100' && echo true || echo false)"
-run_test "FC-04" "OpenStick is secondary route (metric 500)" "$(echo "$ROUTE" | grep -q 'metric 500' && echo true || echo false)"
+run_test "FC-01" "Ethernet active" "$(grep <<<"$CONNS" -q eth0 && echo true || echo false)"
+run_test "FC-02" "OpenStick active (openstick-auto on wlan0)" "$(grep <<<"$CONNS" -q openstick-auto && echo true || echo false)"
+run_test "FC-03" "Ethernet is default route (metric 100)" "$(grep <<<"$ROUTE" -q 'eth0.*metric 100' && echo true || echo false)"
+run_test "FC-04" "OpenStick is secondary route (metric 500)" "$(grep <<<"$ROUTE" -q 'metric 500' && echo true || echo false)"
 
 echo ""
 
@@ -124,10 +124,10 @@ sleep 5
 ROUTE=$(serial_cmd "ip route show default 2>/dev/null | head -1" 3)
 echo "  Default route: $ROUTE"
 
-run_test "FC-05" "OpenStick is now default route" "$(echo "$ROUTE" | grep -q 'metric 500' && echo true || echo false)"
+run_test "FC-05" "OpenStick is now default route" "$(grep <<<"$ROUTE" -q 'metric 500' && echo true || echo false)"
 
 INET=$(serial_cmd "curl -sf --connect-timeout 10 http://checkonline.greenautarky.com/online.txt 2>/dev/null" 15)
-run_test "FC-06" "Internet works via OpenStick" "$(echo "$INET" | grep -q 'NetworkManager is online' && echo true || echo false)"
+run_test "FC-06" "Internet works via OpenStick" "$(grep <<<"$INET" -q 'NetworkManager is online' && echo true || echo false)"
 
 echo ""
 
@@ -142,12 +142,12 @@ sleep 10
 ROUTE=$(serial_cmd "ip route show default 2>/dev/null | head -2" 3)
 echo "  Routes: $ROUTE"
 
-run_test "FC-07" "Ethernet is default again (metric 100)" "$(echo "$ROUTE" | grep -q 'eth0.*metric 100' && echo true || echo false)"
-run_test "FC-08" "OpenStick still connected (metric 500)" "$(echo "$ROUTE" | grep -q 'metric 500' && echo true || echo false)"
+run_test "FC-07" "Ethernet is default again (metric 100)" "$(grep <<<"$ROUTE" -q 'eth0.*metric 100' && echo true || echo false)"
+run_test "FC-08" "OpenStick still connected (metric 500)" "$(grep <<<"$ROUTE" -q 'metric 500' && echo true || echo false)"
 
 CONNS=$(serial_cmd "nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null" 3)
 run_test "FC-09" "Both Ethernet + OpenStick active" \
-  "$(echo "$CONNS" | grep -q eth0 && echo "$CONNS" | grep -q openstick-auto && echo true || echo false)"
+  "$(grep <<<"$CONNS" -q eth0 && grep <<<"$CONNS" -q openstick-auto && echo true || echo false)"
 
 echo ""
 
@@ -169,7 +169,7 @@ run_test "FC-10" "OpenStick priority ($STICK_P) > Install WiFi ($INSTALL_P)" \
 # Check which WiFi NM chose
 WIFI_CONN=$(serial_cmd "nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | grep wlan0" 3)
 echo "  Active WiFi: $WIFI_CONN"
-run_test "FC-11" "wlan0 uses openstick-auto (not Install WiFi)" "$(echo "$WIFI_CONN" | grep -q openstick-auto && echo true || echo false)"
+run_test "FC-11" "wlan0 uses openstick-auto (not Install WiFi)" "$(grep <<<"$WIFI_CONN" -q openstick-auto && echo true || echo false)"
 
 echo ""
 
@@ -179,10 +179,10 @@ echo ""
 echo "=== TEST 5: Persistence ==="
 
 CONN_FILE=$(serial_cmd "ls /etc/NetworkManager/system-connections/*openstick* 2>/dev/null || ls /mnt/overlay/etc/NetworkManager/system-connections/*openstick* 2>/dev/null || echo 'NOT FOUND'" 3)
-run_test "FC-12" "Persistent connection file exists" "$(echo "$CONN_FILE" | grep -q openstick && echo true || echo false)"
+run_test "FC-12" "Persistent connection file exists" "$(grep <<<"$CONN_FILE" -q openstick && echo true || echo false)"
 
 AC=$(serial_cmd "nmcli -g connection.autoconnect connection show openstick-auto 2>/dev/null" 3)
-run_test "FC-13" "Connection has autoconnect=yes" "$(echo "$AC" | grep -q yes && echo true || echo false)"
+run_test "FC-13" "Connection has autoconnect=yes" "$(grep <<<"$AC" -q yes && echo true || echo false)"
 
 echo ""
 
