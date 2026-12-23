@@ -12,6 +12,13 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): Docker engine and CLI floor 29.9.3 -> 29.10.2 (Odoo #2204, GHSA-vfmq-r373-x89f)
+
+- **Before:** the container floor built docker-engine/docker-cli 29.9.3, inside GHSA-vfmq-r373-x89f (CVE-2026-135124, medium: a race in `docker cp` into a running container lets a process in that container make a read-only bind mount writable while the copy runs; fixed in 29.10.1).
+- **After:** `DOCKER_ENGINE` and `DOCKER_CLI` floor `29.10.2` in `buildroot-external/container-floor.mk` (newest stable 29.10 release, 2026-12-10; it also carries the fixes of 29.10.0 and 29.10.1: moby/sys uid/gid file parsing CVE-2026-135844, Go 1.27.5 runtime, x/net, x/crypto, gRPC, BuildKit 0.35.2). The floor still switches itself off once the buildroot submodule pins a higher version. Hash files name the new archives; the gate pins (`MIN_DOCKER_*`) and the gate self-test follow.
+- **Bridge-subnet patch (HAOS 0001):** unchanged; it applies to 29.10.2 with line offsets only and no fuzz (the mirror pins stay valid). Verified by running the upstream iptabler and nftabler test suites against patched 29.9.3 and patched 29.10.2: the same sub-tests differ from upstream expectations (193 iptabler, 577 nftabler) with the same rule lines (the per-endpoint `DROP` becomes one subnet-wide rule: `ACCEPT lo` + `DROP ! -i bridge` for iptables, one `iifname != { lo, bridge } drop` for nftables); unpatched 29.9.3 and 29.10.2 both pass both suites.
+- **Not changed:** containerd 2.3.7 and runc 1.4.4 (the engine's own CI uses containerd 2.4.3 / runc 1.5.3; the skew existed with 29.9.3 and is unchanged). `daemon.json` keys shipped (`log-driver`, `log-opts`, `data-root`, `bip`, `ipv6`) and the daemon flag `--feature containerd-snapshotter` are all still valid in 29.10.2.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): iHost kernel 6.12.115 -> 6.12.123 (security point release, same longterm branch)
 
 - **Kernel 6.12.123** (kernel.org longterm, newest 6.12.y on 2026-12-23; tarball sha256 `392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5` from `v6.x/sha256sums.asc`, the downloaded file hashes the same). Eight point releases (6.12.116 .. 6.12.123, 6654 commits). Same config recipe: the final kernel config differs from 6.12.115 in exactly one option (`RTC_HCTOSYS_TIME32_LIMIT=y`, new in this branch, default y: an RTC date after 19 Jan 2038 is rejected when the system clock is initialised). Same 432 modules, same compiler warning set, zImage 9333016 -> 9364688 bytes, both DTBs byte-identical to the 6.12.115 ones (all nine io-domain supplies identical, also in the `vccio5` 3.3 V derivative).
