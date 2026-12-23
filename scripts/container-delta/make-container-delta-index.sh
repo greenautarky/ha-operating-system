@@ -36,28 +36,78 @@
 # device-side checks 1-4 against the cert given here): a generator that cannot pass its own
 # checker publishes nothing. Needs: skopeo, jq, rauc, tar, sha256sum, awk, the create tool.
 # Temp files: mktemp -d under $TMPDIR (never /tmp literally); the signing key is only read.
-# Test hooks: GA_SKOPEO replaces skopeo; GA_CDX_CREATE_PINS / GA_CDX_APPLY_PINS replace the pin files of the create tool / the
-# decoder; GA_CDX_VERIFY replaces the verify script (the generator then need not run as root).
+# NO OVERRIDES FROM THE ENVIRONMENT: GA_CDX_VERIFY, GA_CDX_APPLY_PINS, GA_CDX_CREATE_PINS, GA_SKOPEO, GA_RAUC, GA_OCI_DELTA_PINS and
+# GA_OCI_DELTA_PATCH are refused (hard error) unless GA_CDX_TEST=1. With GA_CDX_TEST=1 every override that is set is announced
+# loudly and the output tree gets a TEST-ONLY marker file that check-container-delta-index.sh refuses: test runs never produce
+# a publishable output. The decoder and the create tool are copied ONCE into this run's private temp dir, the sha256 of THAT
+# copy is checked against the pin, and only that copy is run (no check-then-use gap). --apply-runner is one of
+# qemu-aarch64-static / qemu-arm-static (matching the board), copied and its sha256 recorded in status.json (not pinned).
+#
+# The registry's own config blob: published next to each delta as <name>-<to>.config.json (exact bytes), signed into
+# index.json as to.registry_config_digest / to.registry_config_file. A delta is published only if sha256(file) = the config
+# digest the registry's manifest names, its rootfs.diff_ids = to.diff_ids, and a docker-archive built from that config plus the
+# rebuilt/base layers is loaded by a THROWAWAY dockerd (own data root, own sockets, own containerd namespace, started and removed
+# by this script; needs dockerd and root) and the loaded image ID equals the registry config digest. to.config_digest is the
+# config blob the DECODER writes (OCI; differs from the registry's when the registry serves docker schema2).
 # shellcheck disable=SC2015  # `[ tests ] || die` lines
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/sha-sidecar.sh disable=SC1091
 . "$HERE/../lib/sha-sidecar.sh"
-RAUC="${GA_RAUC:-rauc}"; SKOPEO="${GA_SKOPEO:-skopeo}"
 SCHEMA=1
 # die only reports; the EXIT trap prints "status: failed" on any non-zero exit (die may run in a $(...) subshell,
 # where an echo to stdout would be captured by the caller)
-WORK="" DEST="" PUBLISHED=()
+WORK="" DEST="" PUBLISHED=() DPID="" DD="" DH="" DROOT=""
+# the THROWAWAY dockerd of the load proof: own data root, own sockets, own containerd namespace, no network; started and
+# removed by this script, never the host's daemon
+start_dockerd() {
+  [ -z "$DPID" ] || return 0
+  command -v dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1 || die "the load proof needs dockerd and docker (a throwaway daemon is started for it)"
+  DD="$WORK/dockerd"; mkdir -p "$DD"
+  dockerd --data-root "$DD/data" --exec-root "$DD/exec" --host "unix://$DD/docker.sock" --pidfile "$DD/docker.pid" \
+    --iptables=false --ip-forward=false --ip-masq=false --bridge=none --ipv6=false --userland-proxy=false --storage-driver overlay2 \
+    --containerd-namespace "ga-cdx-$$" --containerd-plugins-namespace "ga-cdx-p-$$" >"$DD/dockerd.log" 2>&1 &
+  DPID=$!
+  DH="unix://$DD/docker.sock"; DROOT="$DD/data"
+  for _ in $(seq 1 90); do
+    docker -H "$DH" info >/dev/null 2>&1 && break
+    kill -0 "$DPID" 2>/dev/null || { tail -5 "$DD/dockerd.log" >&2; die "the throwaway dockerd exited"; }
+    sleep 1
+  done
+  [ "$(docker -H "$DH" info -f '{{.DockerRootDir}}' 2>/dev/null)" = "$DROOT" ] || die "the throwaway dockerd did not come up with its own data root"
+  echo "make-container-delta-index: throwaway dockerd up (data root $DROOT, containerd namespace ga-cdx-$$)" >&2
+}
+stop_dockerd() {
+  [ -n "$DPID" ] || return 0
+  kill -TERM "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null || true; DPID=""
+  # dockerd leaves its data root (and exec root) mounted: unmount everything under the private dir, deepest first, then remove it
+  local m
+  # shellcheck disable=SC2013  # mount points of our own private dir: no spaces
+  for m in $(awk -v p="$DD/" 'index($2, p) == 1 { print $2 }' /proc/mounts 2>/dev/null | sort -r); do umount -l "$m" 2>/dev/null || true; done
+  rm -rf "$DD" 2>/dev/null || true
+}
 cleanup() {
   local rc=$? f
   if [ "$rc" -ne 0 ]; then
     for f in "${PUBLISHED[@]+"${PUBLISHED[@]}"}"; do rm -f -- "$f"; done
     echo "status: failed"
   fi
-  [ -z "$WORK" ] || rm -rf "$WORK"
+  stop_dockerd
+  [ -z "$WORK" ] || rm -rf "$WORK" || true
 }
 trap cleanup EXIT
 die() { echo "make-container-delta-index: $*" >&2; exit 1; }
+# ---- environment overrides: only in test mode, loudly, never publishable ----
+TESTMODE=0; OVR=()
+for v in GA_CDX_VERIFY GA_CDX_APPLY_PINS GA_CDX_CREATE_PINS GA_SKOPEO GA_RAUC GA_OCI_DELTA_PINS GA_OCI_DELTA_PATCH; do [ -z "${!v:-}" ] || OVR+=("$v"); done
+if [ "${GA_CDX_TEST:-}" = 1 ]; then
+  TESTMODE=1
+  echo "make-container-delta-index: !!! GA_CDX_TEST=1: TEST MODE. The output is marked TEST-ONLY and is NOT publishable. !!!" >&2
+  for v in "${OVR[@]+"${OVR[@]}"}"; do echo "make-container-delta-index: !!! OVERRIDE ACTIVE: $v=${!v} !!!" >&2; done
+elif [ "${#OVR[@]}" -gt 0 ]; then
+  die "the override variable(s) ${OVR[*]} are set without GA_CDX_TEST=1: refused. The publish rule (apply proof, pinned tools) cannot be bypassed from the environment."
+fi
+RAUC="${GA_RAUC:-rauc}"; SKOPEO="${GA_SKOPEO:-skopeo}"
 BOARD="" ARCH="" OSV="" REL="" BASE="" OUT="" TOOL="" KEY="" CERT="" AUTH="" OFF=0 KEEP="" APPLY="" RUNNER="" IMAGES=() G_REPO="ga-ops" G_COMMIT="" G_RUN=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -90,15 +140,32 @@ case "$REL" in */*|*..*) die "bad --ga-release '$REL'" ;; esac
 case "$OSV" in */*|*..*) die "bad --os-version '$OSV'" ;; esac
 : "${TMPDIR:?set TMPDIR to a scratch directory (never the system temp dir)}"
 
-# the create tool must be the pinned one (sha256 in ga-oci-delta-create-pins.tsv); a test may point GA_OCI_DELTA_PINS elsewhere
+WORK="$(mktemp -d "$TMPDIR/ga-cdx.XXXXXX")"
+# the tools are copied ONCE into the private temp dir; the pin is checked on THAT copy and only that copy runs
+mkdir -p "$WORK/bin"; chmod 700 "$WORK" "$WORK/bin"
+cp -- "$TOOL" "$WORK/bin/ga-oci-delta-create"; cp -- "$APPLY" "$WORK/bin/ga-oci-delta-apply"; chmod 755 "$WORK/bin/"*
+TOOL="$WORK/bin/ga-oci-delta-create"; APPLY="$WORK/bin/ga-oci-delta-apply"
 GA_OCI_DELTA_PINS="${GA_CDX_CREATE_PINS:-$HERE/ga-oci-delta-create-pins.tsv}" "$HERE/build-ga-oci-delta-create.sh" --verify amd64 "$TOOL" >&2 || die "the create tool does not match its pin"
 GA_OCI_DELTA_PINS="${GA_CDX_APPLY_PINS:-$HERE/ga-oci-delta-apply-pins.tsv}" "$HERE/build-ga-oci-delta-apply.sh" --verify "$WANT_ARCH" "$APPLY" >&2 || die "the apply decoder does not match its pin for $WANT_ARCH"
+DEC_SHA="$(sha256sum "$APPLY" | awk '{ print $1 }')"
+RUNNER_SHA=""
+if [ -n "$RUNNER" ]; then
+  case "$RUNNER" in *[[:space:]]*) die "--apply-runner is one word (qemu-aarch64-static | qemu-arm-static)" ;; esac
+  case "$(basename -- "$RUNNER")" in
+    qemu-aarch64-static) RWANT=aarch64 ;; qemu-arm-static) RWANT=armv7 ;;
+    *) die "--apply-runner must be qemu-aarch64-static or qemu-arm-static, got '$RUNNER'" ;;
+  esac
+  [ "$RWANT" = "$WANT_ARCH" ] || die "--apply-runner $RUNNER is for $RWANT, board $BOARD runs $WANT_ARCH"
+  RP="$(command -v -- "$RUNNER")" || die "$RUNNER not found"
+  cp -- "$RP" "$WORK/bin/$(basename -- "$RUNNER")"; chmod 755 "$WORK/bin/$(basename -- "$RUNNER")"
+  RUNNER="$WORK/bin/$(basename -- "$RUNNER")"; RUNNER_SHA="$(sha256sum "$RUNNER" | awk '{ print $1 }')"
+  echo "make-container-delta-index: apply runner $RP (copied), sha256 $RUNNER_SHA (recorded, not pinned)" >&2
+fi
 VERIFY="${GA_CDX_VERIFY:-$HERE/verify-container-delta-apply.sh}"
-{ [ -x "$VERIFY" ] && { [ "$(id -u)" -eq 0 ] || [ -n "${GA_CDX_VERIFY:-}" ]; }; } || die "the apply proof needs root (the decoder refuses otherwise) and $VERIFY"
+{ [ -x "$VERIFY" ] && { [ "$(id -u)" -eq 0 ] || [ "$TESTMODE" = 1 ]; }; } || die "the apply proof needs root (the decoder refuses otherwise) and $VERIFY"
 COMMIT="$(sed -n 's/^COMMIT="\([0-9a-f]\{40\}\)".*/\1/p' "$HERE/build-ga-oci-delta-apply.sh" | head -1)"
 [ -n "$COMMIT" ] || die "cannot read the pinned oci-delta commit from the build script"
 
-WORK="$(mktemp -d "$TMPDIR/ga-cdx.XXXXXX")"
 DEST="$OUT/releases/$OSV/$REL/containers/$BOARD"
 sha() { sha256sum "$1" | awk '{ print $1 }'; }
 
@@ -127,18 +194,32 @@ fetch() {  # <image> <ref> <file>
   "$SKOPEO" "${args[@]}" "docker://$1:$2" "oci-archive:$3" || die "cannot fetch $1:$2"
 }
 
-# reg_digest <image> <ref> -> the manifest digest the REGISTRY serves for the board's platform. skopeo converts a docker
-# schema2 manifest to the OCI one when it writes an oci-archive, so the archive's manifest digest is not the registry's
-# (measured on the Core fixture 2026-12-23); the index records the registry's, the layers and diff_ids are unchanged.
-reg_digest() {
-  local args=(inspect --raw "${SKOPEO_PLAT[@]}"); [ -z "$AUTH" ] || args+=(--authfile "$AUTH")
+# reg_manifest <image> <ref> -> REG_MDIG = the manifest digest the REGISTRY serves for the board's platform, REG_CFGD = the config
+# digest that manifest names. skopeo converts a docker schema2 manifest (and its config) to OCI when it writes an oci-archive, so
+# the archive's digests are not the registry's (measured on the Core pair 2026-12-23); layers and diff_ids are unchanged.
+reg_manifest() {
+  local args=(inspect --raw "${SKOPEO_PLAT[@]}") child
+  [ -z "$AUTH" ] || args+=(--authfile "$AUTH")
   "$SKOPEO" "${args[@]}" "docker://$1:$2" > "$WORK/raw.json" || die "cannot read the manifest of $1:$2"
   if jq -e '.manifests' "$WORK/raw.json" >/dev/null 2>&1; then
-    jq -r --arg g "$GOARCH_" '[.manifests[] | select(.platform.architecture == $g)][0].digest // empty' "$WORK/raw.json"
-  else printf 'sha256:%s\n' "$(sha "$WORK/raw.json")"; fi
+    child="$(jq -r --arg g "$GOARCH_" '[.manifests[] | select(.platform.architecture == $g)][0].digest // empty' "$WORK/raw.json")"
+    [ -n "$child" ] || die "$1:$2: the registry's index has no $GOARCH_ manifest"
+    "$SKOPEO" "${args[@]}" "docker://$1@$child" > "$WORK/regm.json" || die "cannot read the manifest $child of $1"
+    REG_MDIG="$child"
+  else cp "$WORK/raw.json" "$WORK/regm.json"; REG_MDIG="sha256:$(sha "$WORK/raw.json")"; fi
+  REG_CFGD="$(jq -r '.config.digest // empty' "$WORK/regm.json")"
+  [[ "$REG_MDIG" =~ ^sha256:[0-9a-f]{64}$ ]] && [[ "$REG_CFGD" =~ ^sha256:[0-9a-f]{64}$ ]] || die "$1:$2: no registry manifest/config digest"
+}
+# reg_config_blob <image> <ref> <outfile>: the EXACT bytes of the registry's config blob (skopeo inspect --config --raw); its
+# sha256 must be the config digest the registry's manifest names
+reg_config_blob() {
+  local args=(inspect --config --raw "${SKOPEO_PLAT[@]}")
+  [ -z "$AUTH" ] || args+=(--authfile "$AUTH")
+  "$SKOPEO" "${args[@]}" "docker://$1:$2" > "$3" || die "cannot read the config blob of $1:$2"
+  [ "sha256:$(sha "$3")" = "$REG_CFGD" ] || die "$1:$2: the registry's config blob hashes to sha256:$(sha "$3"), its manifest names $REG_CFGD"
 }
 
-ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"; STATUS="$WORK/status.jsonl"; : > "$STATUS"
+TCARGS=(); ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"; STATUS="$WORK/status.jsonl"; : > "$STATUS"
 mkdir -p "$WORK/stage" "$WORK/tmp"
 for spec in "${IMAGES[@]}"; do
   IFS='|' read -r NAME IMAGE FROM TO extra <<<"$spec"
@@ -146,16 +227,18 @@ for spec in "${IMAGES[@]}"; do
   case "$NAME$FROM$TO" in */*|*..*|*" "*) die "bad name or ref in '$spec'" ;; esac
   fetch "$IMAGE" "$FROM" "$WORK/$NAME.from.oci"; fetch "$IMAGE" "$TO" "$WORK/$NAME.to.oci"
   FI="$(oci_info "$WORK/$NAME.from.oci")"; TI="$(oci_info "$WORK/$NAME.to.oci")"
-  RFD="$(reg_digest "$IMAGE" "$FROM")"; RTD="$(reg_digest "$IMAGE" "$TO")"
+  reg_manifest "$IMAGE" "$FROM"; RFD="$REG_MDIG"
+  reg_manifest "$IMAGE" "$TO"; RTD="$REG_MDIG"; RCD="$REG_CFGD"
+  RCF="$NAME-$TO.config.json"; reg_config_blob "$IMAGE" "$TO" "$WORK/stage/$RCF"
+  tar -xOf "$WORK/$NAME.to.oci" "blobs/sha256/$(jq -r '.config_digest[7:]' <<<"$TI")" > "$WORK/$NAME.decoder-config.json"
   # to.config_digest is the digest of the config blob the DECODER writes (the one in the delta = the OCI config of the archive).
   # It is NOT the registry's config digest when the registry serves a docker schema2 manifest: skopeo rewrites the config when it
   # converts (measured on the Core pair: registry b73de6c8..., archive/decoder 9da7b192...). Layers and diff_ids are the registry's.
-  [[ "$RFD" =~ ^sha256:[0-9a-f]{64}$ ]] && [[ "$RTD" =~ ^sha256:[0-9a-f]{64}$ ]] || die "$NAME: no registry manifest digest for $FROM / $TO"
   for w in "$FI" "$TI"; do [ "$(jq -r .config_arch <<<"$w")" = "$GOARCH_" ] || die "$NAME: image architecture is '$(jq -r .config_arch <<<"$w")', board $BOARD needs $GOARCH_"; done
   # replaced bytes = compressed size of the target layers whose diff_id the base does not have
   REPL="$(jq -n --argjson f "$FI" --argjson t "$TI" '[range(0; $t.diff_ids | length) as $i | select(($f.diff_ids | index($t.diff_ids[$i])) == null) | $t.layers[$i].size] | add // 0')"
   if [ "$REPL" -eq 0 ]; then
-    echo "$NAME: no layer changed between $FROM and $TO"; jq -nc --arg n "$NAME" '{name: $n, status: "unchanged"}' >> "$STATUS"; continue
+    rm -f "$WORK/stage/$RCF"; echo "$NAME: no layer changed between $FROM and $TO"; jq -nc --arg n "$NAME" '{name: $n, status: "unchanged"}' >> "$STATUS"; continue
   fi
   F="$NAME-$FROM-$TO.ocidelta"
   "$TOOL" "$WORK/$NAME.from.oci" "$WORK/$NAME.to.oci" "$WORK/stage/$F" "$WORK/tmp" >"$WORK/$NAME.create.log" 2>&1 || { tail -5 "$WORK/$NAME.create.log" >&2; die "$NAME: ga-oci-delta-create failed"; }
@@ -163,28 +246,33 @@ for spec in "${IMAGES[@]}"; do
   DELTA="$(stat -c %s "$WORK/stage/$F")"
   if [ $((DELTA * 10)) -ge $((REPL * 9)) ]; then
     echo "$NAME: delta $DELTA bytes >= 0.9 x replaced $REPL bytes: not_worth, nothing published for it"
-    rm -f "$WORK/stage/$F"
+    rm -f "$WORK/stage/$F" "$WORK/stage/$RCF"
     jq -nc --arg n "$NAME" --argjson d "$DELTA" --argjson r "$REPL" '{name: $n, status: "not_worth", delta_bytes: $d, replaced_bytes: $r, ratio: (($d / $r * 10000 | round) / 10000)}' >> "$STATUS"; continue
   fi
   # the hard publish rule: apply it with the pinned decoder, compare every layer and the config with the target
-  vrc=0; "$VERIFY" --apply "$APPLY" ${RUNNER:+--runner "$RUNNER"} --delta "$WORK/stage/$F" --from "$WORK/$NAME.from.oci" --to "$WORK/$NAME.to.oci" >"$WORK/$NAME.verify.log" 2>&1 || vrc=$?
+  # (and the registry's own config blob: hash, diff_ids, and the image ID a throwaway dockerd gives the image built from it)
+  if [ -z "${GA_CDX_VERIFY:-}" ]; then start_dockerd; else DH="unix://$WORK/none.sock"; DROOT="$WORK/none"; fi
+  VX=(--registry-config "$WORK/stage/$RCF" --registry-config-digest "$RCD" --docker-host "$DH" --docker-root "$DROOT")
+  [ -z "$RUNNER" ] || VX+=(--runner "$RUNNER")
+  vrc=0; "$VERIFY" --apply "$APPLY" "${VX[@]}" --delta "$WORK/stage/$F" --from "$WORK/$NAME.from.oci" --to "$WORK/$NAME.to.oci" >"$WORK/$NAME.verify.log" 2>&1 || vrc=$?
   if [ "$vrc" -ne 0 ]; then
     echo "make-container-delta-index: VERIFY FAILED for $NAME $FROM -> $TO (rc $vrc): NO DELTA PUBLISHED for it, devices take the full download" >&2
     tail -4 "$WORK/$NAME.verify.log" | cut -c1-300 >&2
-    rm -f "$WORK/stage/$F"
+    rm -f "$WORK/stage/$F" "$WORK/stage/$RCF"
     jq -nc --arg n "$NAME" --argjson rc "$vrc" '{name: $n, status: "failed", reason: "verify_failed", verify_rc: $rc}' >> "$STATUS"; continue
   fi
   echo "$NAME: apply proof ok: $(grep '^layers:' "$WORK/$NAME.verify.log"); $(grep -E '^(VmHWM|apply took)' "$WORK/$NAME.verify.log" | tr '\t\n' '  ')"
   ga_write_sha_sidecar "$WORK/stage/$F"
   jq -nc --arg n "$NAME" --arg img "$IMAGE" --arg ft "$FROM" --arg tt "$TO" --argjson f "$FI" --argjson t "$TI" \
-     --arg rfd "$RFD" --arg rtd "$RTD" --arg file "$F" --arg sha "$(sha "$WORK/stage/$F")" --argjson size "$DELTA" --argjson repl "$REPL" --arg commit "$COMMIT" '
+     --arg rfd "$RFD" --arg rtd "$RTD" --arg rcd "$RCD" --arg rcf "$RCF" --arg file "$F" --arg sha "$(sha "$WORK/stage/$F")" --argjson size "$DELTA" --argjson repl "$REPL" --arg commit "$COMMIT" '
     {name: $n, image: $img,
      from: {tag: $ft, manifest_digest: $rfd, diff_ids: $f.diff_ids},
-     to: {tag: $tt, manifest_digest: $rtd, config_digest: $t.config_digest, diff_ids: $t.diff_ids, compressed_digests: [$t.layers[].digest]},
+     to: {tag: $tt, manifest_digest: $rtd, config_digest: $t.config_digest, registry_config_digest: $rcd, registry_config_file: $rcf, diff_ids: $t.diff_ids, compressed_digests: [$t.layers[].digest]},
      file: $file, sha256: $sha, size: $size,
      delta_bytes: $size, replaced_bytes: $repl, ratio: (($size / $repl * 10000 | round) / 10000),
      required_bytes: ((($size + $repl) * 12 + 9) / 10 | floor),
      tool: {name: "oci-delta", commit: $commit, patch: "oci-delta#97 blockwriter"}}' >> "$ENTRIES"
+  TCARGS+=(--target-config "$NAME=$WORK/$NAME.decoder-config.json")
   jq -nc --arg n "$NAME" --argjson d "$DELTA" --argjson r "$REPL" '{name: $n, status: "built", delta_bytes: $d, replaced_bytes: $r, ratio: (($d / $r * 10000 | round) / 10000)}' >> "$STATUS"
 done
 
@@ -218,17 +306,22 @@ release=$REL
 schema=$SCHEMA
 MF
 "$RAUC" bundle --cert="$CERT" --key="$KEY" "$WORK/bundle" "$WORK/stage/index.raucb" >"$WORK/rauc.log" 2>&1 || { tail -5 "$WORK/rauc.log" >&2; die "rauc bundle failed"; }
-jq -s '.' "$STATUS" | jq --arg b "$BOARD" --arg r "$REL" '{board: $b, release: $r, images: .}' > "$WORK/stage/status.json"
+jq -s '.' "$STATUS" | jq --arg b "$BOARD" --arg r "$REL" --arg ds "$DEC_SHA" --arg qs "$RUNNER_SHA" --arg qn "$(basename -- "${RUNNER:-none}")" \
+  '{board: $b, release: $r, decoder_sha256: $ds} + (if $qs == "" then {} else {runner: {name: $qn, sha256: $qs, pinned: false}} end) + {images: .}' > "$WORK/stage/status.json"
 
 # the generator must pass its own checker before it publishes anything
-"$HERE/check-container-delta-index.sh" --dir "$WORK/stage" --keyring "$CERT" --board "$BOARD" --arch "$ARCH" --release "$REL" >"$WORK/check.log" 2>&1 \
+"$HERE/check-container-delta-index.sh" --dir "$WORK/stage" --keyring "$CERT" --board "$BOARD" --arch "$ARCH" --release "$REL" ${TCARGS[@]+"${TCARGS[@]}"} >"$WORK/check.log" 2>&1 \
   || { tail -8 "$WORK/check.log" >&2; die "the generated index fails its own checker: nothing published"; }
 tail -1 "$WORK/check.log"
 
 # publish: deltas and their sidecars first (file, then sidecar), index.json, index.raucb last; a failure removes only these files
 mkdir -p "$DEST"
 put() { local src="$1" name; name="$(basename "$src")"; cp "$src" "$DEST/.$name.partial"; mv -f "$DEST/.$name.partial" "$DEST/$name"; PUBLISHED+=("$DEST/$name"); }
+if [ "$TESTMODE" = 1 ]; then   # first, so that even a partial output is marked: never publishable
+  printf 'GA_CDX_TEST=1: produced with overrides (%s) and/or fake tools; NOT publishable\n' "${OVR[*]:-none}" > "$DEST/TEST-ONLY"; PUBLISHED+=("$DEST/TEST-ONLY")
+fi
 for f in "$WORK"/stage/*.ocidelta; do put "$f"; put "$f.sha256"; done
+for f in "$WORK"/stage/*.config.json; do put "$f"; done
 put "$WORK/stage/status.json"; put "$WORK/stage/index.json"; put "$WORK/stage/index.raucb"
 if [ -n "$KEEP" ]; then   # the fetched OCI archives, for a person who wants to re-run or apply (fixtures)
   mkdir -p "$KEEP"

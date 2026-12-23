@@ -6,7 +6,7 @@
 # its own output before it publishes, and what the fixture test runs on its red and green cases.
 #
 #   check-container-delta-index.sh --dir <dir with index.raucb + index.json> --keyring <cert.pem> \
-#       --board <dsgw210|ihost> --arch <aarch64|armv7> --release <ga_release> [--base <name>=<diff_ids file>]... [--target-config <name>=<config blob file>]...
+#       --board <dsgw210|ihost> --arch <aarch64|armv7> --release <ga_release> [--base <name>=<diff_ids file>]... [--target-config <name>=<config blob file>]... [--allow-test-only]
 #
 # --base: the diff_ids of the image a device runs, one "sha256:..." per line; the delta of that name
 # must have exactly these as from.diff_ids (the device matches by diff_ids, never by image id).
@@ -20,15 +20,19 @@
 # The expectations (board -> compatible, arch) are PINNED here, never read from the files under test.
 # shellcheck disable=SC2015  # ok() and fail() only print and count; they cannot fail, so A && ok || fail is an if-else
 set -uo pipefail
+# GA_RAUC swaps the verifier: only in test mode (GA_CDX_TEST=1). A dir marked TEST-ONLY (written by a generator run with overrides)
+# is refused unless --allow-test-only is given in test mode.
+if [ -n "${GA_RAUC:-}" ] && [ "${GA_CDX_TEST:-}" != 1 ]; then echo "check-container-delta-index: GA_RAUC is set without GA_CDX_TEST=1: refused" >&2; exit 2; fi
 RAUC="${GA_RAUC:-rauc}"
 usage() { echo "usage: check-container-delta-index.sh --dir <dir> --keyring <cert.pem> --board <dsgw210|ihost> --arch <aarch64|armv7> --release <ga_release> [--base name=file]... [--target-config name=file]..." >&2; exit 2; }
-DIR="" KEYRING="" BOARD="" ARCH="" REL="" BASES=() TCONF=()
+DIR="" KEYRING="" BOARD="" ARCH="" REL="" BASES=() TCONF=() ALLOWT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;       --keyring) KEYRING="${2:-}"; shift 2 ;;
     --board) BOARD="${2:-}"; shift 2 ;;   --arch) ARCH="${2:-}"; shift 2 ;;
     --release) REL="${2:-}"; shift 2 ;;   --base) BASES+=("${2:-}"); shift 2 ;;
     --target-config) TCONF+=("${2:-}"); shift 2 ;;
+    --allow-test-only) ALLOWT=1; shift ;;
     *) usage ;;
   esac
 done
@@ -51,6 +55,10 @@ done_() { echo "checked $n checks, $bad failed"; [ "$n" -gt 0 ] || exit 3; [ "$b
 sha() { sha256sum "$1" | awk '{ print $1 }'; }
 
 RB="$DIR/index.raucb"; IJ="$DIR/index.json"
+if [ -e "$DIR/TEST-ONLY" ]; then
+  if [ "$ALLOWT" = 1 ] && [ "${GA_CDX_TEST:-}" = 1 ]; then ok "TEST-ONLY marker present, allowed by --allow-test-only in test mode (this output is NOT publishable)"
+  else fail "TEST-ONLY" "the directory carries a TEST-ONLY marker: it was produced with overrides or fake tools and is never publishable"; done_; fi
+fi
 [ -f "$RB" ] || { fail "files" "$RB is missing"; done_; }
 [ -f "$IJ" ] || { fail "files" "$IJ is missing"; done_; }
 [ -f "$KEYRING" ] || { fail "keyring" "$KEYRING is missing"; done_; }
@@ -92,15 +100,15 @@ if [ "${CNT:-0}" -ge 1 ] 2>/dev/null; then ok "deltas: $CNT in the index"; else 
 SCHEMA_BAD="$(jq -er '.deltas[] | . as $d
   | ([["name"],["image"],["file"],["sha256"],["size"],["delta_bytes"],["replaced_bytes"],["ratio"],["required_bytes"],
       ["from","tag"],["from","manifest_digest"],["from","diff_ids"],
-      ["to","tag"],["to","manifest_digest"],["to","config_digest"],["to","diff_ids"],["to","compressed_digests"],
+      ["to","tag"],["to","manifest_digest"],["to","config_digest"],["to","registry_config_digest"],["to","registry_config_file"],["to","diff_ids"],["to","compressed_digests"],
       ["tool","name"],["tool","commit"],["tool","patch"]]
      | map(select(. as $p | ((try ($d | getpath($p)) catch null) as $v | $v == null or $v == "" or $v == [])) | join("."))) as $miss
   | select($miss | length > 0) | ($d.name // "?") + " lacks " + ($miss | join(", "))' "$IJ" 2>&1)"; SB_RC=$?
 [ "$SB_RC" -le 4 ] || SCHEMA_BAD="${SCHEMA_BAD:-schema probe failed (jq rc $SB_RC)}"
 [ "$SB_RC" -ne 4 ] || SCHEMA_BAD=""
 [ -z "$SCHEMA_BAD" ] && ok "every delta carries every seam field (none null, empty string or empty list)" || fail "schema fields" "$SCHEMA_BAD"
-BADCD="$(jq -r '.deltas[] | select((.to.config_digest // "") | test("^sha256:[0-9a-f]{64}$") | not) | .name' "$IJ")"
-[ -z "$BADCD" ] && ok "to.config_digest is sha256:<64 hex> in every delta" || fail "config_digest format" "to.config_digest of '$BADCD' is not sha256:<64 hex>"
+BADCD="$(jq -r '.deltas[] | select(((.to.config_digest // "") | test("^sha256:[0-9a-f]{64}$") | not) or ((.to.registry_config_digest // "") | test("^sha256:[0-9a-f]{64}$") | not)) | .name' "$IJ")"
+[ -z "$BADCD" ] && ok "to.config_digest and to.registry_config_digest are sha256:<64 hex> in every delta" || fail "config_digest format" "to.config_digest / to.registry_config_digest of '$BADCD' is not sha256:<64 hex>"
 for b in "${TCONF[@]+"${TCONF[@]}"}"; do
   bn="${b%%=*}"; bf="${b#*=}"
   [ -f "$bf" ] || { fail "config_digest $bn" "config blob file $bf is missing"; continue; }
@@ -122,7 +130,7 @@ for b in "${BASES[@]+"${BASES[@]}"}"; do
 done
 
 # publish rules: Q3 ratio, files, hashes
-while IFS=$'\t' read -r name file dsha size delta repl ratio req; do
+while IFS=$'\t' read -r name file dsha size delta repl ratio req rcd rcf; do
   [ -n "$name" ] || continue
   if [ "$delta" -ge 0 ] 2>/dev/null && [ "$repl" -gt 0 ] 2>/dev/null && [ $((delta * 10)) -lt $((repl * 9)) ]; then
     ok "$name: delta_bytes $delta < 0.9 x replaced_bytes $repl (Q3)"
@@ -132,6 +140,13 @@ while IFS=$'\t' read -r name file dsha size delta repl ratio req; do
   # the seam formula: delta + rebuilt layers + 20 %
   if [ $((req * 10)) -ge $(((delta + repl) * 12)) ] 2>/dev/null; then ok "$name: required_bytes $req >= 1.2 x (delta + rebuilt layers)"
   else fail "$name required_bytes" "$req is below 1.2 x (delta_bytes + replaced_bytes) = $(((delta + repl) * 12 / 10))"; fi
+  # the registry's own config blob: published file, exact bytes, its digest, its diff_ids = to.diff_ids
+  case "$rcf" in */*|""|null) fail "$name registry_config_file" "'$rcf' is not a plain file name" ;;
+    *) if [ ! -f "$DIR/$rcf" ]; then fail "$name registry_config_file" "$rcf is not in the release directory"
+       else
+         [ "sha256:$(sha "$DIR/$rcf")" = "$rcd" ] && ok "$name: sha256($rcf) equals to.registry_config_digest" || fail "$name registry_config_digest" "sha256($rcf) is sha256:$(sha "$DIR/$rcf"), the index says $rcd"
+         [ "$(jq -c '.rootfs.diff_ids' "$DIR/$rcf" 2>/dev/null)" = "$(jq -c --arg n "$name" '[.deltas[] | select(.name == $n)][0].to.diff_ids' "$IJ")" ] && ok "$name: the registry config's rootfs.diff_ids equal to.diff_ids" || fail "$name registry_config diff_ids" "rootfs.diff_ids of $rcf differ from to.diff_ids"
+       fi ;; esac
   case "$file" in */*|"") fail "$name file" "'$file' is not a plain file name"; continue ;; esac
   F="$DIR/$file"
   if [ ! -f "$F" ]; then fail "$name file" "$file is not in the release directory"; continue; fi
@@ -139,5 +154,5 @@ while IFS=$'\t' read -r name file dsha size delta repl ratio req; do
   [ "$(sha "$F")" = "$dsha" ] && ok "$name: sha256($file) equals the index" || fail "$name sha256" "sha256($file) is $(sha "$F"), the index says $dsha"
   if [ -f "$F.sha256" ] && [ "$(awk '{ print $1 }' "$F.sha256")" = "$dsha" ]; then ok "$name: sidecar $file.sha256 equals the index"
   else fail "$name sidecar" "$file.sha256 is missing or differs from the index"; fi
-done < <(jq -r '.deltas[] | [.name, .file, .sha256, .size, .delta_bytes, .replaced_bytes, .ratio, .required_bytes] | map(tostring) | @tsv' "$IJ")
+done < <(jq -r '.deltas[] | [.name, .file, .sha256, .size, .delta_bytes, .replaced_bytes, .ratio, .required_bytes, .to.registry_config_digest, .to.registry_config_file] | map(tostring) | @tsv' "$IJ")
 done_

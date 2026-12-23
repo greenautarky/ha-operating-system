@@ -1,34 +1,62 @@
 #!/usr/bin/env bash
 # verify-container-delta-apply.sh — PROVE a container delta: apply it with the pinned decoder against the
-# merged root of the BASE image and compare every rebuilt layer with the target image (WP6 W1b/c).
+# merged root of the BASE image and compare the result with the target image (WP6 W1b/c).
 #
 #   verify-container-delta-apply.sh --apply <ga-oci-delta-apply> --delta <x.ocidelta> --from <base.oci-archive> \
-#       --to <target.oci-archive> [--source <archive whose root is used as source-root; default --from>] [--runner "<qemu-user cmd>"] [--docker-load] [--mutate-file <path in the root>] [--mutate-large]
+#       --to <target.oci-archive> [--source <archive whose root is the source-root; default --from>] \
+#       [--runner <qemu-aarch64-static|qemu-arm-static>] \
+#       [--registry-config <file> --registry-config-digest <sha256:..> --docker-host <unix://sock> --docker-root <dir>] \
+#       [--mutate-file <path in the root>] [--mutate-large]
 #
-# Needs root (the decoder refuses otherwise; the base root is extracted with owners). The base layers are merged in
-# order with whiteouts into a scratch dir; the decoder runs with that dir as source-root; then, per layer of the
-# TARGET manifest: the rebuilt layer's compressed digest and diff_id must equal the target's, and the rebuilt blob is
-# re-hashed (blob sha256 = digest, gunzip sha256 = diff_id: recomputed, not trusted). --docker-load additionally
-# `docker load`s the rebuilt archive and removes only the image it loaded.
-# Exit: 0 verified; 3 the decoder refused (rc 1) - a wrong source root is caught HERE; 4 the decoder said ok but a
-# digest differs - caught by THIS verify; 2 usage/environment. Last line: "verify: <verdict>".
-# --runner prefixes the decoder, e.g. qemu-aarch64-static for a foreign-arch static decoder (no binfmt needed).
+# Needs root (the decoder refuses otherwise; the base root is extracted with owners; GA_CDX_TEST=1 waives it for the unit
+# tests with a fake decoder). The base layers are merged in order with whiteouts into a scratch dir; the decoder runs with
+# that dir as source-root. Then, per layer i of the TARGET manifest:
+#   - the rebuilt layer's compressed digest AND diff_id equal the target's, and the rebuilt blob is re-hashed (blob sha256 =
+#     digest, decompressed sha256 = diff_id: recomputed, not trusted);
+#   - a layer that is ABSENT from the decoder's output ("reused") must have its diff_id in the base image's diff_ids, the base
+#     manifest's layer for that diff_id must carry the target's compressed digest, and that blob in the BASE archive must
+#     hash to that digest and decompress to that diff_id. A layer that is neither rebuilt nor in the base is refused.
+# The decoder's config blob is re-hashed (sha256 of the bytes = the digest the manifest names, = the target's).
+# With --registry-config: the registry's exact config blob must hash to --registry-config-digest and carry the target's
+# rootfs.diff_ids; a docker-archive built from THAT config plus the rebuilt/base layers is loaded into the daemon at
+# --docker-host (a THROWAWAY daemon the caller started; the default sockets are refused, and its data root must be
+# --docker-root) and the loaded image ID must equal the registry config digest; the image is removed afterwards.
+# --runner: a static qemu-user binary for a foreign-arch decoder, by name (qemu-aarch64-static | qemu-arm-static), one word.
+# Exit: 0 verified; 3 the decoder refused (rc 1) - a wrong source root is caught HERE; 4 the decoder said ok but a check
+# failed - caught by THIS verify; 2 usage/environment. Last line: "verify: <verdict>".
+# shellcheck disable=SC2015  # `[ tests ] || { msg; exit }` lines
 set -uo pipefail
-APPLY="" RUN="" DELTA="" FROM="" TO="" SRC="" DL=0 MUT="" MUTL=0
+APPLY="" RUN="" DELTA="" FROM="" TO="" SRC="" MUT="" MUTL=0 RCFG="" RCFG_D="" DH="" DROOT=""
 while [ $# -gt 0 ]; do case "$1" in
   --apply) APPLY="${2:-}"; shift 2 ;; --runner) RUN="${2:-}"; shift 2 ;; --delta) DELTA="${2:-}"; shift 2 ;; --from) FROM="${2:-}"; shift 2 ;;
-  --to) TO="${2:-}"; shift 2 ;; --source) SRC="${2:-}"; shift 2 ;; --docker-load) DL=1; shift ;; --mutate-file) MUT="${2:-}"; shift 2 ;; --mutate-large) MUTL=1; shift ;;
+  --to) TO="${2:-}"; shift 2 ;; --source) SRC="${2:-}"; shift 2 ;; --mutate-file) MUT="${2:-}"; shift 2 ;; --mutate-large) MUTL=1; shift ;;
+  --registry-config) RCFG="${2:-}"; shift 2 ;; --registry-config-digest) RCFG_D="${2:-}"; shift 2 ;;
+  --docker-host) DH="${2:-}"; shift 2 ;; --docker-root) DROOT="${2:-}"; shift 2 ;;
   *) echo "verify-container-delta-apply: unknown argument $1" >&2; exit 2 ;; esac; done
 SRC="${SRC:-$FROM}"
 for f in "$APPLY" "$DELTA" "$FROM" "$TO" "$SRC"; do [ -f "$f" ] || { echo "verify-container-delta-apply: no such file '$f'" >&2; exit 2; }; done
-[ "$(id -u)" -eq 0 ] || { echo "verify-container-delta-apply: must run as root" >&2; exit 2; }
+{ [ "$(id -u)" -eq 0 ] || [ "${GA_CDX_TEST:-}" = 1 ]; } || { echo "verify-container-delta-apply: must run as root" >&2; exit 2; }
+if [ -n "$RUN" ]; then
+  case "$RUN" in *[[:space:]]*) echo "verify-container-delta-apply: --runner is one word" >&2; exit 2 ;; esac
+  case "$(basename -- "$RUN")" in qemu-aarch64-static|qemu-arm-static) ;; *) echo "verify-container-delta-apply: --runner must be qemu-aarch64-static or qemu-arm-static" >&2; exit 2 ;; esac
+fi
+if [ -n "$RCFG" ]; then
+  [ -f "$RCFG" ] && [[ "$RCFG_D" =~ ^sha256:[0-9a-f]{64}$ ]] && [ -n "$DH" ] && [ -n "$DROOT" ] || { echo "verify-container-delta-apply: --registry-config needs the file, --registry-config-digest, --docker-host and --docker-root" >&2; exit 2; }
+  case "$DH" in unix:///var/run/docker.sock|unix:///run/docker.sock|unix://) echo "verify-container-delta-apply: refusing the default docker socket" >&2; exit 2 ;; unix://*) ;; *) echo "verify-container-delta-apply: --docker-host must be a unix:// socket" >&2; exit 2 ;; esac
+fi
 : "${TMPDIR:?set TMPDIR to a scratch directory}"
 W="$(mktemp -d "$TMPDIR/ga-vcda.XXXXXX")"; LOADED=""
-trap '[ -z "$LOADED" ] || docker rmi "$LOADED" >/dev/null 2>&1; rm -rf "$W"' EXIT
+trap '[ -z "$LOADED" ] || docker -H "$DH" rmi -f "$LOADED" >/dev/null 2>&1; rm -rf "$W"' EXIT
 tarx() { tar -xOf "$1" "$2"; }
 mdig() { tarx "$1" index.json | jq -r '.manifests[0].digest'; }
 manifest() { local d; d="$(mdig "$1")"; tarx "$1" "blobs/sha256/${d#sha256:}"; }
 config() { local c; c="$(manifest "$1" | jq -r .config.digest)"; tarx "$1" "blobs/sha256/${c#sha256:}"; }
+sha() { sha256sum | cut -d' ' -f1; }
+# unpack <archive> <blob digest> -> the decompressed tar stream on stdout (gzip, zstd or plain, by magic bytes)
+unpack() {
+  local m; m="$(tarx "$1" "blobs/sha256/${2#sha256:}" | head -c 4 | od -An -tx1 | tr -d ' \n')"
+  case "$m" in 1f8b*) tarx "$1" "blobs/sha256/${2#sha256:}" | gunzip ;; 28b52ffd) tarx "$1" "blobs/sha256/${2#sha256:}" | zstd -dc ;; *) tarx "$1" "blobs/sha256/${2#sha256:}" ;; esac
+}
 mkdir "$W/src" "$W/t"
 # layers are gzip or zstd (GNU tar detects the compression of a file by itself; zstd needs the zstd binary)
 if manifest "$SRC" | jq -e '[.layers[].mediaType] | any(test("zstd"))' >/dev/null; then
@@ -52,49 +80,69 @@ fi
 if [ "$MUTL" = 1 ]; then   # negative test: every regular file over 100 KB of the base root has its first 8 bytes overwritten
   find "$W/src" -type f -size +100k -exec sh -c 'printf XXXXXXXX | dd of="$1" bs=8 count=1 conv=notrunc 2>/dev/null' sh {} \; ; echo "mutated $(find "$W/src" -type f -size +100k | wc -l) files"
 fi
-${RUN:+$RUN} "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
+if [ -n "$RUN" ]; then "$RUN" "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
+else "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?; fi
 tail -3 "$W/apply.out"
 if [ "$rc" -ne 0 ]; then tail -3 "$W/apply.err" | cut -c1-300; echo "verify: DECODER REFUSED (rc $rc)"; exit 3; fi
 grep -q 'result: ok' "$W/apply.out" || { echo "verify: decoder rc 0 without 'result: ok'"; exit 4; }
 OUT="$W/out.oci"; manifest "$TO" > "$W/tm.json"; manifest "$OUT" > "$W/rm.json"; config "$TO" > "$W/tc.json"; config "$OUT" > "$W/rc.json"
-n="$(jq '.layers | length' "$W/tm.json")"; bad=0
+bad=0
+# the decoder's config blob: re-hash the bytes, not only the digest the manifest states
+tcd="$(jq -r .config.digest "$W/tm.json")"; rcd="$(jq -r .config.digest "$W/rm.json")"
+[ "sha256:$(sha < "$W/rc.json")" = "$rcd" ] || { echo "config: the decoder's config blob hashes to sha256:$(sha < "$W/rc.json"), its manifest says $rcd"; bad=1; }
+[ "$rcd" = "$tcd" ] || { echo "config digest differs (decoder $rcd, target $tcd)"; bad=1; }
+n="$(jq '.layers | length' "$W/tm.json")"
 [ "$n" = "$(jq '.layers | length' "$W/rm.json")" ] || { echo "verify: layer count differs"; exit 4; }
+tarx "$FROM" "blobs/sha256/$(manifest "$FROM" | jq -r '.config.digest[7:]')" | jq -r '.rootfs.diff_ids[]' > "$W/base.diffids"
+manifest "$FROM" | jq -r '.layers[].digest' > "$W/base.digests"
 eq=0
 for i in $(seq 0 $((n - 1))); do
   td="$(jq -r ".layers[$i].digest" "$W/tm.json")"; rd="$(jq -r ".layers[$i].digest" "$W/rm.json")"
   tdi="$(jq -r ".rootfs.diff_ids[$i]" "$W/tc.json")"; rdi="$(jq -r ".rootfs.diff_ids[$i]" "$W/rc.json")"
   if tar -tf "$OUT" "blobs/sha256/${rd#sha256:}" >/dev/null 2>&1; then
-    h="$(tarx "$OUT" "blobs/sha256/${rd#sha256:}" | sha256sum | cut -d' ' -f1)"; hd="$(tarx "$OUT" "blobs/sha256/${rd#sha256:}" | gunzip | sha256sum | cut -d' ' -f1)"
-    { [ "$h" = "${rd#sha256:}" ] && [ "sha256:$hd" = "$rdi" ]; } || { echo "layer $i: rebuilt blob does not hash to its own digest/diff_id"; bad=1; }
     kind=rebuilt
-  else kind=reused; fi
+    h="$(tarx "$OUT" "blobs/sha256/${rd#sha256:}" | sha)"; hd="$(unpack "$OUT" "$rd" | sha)"
+    { [ "$h" = "${rd#sha256:}" ] && [ "sha256:$hd" = "$rdi" ]; } || { echo "layer $i: rebuilt blob does not hash to its own digest/diff_id"; bad=1; }
+  else
+    kind=reused
+    # absent from the decoder's output: it must be the BASE's layer for this diff_id, from the base archive, with the target's digest
+    j="$(grep -nx "$tdi" "$W/base.diffids" | head -1 | cut -d: -f1)"
+    if [ -z "$j" ]; then echo "layer $i: neither rebuilt nor in the base image (diff_id ${tdi:7:12} is not among the base's diff_ids)"; bad=1
+    elif [ "$(sed -n "${j}p" "$W/base.digests")" != "$td" ]; then echo "layer $i: the base's layer for this diff_id has another compressed digest than the target's"; bad=1
+    elif ! tar -tf "$FROM" "blobs/sha256/${td#sha256:}" >/dev/null 2>&1; then echo "layer $i: the blob is not in the base archive"; bad=1
+    else
+      h="$(tarx "$FROM" "blobs/sha256/${td#sha256:}" | sha)"; hd="$(unpack "$FROM" "$td" | sha)"
+      { [ "$h" = "${td#sha256:}" ] && [ "sha256:$hd" = "$tdi" ]; } || { echo "layer $i: the base archive's blob does not hash to the digest/diff_id"; bad=1; }
+    fi
+  fi
   if [ "$td" = "$rd" ] && [ "$tdi" = "$rdi" ]; then eq=$((eq + 1)); r=equal; else r="DIFFERS (digest ${rd:7:12} vs ${td:7:12}, diff_id equal=$([ "$tdi" = "$rdi" ] && echo yes || echo no))"; bad=1; fi
   echo "layer $i $kind $r"
 done
-[ "$(jq -r .config.digest "$W/tm.json")" = "$(jq -r .config.digest "$W/rm.json")" ] || { echo "config digest differs"; bad=1; }
 echo "layers: $eq of $n equal"
-[ "$bad" -eq 0 ] || { echo "verify: DIGEST MISMATCH"; exit 4; }
-if [ "$DL" = 1 ]; then
-  cfg="$(jq -r .config.digest "$W/rm.json")"
-  if docker image inspect "$cfg" >/dev/null 2>&1; then echo "an image with this ID already exists here: not loading (it would be removed afterwards)"; echo "verify: VERIFIED (docker load skipped: image already present)"; exit 0; fi
-  if lo="$(docker load -i "$OUT" 2>&1)"; then
-    LOADED="$(echo "$lo" | sed -n 's/^Loaded image ID: //p; s/^Loaded image: //p' | tail -1)"
-    echo "docker load accepted the rebuilt OCI archive ($LOADED)"
-  else
-    echo "docker load refused the OCI archive: $(echo "$lo" | tail -1)"
-    # the OCI archive is not a docker-archive: try the transport that converts (skopeo -> docker-daemon, throwaway tag)
-    command -v skopeo >/dev/null 2>&1 || { echo "verify: docker load refused and skopeo is not available"; exit 4; }
-    # the decoder's archive holds only the REBUILT layers (the unchanged ones are the device's own): complete it from the
-    # base archive (same digests) before the daemon sees it
-    mkdir "$W/oci" && tar -xf "$OUT" -C "$W/oci" && missing=0
-    for l in $(jq -r '.layers[].digest' "$W/rm.json"); do
-      [ -f "$W/oci/blobs/sha256/${l#sha256:}" ] || { tarx "$FROM" "blobs/sha256/${l#sha256:}" > "$W/oci/blobs/sha256/${l#sha256:}" 2>/dev/null && missing=$((missing + 1)); }
-    done
-    echo "the decoder's archive lacked $missing unchanged layer blob(s); completed from the base archive"
-    skopeo copy --quiet "oci:$W/oci" "docker-daemon:ga-vcda-throwaway:$$" >"$W/sk.out" 2>&1 \
-      || { tail -2 "$W/sk.out"; echo "verify: the daemon refused the rebuilt image via skopeo too"; exit 4; }
-    LOADED="ga-vcda-throwaway:$$"
-    echo "the daemon accepted the rebuilt image through skopeo docker-daemon ($LOADED); plain docker load of the OCI archive did not"
-  fi
+[ "$bad" -eq 0 ] || { echo "verify: CHECK FAILED"; exit 4; }
+
+# the registry's own config blob, and a real dockerd that loads an image built from it
+if [ -n "$RCFG" ]; then
+  [ "sha256:$(sha < "$RCFG")" = "$RCFG_D" ] || { echo "registry config: the file hashes to sha256:$(sha < "$RCFG"), not $RCFG_D"; echo "verify: CHECK FAILED"; exit 4; }
+  [ "$(jq -c '.rootfs.diff_ids' "$RCFG")" = "$(jq -c '.rootfs.diff_ids' "$W/tc.json")" ] || { echo "registry config: rootfs.diff_ids differ from the target's"; echo "verify: CHECK FAILED"; exit 4; }
+  got="$(docker -H "$DH" info -f '{{.DockerRootDir}}' 2>/dev/null)"
+  [ "$got" = "$DROOT" ] || { echo "verify-container-delta-apply: the daemon at $DH has data root '$got', not the throwaway $DROOT: refused" >&2; exit 2; }
+  [ "$(docker -H "$DH" info -f '{{.Driver}}' 2>/dev/null)" = overlay2 ] || { echo "verify-container-delta-apply: the throwaway daemon must use the classic overlay2 store (image ID = config digest)" >&2; exit 2; }
+  A="$W/dockerarchive"; mkdir "$A"; cp "$RCFG" "$A/${RCFG_D#sha256:}.json"; lay=()
+  for i in $(seq 0 $((n - 1))); do
+    td="$(jq -r ".layers[$i].digest" "$W/tm.json")"
+    if tar -tf "$OUT" "blobs/sha256/${td#sha256:}" >/dev/null 2>&1; then unpack "$OUT" "$td" > "$A/l$i.tar"; else unpack "$FROM" "$td" > "$A/l$i.tar"; fi
+    lay+=("l$i.tar")
+  done
+  tag="ga-vcda-proof:$$"
+  jq -nc --arg c "${RCFG_D#sha256:}.json" --arg t "$tag" '[{Config: $c, RepoTags: [$t], Layers: $ARGS.positional}]' --args "${lay[@]}" > "$A/manifest.json"
+  ( cd "$A" && tar -cf "$W/docker-archive.tar" manifest.json "${RCFG_D#sha256:}.json" "${lay[@]}" )
+  rm -rf "$A"
+  lo="$(docker -H "$DH" load -i "$W/docker-archive.tar" 2>&1)" || { echo "$lo" | tail -2; echo "verify: the throwaway dockerd refused the image built from the registry config"; exit 4; }
+  LOADED="$tag"
+  id="$(docker -H "$DH" image inspect --format '{{.Id}}' "$tag" 2>/dev/null)"
+  [ "$id" = "$RCFG_D" ] || { echo "registry config: the loaded image ID is $id, not the registry config digest $RCFG_D"; echo "verify: CHECK FAILED"; exit 4; }
+  echo "throwaway dockerd loaded the image built from the registry config; image ID = registry config digest $RCFG_D"
+  docker -H "$DH" rmi -f "$tag" >/dev/null 2>&1; LOADED=""
 fi
 echo "verify: VERIFIED"

@@ -2001,15 +2001,18 @@ jobs:
             scripts/container-delta/build-ga-oci-delta-create.sh --verify amd64 "$RUNNER_TEMP/gcc.$n"
           done
           cmp "$RUNNER_TEMP/gcc.1" "$RUNNER_TEMP/gcc.2"
+          # the pinned aarch64 decoder too: the generator's qemu --apply-runner case runs it (real pin file, no override)
+          scripts/container-delta/build-ga-oci-delta-apply.sh aarch64 "$RUNNER_TEMP/gcd.aarch64"
+          scripts/container-delta/build-ga-oci-delta-apply.sh --verify aarch64 "$RUNNER_TEMP/gcd.aarch64"
 
       - name: amd64 - rauc for the container-delta index test
         if: matrix.arch == 'amd64'
         timeout-minutes: 5
-        run: sudo apt-get install -y -qq rauc squashfs-tools
+        run: sudo apt-get install -y -qq rauc squashfs-tools qemu-user-static
 
       - name: amd64 - container_delta_index with the real ga-oci-delta-create
         if: matrix.arch == 'amd64'
         run: |
           set -eu
           export TMPDIR="$RUNNER_TEMP"
-          GA_CDX_REAL_CREATE="$RUNNER_TEMP/gcc.1" GA_CDX_REAL_APPLY="$RUNNER_TEMP/gcd.1" GA_CDX_REQUIRE_REAL=1 bash tests/ga_tests/container_delta_index/test.sh
+          GA_CDX_REAL_CREATE="$RUNNER_TEMP/gcc.1" GA_CDX_REAL_APPLY="$RUNNER_TEMP/gcd.1" GA_CDX_REAL_APPLY_AARCH64="$RUNNER_TEMP/gcd.aarch64" GA_CDX_REQUIRE_REAL=1 bash tests/ga_tests/container_delta_index/test.sh
