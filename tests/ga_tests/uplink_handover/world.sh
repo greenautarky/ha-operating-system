@@ -302,7 +302,9 @@ o_autoconnect() { ( . "$W/lib.sh"; prof_field "$1" 4 ); }
 sim_until() {
     _t0=$(sim_now); ELAPSED=0
     while :; do
-        if eval "$1"; then ELAPSED=$(( $(sim_now) - _t0 )); return 0; fi
+        # A condition that became true only AFTER the limit is a failure. The check used to be at tick resolution (one tick late at
+        # most); the ladder's in-run re-check moves the clock by up to 2 min inside one tick, so the overshoot must be refused here.
+        if eval "$1"; then ELAPSED=$(( $(sim_now) - _t0 )); [ "$ELAPSED" -le "$2" ] && return 0; return 1; fi
         [ $(( $(sim_now) - _t0 )) -ge "$2" ] && { ELAPSED=$(( $(sim_now) - _t0 )); return 1; }
         sim_tick
     done
