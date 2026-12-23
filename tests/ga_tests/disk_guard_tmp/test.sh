@@ -18,6 +18,7 @@ printf '#!/bin/sh\ncase "$*" in *vacuum*) echo vacuum >> /run/journal ;; esac\ne
 # The sandbox shows a long uptime: the guard distrusts files older than the boot, and a CI
 # runner may have been up for less than the age of the test files. Only DGT-44 sets its own.
 printf '1000000.00 900000.00\n' > "$W/run/uptime_big"; XB_BASE="--ro-bind $W/run/uptime_big /proc/uptime"
+mkdir -p "$W/stub"; REALSORT="$(readlink -f "$(command -v sort)")"; cp "$REALSORT" "$W/run/realsort"   # stubs of sort act between listing and delete
 pass=0; fail=0; XB=""; fw_run=0; NS_ROOT=""
 case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guard's output)
     local name="$1" prog
@@ -69,9 +70,15 @@ case_ "DGT-12 the guard for /mnt/data still runs" 'mb /tmp/a 14; age 90 /tmp/a' 
 case_ "DGT-20 host stats name the usage and the biggest file" 'mb "/tmp/my export" 12; age 90 "/tmp/my export"; mb /tmp/b 1; sh /run/hs' \
     'jq -e ".tmp.used_pct>=80 and .tmp.largest.path==\"/tmp/my export\" and .tmp.largest.kb==12288 and .tmp.largest.age_s>=5400" /mnt/data/supervisor/share/ga-host-stats.json'
 case_ "DGT-21 host stats with an empty /tmp" 'sh /run/hs' 'jq -e ".tmp.used_pct==0 and .tmp.largest==null and .nproc>0" /mnt/data/supervisor/share/ga-host-stats.json'
-case_ "DGT-56 host stats: names that could forge a list line cannot cost the other stats; tmp is valid or null" \
+printf '#!/bin/sh\ncat > /dev/null\necho "99999999999 abc /tmp/garbage"\n' > "$W/stub/sort_garbage"; chmod 755 "$W/stub/sort_garbage"
+XB="--ro-bind $W/stub/sort_garbage $REALSORT"
+case_ "DGT-56 host stats: a garbage line from the scan cannot cost the other stats or the usage; the biggest file is then null" \
+    'mb /tmp/a 3; sh /run/hs' \
+    'jq -e ".nproc>0 and .boot_id!=null and .tmp.used_pct>=0 and .tmp.largest==null" /mnt/data/supervisor/share/ga-host-stats.json'
+XB=""
+case_ "DGT-56b host stats: names that could forge a list line are not listed" \
     'for n in "/tmp/x\n99999999999 abc /tmp/y" "/tmp/ 12 34 z" ; do n=$(printf "$n"); mkdir -p "$(dirname "$n")"; head -c 100000 /dev/zero > "$n"; done; sh /run/hs' \
-    'jq -e ".nproc>0 and .boot_id!=null and (.tmp==null or (.tmp.used_pct>=0 and (.tmp.largest==null or (.tmp.largest.path|startswith(\"/tmp/\")))))" /mnt/data/supervisor/share/ga-host-stats.json'
+    'jq -e ".nproc>0 and .tmp.used_pct>=0 and (.tmp.largest.path|startswith(\"/tmp/\"))" /mnt/data/supervisor/share/ga-host-stats.json'
 case_ "DGT-57 host stats: 15000 files in /tmp are scanned in a few seconds" \
     'T0=$(date +%s); mkdir /tmp/d; i=0; while [ $i -lt 15000 ]; do : > /tmp/d/f$i; i=$((i+1)); done; T1=$(date +%s); sh /run/hs; echo "scan $(( $(date +%s) - T1 )) s" >&2' \
     '[ -s /mnt/data/supervisor/share/ga-host-stats.json ] && jq -e ".tmp.used_pct>=0" /mnt/data/supervisor/share/ga-host-stats.json >/dev/null'
@@ -116,7 +123,7 @@ XB="--ro-bind $W/stub/sort $REALSORT"
 case_ "DGT-47 a file opened after the open-file list was taken is not deleted" 'mb /tmp/a 14; age 90 /tmp/a; rm -f /run/opened' '[ -e /run/opened ] && [ -e /tmp/a ]'
 XB=""
 XB="--tmpfs /tmp/m"
-case_ "DGT-48 a second mount below /tmp is not entered (-xdev): its old files stay" 'mb /tmp/m/inner 6; age 90 /tmp/m/inner; mb /tmp/outer 14; age 90 /tmp/outer' '[ -e /tmp/m/inner ] && [ ! -e /tmp/outer ]'
+case_ "DGT-48 a second mount below /tmp is not entered (-xdev): its old files stay" 'mb /tmp/m/inner 40; age 90 /tmp/m/inner; mb /tmp/outer 14; age 90 /tmp/outer' '[ -e /tmp/m/inner ] && [ ! -e /tmp/outer ]'
 XB=""
 case_ "DGT-49 the lock: a run while another holds the lock does nothing" 'mkdir /run/ga_disk_guard.lock; mb /tmp/a 14; age 90 /tmp/a' '[ -e /tmp/a ] && [ -z "$OUT" ]'
 case_ "DGT-50 /tmp is handled by one rule only: with /mnt/data low, a 4-day-old file in /tmp (and in a private dir) stays" \
@@ -137,6 +144,11 @@ case_ "DGT-54 a runaway writer: two cleanups within the hour are one entry in th
 case_ "DGT-55 many files: 2000 files of 30 KB fill /tmp, a 2 s budget: stops on time, says so, the /mnt/data part has run" \
     'export GA_DG_BUDGET_S=2; T0=$(date +%s); i=0; while [ $i -lt 2000 ]; do head -c 30720 /dev/zero > /tmp/f$i 2>/dev/null; i=$((i+1)); done; find /tmp -type f -exec touch -d "2 hours ago" {} +' \
     '[ $(( $(date +%s) - T0 )) -lt 40 ] && echo "$OUT" | grep -q "work stopped after 2s" && [ -s /run/ga_disk_guard/state.json ]'
+case_ "DGT-59 15000 old files and one big one in a full /tmp: the run takes seconds, not minutes" \
+    'T0=$(date +%s); mkdir /tmp/d; i=0; while [ $i -lt 15000 ]; do : > /tmp/d/f$i; i=$((i+1)); done; mb /tmp/big 14; find /tmp -type f -exec touch -d "3 hours ago" {} +; T1=$(date +%s)' \
+    '[ ! -e /tmp/big ] && [ $(( $(date +%s) - T1 )) -lt 12 ]'
+case_ "DGT-60 the /mnt/data part runs first: a hanging /tmp report (killed after 8 s) cannot have kept it from running" \
+    'touch /run/hang; export GA_DG_REPORT_TIMEOUT=100; mv /run/dg /run/dg.real; printf "#!/bin/sh\ntimeout -k 2 8 sh /run/dg.real > /run/dgout 2>&1 < /dev/null\ncat /run/dgout\n" > /run/dg; mb /tmp/a 14; age 90 /tmp/a' '[ -s /run/ga_disk_guard/state.json ]'
 # The firewall script used the shared /tmp. REAL nft in its own network namespace.
 cp "${GA_FW:-$OV/libexec/ga-firewall-gate}" "$W/run/fw"; NFT=$(command -v nft || ls /usr/sbin/nft 2>/dev/null); [ -n "$NFT" ] || { echo "FAIL: nft missing"; exit 1; }
 BW_SAVED="$BW"
@@ -175,8 +187,8 @@ case_ "DGT-45 firewall: running the gate again (also twice at once) keeps the ru
      ( for i in $(seq 1 25); do sh /run/fw >/dev/null 2>&1 & sh /run/fw >/dev/null 2>&1 & wait; done; : > /run/done ) &
      n=0; g=0; while [ ! -e /run/done ]; do n=$((n+1)); nft list table inet ga_firewall >/dev/null 2>&1 || g=$((g+1)); done; echo "$n $g" > /run/gaps' \
     '[ -s /run/before ] && grep -q "table inet ga_firewall" /run/before && [ "$(cut -d" " -f1 /run/gaps)" -gt 20 ] && [ "$(cut -d" " -f2 /run/gaps)" = 0 ] && nft list ruleset | cmp -s - /run/before'
-case_ "DGT-58 firewall: the ruleset file is private (mode 600) while it exists" \
-    'mkdir -p /run/p; printf "#!/bin/sh\nif [ \"\$1\" = -f ]; then stat -c %%a \"\$2\" > /run/mode; fi\n[ \"\$1\" != list ]\n" > /run/p/nft; chmod 755 /run/p/nft; umask 022; PATH=/run/p:$PATH sh /run/fw > /run/fw.out 2>&1; rm -rf /run/p' \
+case_ "DGT-58 firewall: the ruleset file is private (mode 600) even when mktemp would not make it so" \
+    'mkdir -p /run/p; printf "#!/bin/sh\nf=\"\${1%%/*}/ga-firewall.stub\$\$\"; : > \"\$f\"; echo \"\$f\"\n" > /run/p/mktemp; printf "#!/bin/sh\nif [ \"\$1\" = -f ]; then stat -c %%a \"\$2\" > /run/mode; fi\n[ \"\$1\" != list ]\n" > /run/p/nft; chmod 755 /run/p/nft /run/p/mktemp; umask 022; PATH=/run/p:$PATH sh /run/fw > /run/fw.out 2>&1; rm -rf /run/p' \
     '[ "$(cat /run/mode)" = 600 ]'
 BW="$BW_SAVED"; NS_ROOT=""
 D="$OV/lib/systemd/system/zram-tmp.service.d/10-ga-size.conf"
@@ -194,7 +206,9 @@ C="$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"; T="$OV/lib/tm
 if grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$C" && grep -q '^ExecStartPre=-/bin/mkdir -p -m 0700 /run/ga-docker-tmp$' "$C" \
    && grep -qx 'd /run/ga-docker-tmp 0700 root root -' "$T" && [ ! -e "$OV/lib/systemd/system/docker.service.d/20-ga-tmpdir.conf" ]
 then pass=$((pass+1)); echo "  PASS  DGT-32 containerd (and so the shims and runc) has its own temp directory, made at boot, and its failure cannot stop containerd"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
+U="$ROOT/buildroot-external/rootfs-overlay/etc/systemd/system/ga-disk-guard.service"
+if grep -Eq '^TimeoutStartSec=[0-9]+s?$' "$U"; then pass=$((pass+1)); echo "  PASS  DGT-61 ga-disk-guard.service has a start timeout"; else fail=$((fail+1)); echo "  FAIL  DGT-61 ga-disk-guard.service has no TimeoutStartSec"; fi
 echo "$((pass+fail)) checks executed, 0 skipped, $fail failed ($fw_run firewall cases executed)"
 [ "$fw_run" -eq 9 ] || { echo "FAIL: $fw_run of 9 firewall cases ran"; exit 1; }
-[ $((pass+fail)) -eq 47 ] || { echo "FAIL: expected 47 checks"; exit 1; }
+[ $((pass+fail)) -eq 51 ] || { echo "FAIL: expected 51 checks"; exit 1; }
 [ $fail = 0 ]
