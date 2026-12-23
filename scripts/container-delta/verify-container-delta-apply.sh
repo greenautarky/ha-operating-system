@@ -72,27 +72,40 @@ mkdir "$W/src" "$W/t"
 if manifest "$SRC" | jq -e '[.layers[].mediaType] | any(test("zstd"))' >/dev/null; then
   command -v zstd >/dev/null 2>&1 || { echo "verify-container-delta-apply: the base image has zstd layers and zstd is not installed" >&2; exit 2; }
 fi
-# unsafe <path>: true if a layer path has a ".." component or is absolute, or if (following symlinks the earlier layers made)
-# it resolves outside the work dir
-unsafe() {
-  case "$1" in /*|..|../*|*/..|*/../*) return 0 ;; esac
-  local r; r="$(realpath -m -- "$W/src/$1" 2>/dev/null)" || return 0
-  case "$r/" in "$W/src/"*) return 1 ;; *) return 0 ;; esac
+# unsafe <path>: true if a layer path is absolute or has a ".." component (lexical; nothing is resolved here)
+unsafe() { case "$1" in /*|..|../*|*/..|*/../*) return 0 ;; esac; return 1; }
+# in_root <dir path>: the real directory inside $W/src that <dir path> names, with symlinks resolved CHROOT-style: an absolute
+# link target is relative to $W/src, ".." at the root stays at the root, so nothing can leave $W/src (a plain `rm -rf $W/src/a/b`
+# would follow an absolute symlink `a -> /usr/lib` to the HOST's /usr/lib). 40 link hops at most.
+in_root() {
+  local q=() lq=() cur="" part cand link hops=0
+  IFS=/ read -ra q <<<"$1"
+  while [ "${#q[@]}" -gt 0 ]; do
+    part="${q[0]}"; q=("${q[@]:1}")
+    case "$part" in ""|.) continue ;; ..) case "$cur" in */*) cur="${cur%/*}" ;; *) cur="" ;; esac; continue ;; esac
+    cand="${cur:+$cur/}$part"
+    if [ -L "$W/src/$cand" ]; then
+      hops=$((hops + 1)); [ "$hops" -le 40 ] || { echo "verify: CHECK FAILED: too many symbolic links resolving '$1'" >&2; return 1; }
+      link="$(readlink "$W/src/$cand")"
+      case "$link" in /*) cur="" ;; esac
+      IFS=/ read -ra lq <<<"$link"; q=("${lq[@]}" "${q[@]}")
+    else cur="$cand"; fi
+  done
+  printf '%s\n' "$W/src${cur:+/$cur}"
 }
 for l in $(manifest "$SRC" | jq -r '.layers[].digest'); do
   tarx "$SRC" "blobs/sha256/${l#sha256:}" > "$W/layer.tgz"
   tar -tf "$W/layer.tgz" > "$W/names.list" || { echo "verify: CHECK FAILED: cannot list layer $l"; exit 4; }
   while IFS= read -r e; do
-    if unsafe "$e"; then echo "verify: CHECK FAILED: layer $l has the unsafe path '$e' (.., absolute, or outside the work dir): refused before anything is deleted or extracted"; exit 4; fi
+    if unsafe "$e"; then echo "verify: CHECK FAILED: layer $l has the unsafe path '$e' (.. or absolute): refused before anything is deleted or extracted"; exit 4; fi
   done < "$W/names.list"
   grep -E '(^|/)\.wh\.' "$W/names.list" > "$W/wh.list" || true
   while IFS= read -r e; do
     d="$(dirname "$e")"; n="$(basename "$e")"
-    # the whiteout's TARGET (a symlink made by an earlier layer may point outside) is resolved and checked too
-    if [ "$n" = ".wh..wh..opq" ]; then t="$d"; else t="$d/${n#.wh.}"; fi
-    if unsafe "$t"; then echo "verify: CHECK FAILED: layer $l: the whiteout '$e' resolves outside the work dir: refused"; exit 4; fi
-    if [ "$n" = ".wh..wh..opq" ]; then find "$W/src/$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
-    else rm -rf "${W:?}/src/$d/${n#.wh.}"; fi
+    pd="$(in_root "$d")" || exit 4          # the parent directory, resolved inside the root
+    case "$pd/" in "$W/src/"*) ;; *) echo "verify: CHECK FAILED: layer $l: the whiteout '$e' resolves outside the work dir: refused"; exit 4 ;; esac
+    if [ "$n" = ".wh..wh..opq" ]; then find "$pd" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    else rm -rf "${pd:?}/${n#.wh.}"; fi
   done < "$W/wh.list"
   tar -xpf "$W/layer.tgz" -C "$W/src" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*'
 done

@@ -412,14 +412,21 @@ def add(t, name, data=b"", typ=tarfile.REGTYPE, link=""):
 with tarfile.open(d + "/dotdot.tar", "w") as t: add(t, "../../.wh.sentinel")            # whiteout for ../../sentinel = outside the work dir
 with tarfile.open(d + "/sym1.tar", "w") as t: add(t, "lnk", typ=tarfile.SYMTYPE, link=work)  # a symlink out of the root
 with tarfile.open(d + "/sym2.tar", "w") as t: add(t, "lnk/.wh.sentinel")                  # a whiteout THROUGH it
+# legitimate: an ABSOLUTE symlink (as real images have: /bin -> /usr/bin) and a whiteout through it, then a RELATIVE one
+with tarfile.open(d + "/legit1.tar", "w") as t:
+    add(t, "usr/bin/x", b"x"); add(t, "usr/bin/y", b"y"); add(t, "bin", typ=tarfile.SYMTYPE, link="/usr/bin"); add(t, "sbin", typ=tarfile.SYMTYPE, link="usr/bin")
+with tarfile.open(d + "/legit2.tar", "w") as t: add(t, "bin/.wh.x"); add(t, "sbin/.wh.y")
 PY
 "$MKOCI" "$WORK/fx/hostile-dotdot.tar" arm64 "$WORK/l3" "@$HL/dotdot.tar"
 "$MKOCI" "$WORK/fx/hostile-sym.tar" arm64 "@$HL/sym1.tar" "@$HL/sym2.tar"
+"$MKOCI" "$WORK/fx/legit.tar" arm64 "$WORK/l3" "@$HL/legit1.tar" "@$HL/legit2.tar"
+vfy "$WORK/out.good.tar" "$WORK/fx/legit.tar"
+ok "CDI-13 legitimate image layers (an absolute and a relative symlink, whiteouts through them) are NOT refused" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'verify: VERIFIED'" "rc=$RC $(echo "$OUT" | tail -3)"
 vfy "$WORK/out.good.tar" "$WORK/fx/hostile-dotdot.tar"
 ok "CDI-13 a base layer with a '../' whiteout is refused before anything is deleted (rc 4); the file outside is still there" "[ $RC -eq 4 ] && echo \"\$OUT\" | grep -q 'unsafe path' && [ -f '$WORK/sentinel' ]" "rc=$RC $(echo "$OUT" | tail -2)"
 vfy "$WORK/out.good.tar" "$WORK/fx/hostile-sym.tar"
-ok "CDI-13 a whiteout THROUGH a symlink that leads outside the work dir is refused; the file outside is still there" "[ $RC -eq 4 ] && echo \"\$OUT\" | grep -qE 'unsafe path|resolves outside the work dir' && [ -f '$WORK/sentinel' ]" "rc=$RC $(echo "$OUT" | tail -2)"
-cp "$VER" "$WORK/verify.mut"; sed -i 's/if unsafe "\$e"; then/if false; then/; s/if unsafe "\$t"; then/if false; then/' "$WORK/verify.mut"; chmod +x "$WORK/verify.mut"
+ok "CDI-13 a whiteout THROUGH an absolute symlink that points at the host path of a file is resolved inside the image root: the file outside is still there" "[ -f '$WORK/sentinel' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+cp "$VER" "$WORK/verify.mut"; sed -i 's/if unsafe "\$e"; then/if false; then/; s|pd="\$(in_root "\$d")" \|\| exit 4|pd="$W/src/$d"|' "$WORK/verify.mut"; chmod +x "$WORK/verify.mut"
 cmp -s "$VER" "$WORK/verify.mut" && FAIL "CDI-13 mutant (path guards removed) did not change the verify script"
 OUT="$(FAKE_OUT="$WORK/out.good.tar" "$WORK/verify.mut" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/hostile-sym.tar" --to "$WORK/fx/core-aarch64-2" 2>&1)"
 ok "CDI-13 MUTANT without the path guards deletes the file outside the work dir (red as intended)" "[ ! -e '$WORK/sentinel' ]" "sentinel still there"
