@@ -13,7 +13,7 @@ jobs:
           sudo apt-get install -y -qq bubblewrap nftables jq busybox
       - name: Diagnose
         run: |
-          uptime; uname -r; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1 || true
+          set +e; uptime; uname -r; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>&1 || true
           sudo -n true && echo sudo-ok
           NFT=$(command -v nft || ls /usr/sbin/nft); echo "nft=$NFT"
           for c in "bwrap --unshare-net --unshare-user --uid 0 --gid 0 --cap-add CAP_NET_ADMIN" "sudo -n bwrap --unshare-net" "sudo -n unshare -n bwrap" "sudo -n unshare -n"; do
