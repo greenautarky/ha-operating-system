@@ -40,9 +40,11 @@ try() {  # <key> [known_hosts]
   local kh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
   [[ -n "${2:-}" ]] && kh_opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$2")
   local cert=(); [[ -f "$1-cert.pub" ]] && cert=(-o CertificateFile="$1-cert.pub")
-  ssh -F /dev/null -p "$PORT" -i "$1" "${cert[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
+  local out
+  out=$(ssh -F /dev/null -p "$PORT" -i "$1" "${cert[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
       -o BatchMode=yes -o ConnectTimeout=10 -o PasswordAuthentication=no "${kh_opts[@]}" \
-      -o LogLevel=ERROR "$LOGIN_USER@$HOST" 'echo LOGIN-OK' 2>/dev/null | grep -q LOGIN-OK
+      -o LogLevel=ERROR "$LOGIN_USER@$HOST" 'echo LOGIN-OK' 2>/dev/null)
+  grep -q LOGIN-OK <<<"$out"
 }
 check() {  # <accept|refuse> <desc> <key> [kh]
   if try "$3" "${4:-}"; then r=accept; else r=refuse; fi

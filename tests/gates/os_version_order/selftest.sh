@@ -196,7 +196,7 @@ for m in lexical float sort-tail; do
   esac
   if [ "$rc" = 0 ]; then
     echo "  -> PROBLEM: the fixture passed a $m helper — it cannot tell 16.3.1.10 from 16.3.1.9"; status=1
-  elif ! printf '%s\n' "$out" | grep -Eq "$key"; then
+  elif ! grep <<<"$out" -Eq "$key"; then
     echo "  -> PROBLEM: red, but not on the 16.3.1.9 vs 16.3.1.10 case"; status=1
   else
     echo "  -> red as required ($rc case(s))"
@@ -216,7 +216,7 @@ echo "== mutant: get_original_image_basename takes the first haos_* by name"
 out="$(gaob_fixture "$W/gaob-mut.sh")"; rc=$?
 printf '%s\n' "$out" | grep '^FAIL' | sed 's/^/  /'
 if [ "$rc" = 0 ]; then echo "  -> PROBLEM: the fixture passed it"; status=1
-elif ! printf '%s\n' "$out" | grep -Eq '^FAIL  GAOB-(1\.9-beside-stale-1\.10|only-stale-1\.9) '; then
+elif ! grep <<<"$out" -Eq '^FAIL  GAOB-(1\.9-beside-stale-1\.10|only-stale-1\.9) '; then
   echo "  -> PROBLEM: red, but not on a mixed-version case"; status=1
 else echo "  -> red as required ($rc case(s))"; fi
 

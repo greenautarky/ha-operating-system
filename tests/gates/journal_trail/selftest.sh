@@ -334,16 +334,16 @@ case "$out2" in "<6>"*nothing\ to\ migrate*) ok "second run: silent no-op (nothi
 keep_check() {
   local dd="$W/keep.$RANDOM"; mk_legacy "$dd"
   local o; o="$(PATH="$W/shim:$PATH" GA_JM_JOURNAL="$dd/journal" GA_JM_FLUENT_DB="$dd/fdb" GA_JM_TRAIL="$FAILTRAIL" GA_JM_STATE="$dd/trail/.s" GA_JM_PROC="$dd/proc" GA_JM_PIDS="" "$1" 2>&1)"
-  [ -n "$(find "$dd/journal" -name '*.journal*')" ] && echo "$o" | grep -q '^<4>.*KEPT'
+  [ -n "$(find "$dd/journal" -name '*.journal*')" ] && grep <<<"$o" -q '^<4>.*KEPT'
 }
 d="$W/m2"; mk_legacy "$d"
 keep_check "$MG" && ok "failed salvage (1st): files KEPT, loud" || bad "failed salvage did not keep+warn"
 out="$(run_mig "$d" "$FAILTRAIL")"; out="$(run_mig "$d" "$FAILTRAIL")"
-{ [ -z "$(find "$d/journal" -name '*.journal*')" ] && echo "$out" | grep -q '^<4>.*DISCARDING'; } && ok "failed salvage (2nd): files discarded, loud" || bad "second failure did not discard loudly: $out"
+{ [ -z "$(find "$d/journal" -name '*.journal*')" ] && grep <<<"$out" -q '^<4>.*DISCARDING'; } && ok "failed salvage (2nd): files discarded, loud" || bad "second failure did not discard loudly: $out"
 
 d="$W/m3"; mk_legacy "$d"; mkdir -p "$d/proc/77/fd"; ln -s "$d/journal/abc123/system.journal" "$d/proc/77/fd/5"
 out="$(run_mig "$d" "$TRAILWRAP" 77)"
-{ [ -n "$(find "$d/journal" -name '*.journal*')" ] && echo "$out" | grep -q '^<4>.*NOT volatile'; } && ok "journald writing there: nothing touched, loud" || bad "journald-open case wrong: $out"
+{ [ -n "$(find "$d/journal" -name '*.journal*')" ] && grep <<<"$out" -q '^<4>.*NOT volatile'; } && ok "journald writing there: nothing touched, loud" || bad "journald-open case wrong: $out"
 
 d="$W/m4"; mkdir -p "$d/journal" "$d/fdb" "$d/trail"
 out="$(run_mig "$d" "$TRAILWRAP")"

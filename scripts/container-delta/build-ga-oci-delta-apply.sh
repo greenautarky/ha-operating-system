@@ -109,7 +109,7 @@ docker run --rm -e SRC_URL="$SRC_URL" -e TREE="$TREE" -e COMMIT="$COMMIT" \
   -v "$WORK:/work" "$IMG" bash /work/build.sh
 BIN="$WORK/ga-oci-delta-apply"
 chmod 755 "$WORK" "$BIN"   # the non-root smoke run must be able to reach it (mktemp makes the dir 0700)
-file "$BIN" | grep -q "$FILE_RE" || { echo "result is not a static $ARCH executable: $(file -b "$BIN")" >&2; exit 1; }
+grep -q "$FILE_RE" <<<"$(file "$BIN")" || { echo "result is not a static $ARCH executable: $(file -b "$BIN")" >&2; exit 1; }
 [ "$(od -An -tx1 -j18 -N2 "$BIN" | tr -d ' ')" = "$MACHINE" ] || { echo "result has the wrong ELF machine (want $MACHINE)" >&2; exit 1; }
 # the amd64 binary is also RUN (host tests only build amd64; a binary that links but loops or
 # ignores its guards would pass the checks above): as root with no arguments it prints the
@@ -118,10 +118,10 @@ file "$BIN" | grep -q "$FILE_RE" || { echo "result is not a static $ARCH executa
 # process tree from exhausting the host (64: the limit of the 2026-12-11 device runs).
 if [ "$ARCH" = amd64 ]; then
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-apply 2>&1)" || rc=$?
-  { [ "$rc" -eq 2 ] && echo "$msg" | grep -q '^usage: ga-oci-delta-apply'; } \
+  { [ "$rc" -eq 2 ] && grep <<<"$msg" -q '^usage: ga-oci-delta-apply'; } \
     || { echo "smoke test failed: as root with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -u 1000 -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-apply 2>&1)" || rc=$?
-  { [ "$rc" -eq 1 ] && echo "$msg" | grep -q 'refusing to run as a non-root user'; } \
+  { [ "$rc" -eq 1 ] && grep <<<"$msg" -q 'refusing to run as a non-root user'; } \
     || { echo "smoke test failed: as non-root expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
   echo "smoke: root without arguments prints usage (exit 2), non-root refuses (exit 1)"
 fi

@@ -1288,6 +1288,10 @@ jobs:
         run: git submodule update --init --depth 1 haos
       - name: Gate self-tests (each pattern fires on known-bad, stays quiet on known-good)
         run: ./tests/gates/run_gate_selftests.sh
+      - name: No grep -q pipelines under pipefail (red demonstrations + lint fixtures + live scan)
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet "PyYAML==6.0.2"
+          bash tests/gates/grep_q_pipefail/selftest.sh
 
       # The build container's reproducibility gate (Odoo #1288): digest-pinned
       # base, exact apt snapshot, docker debs by version + SHA-256. Red against

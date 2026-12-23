@@ -110,7 +110,7 @@ done
 FROM_REL="$(mf_get "$FM" meta.ga release)"; TO_REL="$(mf_get "$TM" meta.ga release)"
 [ -n "$FROM_REL" ] && [ -n "$TO_REL" ] || die "both bundles must carry [meta.ga] release"
 [ "$FROM_REL" != "$TO_REL" ] || die "from and to are the same release ($FROM_REL)"
-printf '%s' "$FROM_REL" | grep -Eq '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$' || die "malformed release '$FROM_REL'"
+grep <<<"$FROM_REL" -Eq '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$' || die "malformed release '$FROM_REL'"
 
 # image filenames per class, from each manifest (never assumed)
 img_file() { mf_get "$1" "image.$2" filename; }
@@ -120,7 +120,7 @@ for c in rootfs kernel; do
   [ -f "$WORK/from/$ff" ] && [ -f "$WORK/to/$tf" ] || die "image file for $c missing in a bundle"
 done
 # the install hook cannot be combined with pre/post-install hooks (rauc manifest rule)
-if mf_get "$TM" image.kernel hooks | grep -q 'post-install\|pre-install'; then
+if grep <<<"$(mf_get "$TM" image.kernel hooks)" -q 'post-install\|pre-install'; then
   die "the target kernel image has a pre/post-install hook (tryboot boards): not supported by the delta install hook"
 fi
 
@@ -202,7 +202,7 @@ BUNDLE_ARGS=(--cert "$CERT" --key "$KEY" --keyring "$KEYRING")
 # the signed result must verify and carry what the device will read
 "$RAUC" info --keyring "$KEYRING" "$OUT/$DNAME" >/dev/null || die "the delta bundle does not verify"
 extract "$OUT/$DNAME" "$WORK/verify"
-mf_get "$WORK/verify/manifest.raucm" hooks hooks | grep -q 'install-check' || die "the signed manifest does not run the install-check hook"
+grep <<<"$(mf_get "$WORK/verify/manifest.raucm" hooks hooks)" -q 'install-check' || die "the signed manifest does not run the install-check hook"
 [ "$(mf_get "$WORK/verify/manifest.raucm" meta.ga-delta rootfs_to_sha256)" = "$(sha "$WORK/to/$(img_file "$TM" rootfs)")" ] || die "the signed manifest does not carry the target hash"
 ga_write_sha_sidecar "$OUT/$DNAME"
 

@@ -25,7 +25,7 @@ ADB="$ANDROID_HOME/platform-tools/adb"
 
 # ── Already running? ──────────────────────────────────────────────────────────
 
-if "$ADB" devices 2>/dev/null | grep -q 'emulator.*device'; then
+if grep <<<"$("$ADB" devices 2>/dev/null)" -q 'emulator.*device'; then
   echo "[emulator] already running — skipping start"
   exit 0
 fi

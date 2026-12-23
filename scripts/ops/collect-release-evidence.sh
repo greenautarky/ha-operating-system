@@ -43,7 +43,7 @@ DEST="${DEST_REPO}/${VERSION}"
 
 # Version label must be a well-formed BOS release string. A malformed label would
 # create a directory nobody finds again, which defeats the point of archiving.
-if ! echo "$VERSION" | grep -qE '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$'; then
+if ! grep <<<"$VERSION" -qE '^BOSv[0-9]+\.[0-9]+\.[0-9]+(-(rc|dev)[0-9]+)?$'; then
   echo "ERROR: version '$VERSION' is not a well-formed BOS release label" >&2
   exit 1
 fi

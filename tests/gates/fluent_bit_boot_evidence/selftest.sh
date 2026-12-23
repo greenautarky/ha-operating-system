@@ -57,9 +57,9 @@ bad() { fail=$((fail + 1)); echo "  FAIL  $1"; }
 echo "fixtures:"
 nf=0 np=0
 for f in "$HERE"/must-fail/*.conf; do [ -f "$f" ] || continue; nf=$((nf + 1))
-  if offenders "$f" | grep -qv '^#N'; then ok "must-fail $(basename "$f") flagged"; else bad "must-fail $(basename "$f") NOT flagged"; fi; done
+  if _o=$(offenders "$f"); [[ -n "$_o" ]] && grep -qv '^#N' <<<"$_o"; then ok "must-fail $(basename "$f") flagged"; else bad "must-fail $(basename "$f") NOT flagged"; fi; done
 for f in "$HERE"/must-pass/*.conf; do [ -f "$f" ] || continue; np=$((np + 1))
-  if offenders "$f" | grep -qv '^#N'; then bad "must-pass $(basename "$f") flagged"; else ok "must-pass $(basename "$f") clean"; fi; done
+  if _o=$(offenders "$f"); [[ -n "$_o" ]] && grep -qv '^#N' <<<"$_o"; then bad "must-pass $(basename "$f") flagged"; else ok "must-pass $(basename "$f") clean"; fi; done
 [ "$nf" -ge 1 ] && [ "$np" -ge 1 ] || die2 "fixture dirs empty (must-fail=$nf must-pass=$np)"
 
 LIVE_ROOT="${FB_BOOT_EVIDENCE_ROOT:-$ROOT}"   # test hook: point the live scan at another tree (red proof)

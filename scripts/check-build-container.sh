@@ -33,7 +33,7 @@ grep -qE 'snapshot\.debian\.org/archive/debian-security/\$\{DEBIAN_SNAPSHOT\}/ [
 grep -qE '(^|[^a-z.])(deb|security|ftp|httpredir)\.debian\.org' <<<"$code" && add "live-mirror-referenced"
 
 grep -qE 'download\.docker\.com/linux/debian/(gpg|dists/[^/]+/stable[^/]*$)|docker\.(list|sources)|keyrings/docker' <<<"$code" && add "docker-apt-repo-configured"
-grep -vE 'dpkg-query' <<<"$code" | grep -qE '(^|[[:space:]])(docker-ce|docker-ce-cli|containerd\.io)([[:space:]\\]|$)' && add "docker-package-installed-by-name"
+grep <<<"$(grep -vE 'dpkg-query' <<<"$code")" -qE '(^|[[:space:]])(docker-ce|docker-ce-cli|containerd\.io)([[:space:]\\]|$)' && add "docker-package-installed-by-name"
 grep -qE '^ARG DOCKER_VERSION=[0-9]+:[0-9][^ ]+$' <<<"$code" || add "docker-version-not-pinned"
 grep -qE '^ARG CONTAINERD_VERSION=[0-9][^ ]+$' <<<"$code" || add "containerd-version-not-pinned"
 for v in d_sum c_sum k_sum; do

@@ -148,7 +148,7 @@ wait_for_boot() {
 
         # Phase 1: Look for evidence the device is actually rebooting
         if ! $saw_reboot; then
-            if echo "$output" | grep -qiE 'U-Boot|Starting kernel|Booting Linux|DDR Version|DRAM:'; then
+            if grep <<<"$output" -qiE 'U-Boot|Starting kernel|Booting Linux|DDR Version|DRAM:'; then
                 saw_reboot=true
                 log "    Reboot detected ($(( elapsed ))s)"
             fi
@@ -157,13 +157,13 @@ wait_for_boot() {
         fi
 
         # Phase 2: Watch for shell prompt (boot complete)
-        if echo "$output" | grep -qE "$PROMPT_PATTERN"; then
+        if grep <<<"$output" -qE "$PROMPT_PATTERN"; then
             echo "$elapsed"
             return 0
         fi
 
         # Detect kernel panic
-        if echo "$output" | grep -qiE 'kernel panic|Oops|BUG:|Unable to mount root'; then
+        if grep <<<"$output" -qiE 'kernel panic|Oops|BUG:|Unable to mount root'; then
             echo "PANIC"
             return 2
         fi
@@ -192,7 +192,7 @@ run_post_checks() {
     # PWR-04: Filesystem integrity
     local output
     output=$(serial_cmd "dmesg | grep -ciE 'error|fault|corrupt' || echo FS_ERRORS=0" 5)
-    if echo "$output" | grep -q "FS_ERRORS=0"; then
+    if grep <<<"$output" -q "FS_ERRORS=0"; then
         log "  PWR-04 Filesystem integrity:  PASS"
         echo "PWR-04,PASS,Filesystem integrity" >> "$SUMMARY_FILE"
     else
@@ -202,7 +202,7 @@ run_post_checks() {
 
     # Also check /mnt/data is writable
     output=$(serial_cmd "touch /mnt/data/.pwr_test && rm /mnt/data/.pwr_test && echo WRITABLE" 3)
-    if echo "$output" | grep -q "WRITABLE"; then
+    if grep <<<"$output" -q "WRITABLE"; then
         log "  PWR-04b /mnt/data writable:   PASS"
     else
         log "  PWR-04b /mnt/data writable:   FAIL"
@@ -210,7 +210,7 @@ run_post_checks() {
 
     # PWR-05: Crash detection
     output=$(serial_cmd "journalctl -u ga-boot-check -b 0 --no-pager -q 2>/dev/null | tail -1" 3)
-    if echo "$output" | grep -qiE "UNCLEAN|Clean boot|Finished"; then
+    if grep <<<"$output" -qiE "UNCLEAN|Clean boot|Finished"; then
         log "  PWR-05 Crash detection log:   PASS"
         echo "PWR-05,PASS,Crash detection log" >> "$SUMMARY_FILE"
     else
@@ -220,7 +220,7 @@ run_post_checks() {
 
     # PWR-06: Services running
     output=$(serial_cmd "systemctl is-active telegraf ga-disk-guard.timer 2>/dev/null" 3)
-    if echo "$output" | grep -q "^active"; then
+    if grep <<<"$output" -q "^active"; then
         log "  PWR-06 Services running:      PASS"
         echo "PWR-06,PASS,Services running" >> "$SUMMARY_FILE"
     else

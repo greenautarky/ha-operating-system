@@ -73,13 +73,13 @@ echo "fixtures:"
 nf=0
 for f in "$HERE"/must-fail/*.conf; do
   [ -f "$f" ] || continue; nf=$((nf + 1))
-  if offenders "$f" | grep -qv '^#DB'; then ok "must-fail $(basename "$f") flagged"
+  if _o=$(offenders "$f"); [[ -n "$_o" ]] && grep -qv '^#DB' <<<"$_o"; then ok "must-fail $(basename "$f") flagged"
   else bad "must-fail $(basename "$f") NOT flagged"; fi
 done
 np=0
 for f in "$HERE"/must-pass/*.conf; do
   [ -f "$f" ] || continue; np=$((np + 1))
-  if offenders "$f" | grep -qv '^#DB'; then bad "must-pass $(basename "$f") flagged"
+  if _o=$(offenders "$f"); [[ -n "$_o" ]] && grep -qv '^#DB' <<<"$_o"; then bad "must-pass $(basename "$f") flagged"
   else ok "must-pass $(basename "$f") clean"; fi
 done
 [ "$nf" -ge 1 ] && [ "$np" -ge 1 ] || die2 "fixture dirs empty (must-fail=$nf must-pass=$np)"

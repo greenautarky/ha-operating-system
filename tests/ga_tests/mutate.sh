@@ -248,7 +248,7 @@ while IFS='|' read -r name expect desc; do
     fails="$(printf '%s' "$out" | grep -E '^\s+FAIL' \
              | sed -E 's/^[[:space:]]+FAIL[[:space:]]+([A-Za-z0-9-]+):.*/\1/' | sort -u | tr '\n' ' ')"
 
-    if printf '%s' "$fails" | grep -qw "$expect"; then
+    if grep <<<"$fails" -qw "$expect"; then
         # Side effects = what this mutation broke BEYOND the noise floor.
         extra="$(printf '%s' "$fails" | tr ' ' '\n' | grep -v "^${expect}$" | grep -v '^$' \
                  | grep -vxF -f <(printf '%s\n' $NOISE) 2>/dev/null | tr '\n' ' ')"
