@@ -298,6 +298,15 @@ jobs:
             GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
             bash tests/ga_tests/ota_delta/test.sh
 
+      - name: ota_delta_bootstrap - the 1.6.2 -> 1.6.3 delta bootstrap slot is built locally and nowhere else (Odoo #2176)
+        # Real rauc/unsquashfs/xdelta3 + the real generator and in-bundle hook; throw-away CA.
+        # Layout, names read from the bundles, refusals (remote out-root, OTA store, go for another
+        # pair, overwrite), no network command in the script, and what the shipped hook does on the
+        # base device (accepts) and on any other base (refuses in install-check, nothing written).
+        run: |
+          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools openssl
+          tests/gates/ota_delta_bootstrap/selftest.sh
+
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
         # then cd'd to the repo root. So it worked from the repo root — how every
