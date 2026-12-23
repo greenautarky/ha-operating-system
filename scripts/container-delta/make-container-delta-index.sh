@@ -13,7 +13,7 @@
 #       --ga-release <BOSv...> --base-release <BOSv...> --out <root> --create-tool <ga-oci-delta-create> \
 #       --apply-tool <pinned ga-oci-delta-apply of the board's arch> [--apply-runner <qemu-user command>] \
 #       --key <key.pem> --cert <cert.pem> --image '<name>|<image>|<from-ref>|<to-ref>' [--image ...] \
-#       [--off] [--authfile <file>] [--keep-archives <dir>] [--docker-stores classic[,containerd]] [--generator-repo R --generator-commit C --generator-run N]
+#       [--off] [--authfile <file>] [--keep-archives <dir>] [--generator-repo R --generator-commit C --generator-run N]
 #
 # Status words (the same as the OS delta; last stdout line "status: <word>"):
 #   built      index and deltas published                       exit 0
@@ -126,7 +126,7 @@ elif [ "${#OVR[@]}" -gt 0 ]; then
   die "the override variable(s) ${OVR[*]} are set without GA_CDX_TEST=1: refused. The publish rule (apply proof, pinned tools) cannot be bypassed from the environment."
 fi
 RAUC="${GA_RAUC:-rauc}"; SKOPEO="${GA_SKOPEO:-skopeo}"
-BOARD="" ARCH="" OSV="" REL="" BASE="" OUT="" TOOL="" KEY="" CERT="" AUTH="" OFF=0 KEEP="" STORES="classic" APPLY="" RUNNER="" IMAGES=() G_REPO="ga-ops" G_COMMIT="" G_RUN=""
+BOARD="" ARCH="" OSV="" REL="" BASE="" OUT="" TOOL="" KEY="" CERT="" AUTH="" OFF=0 KEEP="" STORES="" APPLY="" RUNNER="" IMAGES=() G_REPO="ga-ops" G_COMMIT="" G_RUN=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --board) BOARD="${2:-}"; shift 2 ;;   --arch) ARCH="${2:-}"; shift 2 ;;
@@ -135,7 +135,6 @@ while [ $# -gt 0 ]; do
     --create-tool) TOOL="${2:-}"; shift 2 ;; --key) KEY="${2:-}"; shift 2 ;; --cert) CERT="${2:-}"; shift 2 ;;
     --image) IMAGES+=("${2:-}"); shift 2 ;; --authfile) AUTH="${2:-}"; shift 2 ;; --off) OFF=1; shift ;;
     --keep-archives) KEEP="${2:-}"; shift 2 ;;
-    --docker-stores) STORES="${2:-}"; shift 2 ;;
     --apply-tool) APPLY="${2:-}"; shift 2 ;; --apply-runner) RUNNER="${2:-}"; shift 2 ;;
     --generator-repo) G_REPO="${2:-}"; shift 2 ;; --generator-commit) G_COMMIT="${2:-}"; shift 2 ;; --generator-run) G_RUN="${2:-}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
@@ -150,16 +149,19 @@ for f in "$TOOL" "$KEY" "$CERT" "$APPLY"; do [ -f "$f" ] || die "no such file: $
 for t in jq tar sha256sum awk openssl "$RAUC" "$SKOPEO"; do command -v "$t" >/dev/null 2>&1 || die "$t not found"; done
 # pinned: board -> architecture and the container-arch of the registry (never read from the inputs)
 case "$BOARD" in
-  dsgw210) WANT_ARCH=aarch64; GOARCH_=arm64; SKOPEO_PLAT=(--override-arch arm64) ;;
-  ihost)   WANT_ARCH=armv7;   GOARCH_=arm;   SKOPEO_PLAT=(--override-arch arm --override-variant v7) ;;
+  # STORES = the image stores the throwaway-dockerd load proof must pass on (board table, not an option). dsgw210: BOTH the classic
+  # overlay2 store and Docker's containerd store (DSGWs run the containerd store); a dsgw210 run that cannot start either daemon
+  # fails and publishes nothing. ihost: classic only (decision of the W1 owner; see the PR for the evidence on what the iHost runs).
+  dsgw210) WANT_ARCH=aarch64; GOARCH_=arm64; SKOPEO_PLAT=(--override-arch arm64); STORES="classic,containerd" ;;
+  ihost)   WANT_ARCH=armv7;   GOARCH_=arm;   SKOPEO_PLAT=(--override-arch arm --override-variant v7); STORES="classic" ;;
   *) die "unknown board '$BOARD' (dsgw210|ihost)" ;;
 esac
 [ "$ARCH" = "$WANT_ARCH" ] || die "board $BOARD runs $WANT_ARCH, not $ARCH"
+echo "make-container-delta-index: board $BOARD: the load proof must pass on the image store(s): $STORES" >&2
 case "$REL" in */*|*..*) die "bad --ga-release '$REL'" ;; esac
 case "$OSV" in */*|*..*) die "bad --os-version '$OSV'" ;; esac
 : "${TMPDIR:?set TMPDIR to a scratch directory (never the system temp dir)}"
 
-case "$STORES" in classic|containerd|classic,containerd|containerd,classic) ;; *) die "--docker-stores is classic, containerd or classic,containerd" ;; esac
 # the throwaway daemons listen on a unix socket inside the run's private dir: sun_path allows 107 bytes
 [ $(( ${#TMPDIR} + 46 )) -le 100 ] || die "TMPDIR '$TMPDIR' is too long: the throwaway dockerd socket path ($(( ${#TMPDIR} + 46 )) characters) would exceed 100. Use a shorter scratch directory."
 WORK="$(mktemp -d "$TMPDIR/ga-cdx.XXXXXX")"

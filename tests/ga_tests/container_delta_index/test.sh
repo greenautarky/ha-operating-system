@@ -375,6 +375,16 @@ ok "CDI-12 the verify script refuses a free-form --runner (exit 2)" "[ $RC -eq 2
 OUT="$(FAKE_OUT="$WORK/out.good.tar" "$VER" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/core-aarch64-1" --to "$WORK/fx/core-aarch64-2" --registry-config "$WORK/regcfg.json" --registry-config-digest "sha256:$(SHA "$WORK/regcfg.json")" --load-proof classic=unix:///var/run/docker.sock=/var/lib/docker 2>&1)"; RC=$?
 ok "CDI-12 the verify script refuses the default docker socket for the load proof (exit 2)" "[ $RC -eq 2 ] && echo \"\$OUT\" | grep -q 'default docker socket'" "rc=$RC $OUT"
 
+# ── CDI-14: the image stores of the load proof are a BOARD TABLE entry, not an option ──
+"$MKOCI" "$WORK/fx/ih-1" arm "$WORK/l1" "$WORK/l3"; "$MKOCI" "$WORK/fx/ih-2" arm "$WORK/l2" "$WORK/l3"
+printf 'aarch64\t%s\narmv7\t%s\n' "$(SHA "$WORK/bin/fakeapply")" "$(SHA "$WORK/bin/fakeapply")" > "$WORK/pins.apply2"
+OUT="$(GA_CDX_APPLY_PINS="$WORK/pins.apply2" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --out "$WORK/o40" 2>&1)"; RC=$?
+ok "CDI-14 board dsgw210: the load proof must pass on classic,containerd" "echo \"\$OUT\" | grep -q 'board dsgw210: the load proof must pass on the image store(s): classic,containerd'" "$(echo "$OUT" | head -5)"
+OUT="$(GA_CDX_APPLY_PINS="$WORK/pins.apply2" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board ihost --arch armv7 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image 'ih|ghcr.io/example/ih|1|2' --out "$WORK/o41" 2>&1)"; RC=$?
+ok "CDI-14 board ihost: classic only" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'board ihost: the load proof must pass on the image store(s): classic$'" "rc=$RC $(echo "$OUT" | tail -4)"
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --docker-stores classic --out "$WORK/o42" 2>&1)"; RC=$?
+ok "CDI-14 there is no --docker-stores option any more (the board table decides)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'unknown argument' && [ ! -e '$WORK/o42' ]" "rc=$RC"
+
 # ── CDI-13: tags are resolved once; partial summary; socket path; hostile layers ──
 SL="$WORK/skopeo.log"; rm -f "$SL"
 OUT="$(FAKE_SKOPEO_LOG="$SL" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --out "$WORK/o30" 2>&1)"; RC=$?
@@ -485,13 +495,26 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   REALENV=(FAKE_MUTATE_CFG=1); realgen "$GEN" "$WORK/q6" 'g126|ghcr.io/example/g126|1|2'; REALENV=()
   ok "CDI-08 load proof RED: a one-byte-changed registry config (every hash and diff_id consistent) gets NO delta; refused by the dockerd load, not by an earlier check" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && echo \"\$OUT\" | grep -q 'VERIFY FAILED for g126' && echo \"\$OUT\" | grep -q 'refused the image built from the registry config' && ! echo \"\$OUT\" | grep -qE 'registry config: (the file hashes|rootfs.diff_ids differ)' && [ -z \"\$(find '$WORK/q6' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -5)"
   echo "        red verdict: $(echo "$OUT" | grep -E 'refused the image|VERIFY FAILED' | cut -c1-240 | tr '\n' '|')"
-  # (c) the containerd image store (Docker's containerd snapshotter, as on the DSGW): a second throwaway daemon
-  if [ -n "${GA_CDX_REAL_CONTAINERD:-}" ]; then
-    realgen "$GEN" "$WORK/q7" 'g126|ghcr.io/example/g126|1|2' --docker-stores classic,containerd
-    ok "CDI-08 containerd store: RootFS.Layers == to.diff_ids and the stored config blob == to.registry_config_digest (the image ID is the manifest digest there); daemon version logged" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && echo \"\$OUT\" | grep -qE 'load proof containerd store \(Docker [0-9][^)]*\): RootFS.Layers == to.diff_ids \([0-9]+ layers\) and config blob sha256:[0-9a-f]{64} == registry config digest' && jq -e '.docker.containerd and .docker.classic' '$WORK/q7/$CD/status.json' >/dev/null" "rc=$RC $(echo "$OUT" | tail -6)"
-    echo "        containerd store: $(echo "$OUT" | grep -E 'load proof|dockerd up' | cut -c1-260)"
-  elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ] && [ -n "${GA_CDX_REQUIRE_CONTAINERD:-}" ]; then FAIL "CDI-08 containerd-store case required but GA_CDX_REAL_CONTAINERD is not set"
-  else echo "  note  containerd-store case not run (GA_CDX_REAL_CONTAINERD)"; fi
+  # (c) the containerd image store (Docker's containerd snapshotter, as on the DSGW): for board dsgw210 the BOARD TABLE requires it
+  # (a second throwaway daemon, no option): the default run above already passed on both stores
+  ok "CDI-08 containerd store (dsgw210 default): RootFS.Layers == to.diff_ids and the stored config blob == to.registry_config_digest (the image ID is the manifest digest there); daemon versions in status.json" "jq -e '.docker.containerd and .docker.classic' '$WORK/q5/$CD/status.json' >/dev/null"
+  realgen "$GEN" "$WORK/q7" 'g126|ghcr.io/example/g126|1|2'
+  ok "CDI-08 dsgw210 runs the load proof on BOTH stores by default (log lines for classic and containerd)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && echo \"\$OUT\" | grep -qE 'load proof classic store \(Docker [^)]*\): loaded image ID' && echo \"\$OUT\" | grep -qE 'load proof containerd store \(Docker [0-9][^)]*\): RootFS.Layers == to.diff_ids \([0-9]+ layers\) and config blob sha256:[0-9a-f]{64} == registry config digest' && jq -e '.docker.containerd and .docker.classic' '$WORK/q7/$CD/status.json' >/dev/null" "rc=$RC $(echo "$OUT" | tail -6)"
+  echo "        stores: $(echo "$OUT" | grep -E 'load proof|dockerd up' | cut -c1-200 | tr '\n' '|')"
+  # dsgw210 where the containerd-store daemon cannot be started: the run fails and publishes nothing (a dockerd shim that refuses the snapshotter)
+  mkdir -p "$WORK/shim"; DR="$(command -v dockerd)"
+  cat > "$WORK/shim/dockerd" <<SH
+#!/bin/bash
+args=("\$@"); c=""
+for ((i = 0; i < \${#args[@]}; i++)); do [ "\${args[i]}" = --config-file ] && c="\${args[i+1]}"; done
+if [ -n "\$c" ] && grep -q containerd-snapshotter "\$c"; then echo "shim: the containerd snapshotter is not available" >&2; exit 1; fi
+exec "$DR" "\${args[@]}"
+SH
+  chmod +x "$WORK/shim/dockerd"
+  OUT="$($SUDO env -u GA_CDX_VERIFY GA_CDX_TEST=1 TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$WORK/shim:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
+    "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/q9" --create-tool "$GA_CDX_REAL_CREATE" --apply-tool "$GA_CDX_REAL_APPLY" \
+    --key "$WORK/good.key" --cert "$WORK/good.crt" --image 'g126|ghcr.io/example/g126|1|2' 2>&1)"; RC=$?
+  ok "CDI-08 dsgw210 without a working containerd-store daemon is REFUSED: rc 1, status failed, nothing published" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && echo \"\$OUT\" | grep -q 'throwaway dockerd (containerd) exited' && [ -z \"\$(find '$WORK/q9' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -4)"
   # cleanup under set -e: dockerd killed before the cleanup -> no leftover mounts, processes or directories
   REALENV=(GA_CDX_TEST_KILL_DOCKERD=1); realgen "$GEN" "$WORK/q8" 'g126|ghcr.io/example/g126|1|2'; REALENV=()
   ok "CDI-08 dockerd killed before the EXIT trap: the run fails cleanly and leaves no directory, no mount, no process of its own" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(ls -d '$TMPDIR'/ga-cdx.* 2>/dev/null)\" ] && [ \"\$(awk -v p='$TMPDIR/ga-cdx.' 'index(\$2, p) == 1 { c++ } END { print c + 0 }' /proc/mounts)\" = 0 ] && ! pgrep -f '$TMPDIR/ga-cdx.' >/dev/null" "rc=$RC left=$(ls -d "$TMPDIR"/ga-cdx.* 2>&1 | head -2) $(echo "$OUT" | tail -3)"
