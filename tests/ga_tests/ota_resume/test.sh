@@ -110,7 +110,7 @@ case "$1" in
   install) echo "rauc install $2 $(sha256sum "$2" | cut -d' ' -f1)" >> "$OTAR_CASE/calls"; sleep "${OTAR_RAUC_SLEEP:-0}"
            # a delta bundle the hook refuses: its reason code, as rauc-hook-delta writes it
            # the RAUC hook could not verify the bootloader (exit 14): it keeps its marker, install fails
-           if [ -e "$OTAR_CASE/set_marker" ]; then printf 'boot_id=boot-A\nsince=%s\n' "$(date +%s)" > "$GA_BL_MARKER"; exit 1; fi
+           if [ -e "$OTAR_CASE/set_marker" ]; then printf 'boot_id=boot-A\nsince=%s\n' "$(date +%s)" > "$OTAR_CASE/bl-marker"; exit 1; fi
            case "$2" in *.delta.raucb) if [ -e "$OTAR_CASE/delta_hook_reason" ]; then
                mkdir -p "$(dirname "$GA_DELTA_REASON_FILE")"; cp "$OTAR_CASE/delta_hook_reason" "$GA_DELTA_REASON_FILE"; exit 1; fi ;; esac
            [ ! -e "$OTAR_CASE/full_install_fails" ] || case "$2" in *.delta.raucb) ;; *) exit 1 ;; esac
@@ -476,17 +476,33 @@ ok "OTAR-D04 the same (version, release) again: the refused delta is NOT tried a
 # Odoo #1277 / ADR-0047: an unverified bootloader write (the hook keeps ga-bootloader-guard's marker after exit 14).
 # BOUND: one write round per request - no delta -> full second round, no new install for 6 h (while the marker
 # belongs to the running boot); a marker of an earlier boot or an old one ends the lockout.
-GUARD_BIN="$EXT/usr/libexec/ga-bootloader-guard"
-blenv() { INSTENV="GA_BL_MARKER=$C/bl-marker GA_BL_BOOT_ID=$C/boot-id GA_BOOTLOADER_GUARD_BIN=$GUARD_BIN"; printf 'boot-A\n' > "$C/boot-id"; }
+# The production scripts take no marker, boot id or guard path from the environment: the test runs COPIES with
+# the literals replaced (the guard with the marker/boot-id paths, the installer with the guard's path).
+GUARD_LIVE="$EXT/usr/libexec/ga-bootloader-guard"
+INSTALLER_LIVE="$INSTALLER"
+grep -q '^M=/mnt/data/ga-bootloader-unverified$' "$GUARD_LIVE" && grep -q '^GUARD_BIN=/usr/libexec/ga-bootloader-guard$' "$INSTALLER_LIVE" \
+  || { echo "FATAL: the guard literals are not where the test replaces them"; exit 1; }
+! grep -q 'GA_BL_\|GA_BOOTLOADER_GUARD' "$GUARD_LIVE" "$INSTALLER_LIVE" || { echo "FATAL: an environment seam is back in the guard or the installer"; exit 1; }
+blenv() {  # per case: marker + boot id in the case dir; the installer copy points at the guard copy
+  sed -e "s#^M=.*#M=$C/bl-marker#" -e "s#^B=.*#B=$C/boot-id#" "$GUARD_LIVE" > "$C/guard"; chmod +x "$C/guard"
+  sed -e "s#^GUARD_BIN=.*#GUARD_BIN=$C/guard#" "$INSTALLER_LIVE" > "$C/installer"
+  printf 'boot-A\n' > "$C/boot-id"
+  INSTALLER="$C/installer"
+}
 status_err() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["error"])' "$C/gm/ga-rauc-install.status" 2>&1; }
 dfresh d16; blenv; : > "$C/set_marker"
 run "$V1" "$RC"
-ok "OTAR-D16 the install fails and the hook left its marker: NO delta->full second round (one install), rc 5, status says why" \
-   "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && status_err | grep -q 'bootloader write not verified' && grep -q 'no second install round' '$C/out'" "rc=$(rc) n=$(n_installs) err=$(status_err) out: $(out)"
+ok "OTAR-D16 the install fails and the hook left its marker: NO delta->full second round (one install), rc 5, status says why, the staged bundle and the request stay" \
+   "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && status_err | grep -q 'bootloader write not verified' && grep -q 'no second install round' '$C/out' && [ -f '$C/stage/ga-rauc-install-$V1.delta.raucb' ] && state_present" "rc=$(rc) n=$(n_installs) err=$(status_err) stage=$(ls "$C/stage" | tr '\n' ' ') out: $(out)"
 dfresh d17; blenv; printf 'boot_id=boot-A\nsince=%s\n' "$(date +%s)" > "$C/bl-marker"
+head -c 2048 /dev/urandom > "$C/stage/ga-rauc-install-$V1.raucb"; head -c 1024 /dev/urandom > "$C/stage/ga-rauc-install-$V1.raucb.part"
+S1="$(sha "$C/stage/ga-rauc-install-$V1.raucb")"; S2="$(sha "$C/stage/ga-rauc-install-$V1.raucb.part")"
 run "$V1" "$RC"
 ok "OTAR-D17 a young marker of THIS boot: no install is started (rc 5, zero installs), status says the lockout" \
    "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 0 ] && status_err | grep -q 'no new install before' " "rc=$(rc) n=$(n_installs) err=$(status_err) out: $(out)"
+ok "OTAR-D17b ... NO download starts (the store saw no request at all)" "[ ! -s '$C/log' ]" "server log: $(head -c 300 "$C/log")"
+ok "OTAR-D17c ... an already downloaded bundle and a partial file are NOT deleted (bytes unchanged), the request stays" \
+   "[ \"\$(sha '$C/stage/ga-rauc-install-$V1.raucb')\" = '$S1' ] && [ \"\$(sha '$C/stage/ga-rauc-install-$V1.raucb.part')\" = '$S2' ] && state_present" "stage: $(ls "$C/stage" | tr '\n' ' ')"
 dfresh d18; blenv; printf 'boot_id=boot-OLD\nsince=%s\n' "$(date +%s)" > "$C/bl-marker"
 run "$V1" "$RC"
 ok "OTAR-D18a a marker of an EARLIER boot (power cut, the device booted since): the install goes ahead" \
@@ -495,7 +511,7 @@ dfresh d18b; blenv; printf 'boot_id=boot-A\nsince=1\n' > "$C/bl-marker"
 run "$V1" "$RC"
 ok "OTAR-D18b an OLD marker of this boot (older than the 6 h lockout): the install goes ahead" \
    "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ]" "rc=$(rc) n=$(n_installs) out: $(out)"
-INSTENV=""
+INSTALLER="$INSTALLER_LIVE"; INSTENV=""
 
 python3 -I -c 'import json,sys
 ref=json.load(open(sys.argv[1])); got=json.load(open(sys.argv[2]))

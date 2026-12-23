@@ -15,10 +15,15 @@
 #           device booted again): the bootloader as written has just been READ by the boot ROM
 #           and U-Boot, so it boots; nothing is refused. The next OTA compares and repairs.
 # An unreadable boot id counts as active (a marker nobody can prove stale is not stale).
-# NOT covered: the hardware watchdog, a power loss, and ga-storage-watchdog withholding its
-# WATCHDOG=1 ping; none of them ask this script.
-M="${GA_BL_MARKER:-/mnt/data/ga-bootloader-unverified}"
-B="${GA_BL_BOOT_ID:-/proc/sys/kernel/random/boot_id}"
+#
+# RULE: every component of ours that reboots the device (a watchdog, a recovery job, an update step, a
+# fleet action; later ones such as ga-recover or #1282 included) asks `ga-bootloader-guard active` first
+# and does not reboot on exit 0. tests/gates/reboot_paths lists every reboot call in the rootfs overlay and
+# fails on one that neither asks the guard nor is on its short list with a reason.
+# There is no automatic upper bound for the hold (owner decision 2026-12-23).
+# No environment variable changes the paths below; the gates run a copy with the literals replaced.
+M=/mnt/data/ga-bootloader-unverified
+B=/proc/sys/kernel/random/boot_id
 
 state() {
     [ -e "$M" ] || { echo none; return; }

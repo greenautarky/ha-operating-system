@@ -410,7 +410,14 @@ run_test "MWD-86" "MESH-04 does not take a realtime value as proof (realtime set
 # Odoo #1277 / ADR-0047: a bootloader write that could not be verified is unresolved in THIS boot (the RAUC
 # hook keeps its marker after exit 14): our own reboot stage holds and says why. A marker of an earlier boot
 # (power cut in the middle of a write, device booted again) proves the bootloader boots: no hold.
-export GA_BOOTLOADER_GUARD_BIN="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-bootloader-guard" GA_BL_MARKER="$W/bl-marker" GA_BL_BOOT_ID="$W/boot-id"
+# The production scripts take no marker, boot id or guard path from the environment: the test runs COPIES with the
+# literals replaced (the guard with the marker and boot-id paths, the watchdog with the guard's path).
+GL="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-bootloader-guard"
+grep -q '^M=/mnt/data/ga-bootloader-unverified$' "$GL" && grep -q 'ga-bootloader-guard active' "$WD" && ! grep -q 'GA_BL_\|GA_BOOTLOADER_GUARD' "$GL" "$WD" || { echo "FATAL: guard literals/seams are not as the test expects"; exit 1; }
+GA_BL_MARKER="$W/bl-marker"
+sed -e "s#^M=.*#M=$GA_BL_MARKER#" -e "s#^B=.*#B=$W/boot-id#" "$GL" > "$W/guard"; chmod +x "$W/guard"
+sed -e "s#/usr/libexec/ga-bootloader-guard#$W/guard#" "$WD" > "$W/wd-guard"
+WD_LIVE="$WD"; WD="$W/wd-guard"
 printf 'boot-A\n' > "$W/boot-id"
 reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; printf 'boot_id=boot-A\nsince=1\n' > "$GA_BL_MARKER"; ticks 0 9000
 run_test "MWD-90" "marker of THIS boot: the reboot stage is held, nothing rebooted, ledger empty, verdict bootloader_unverified, warned" \
@@ -426,6 +433,6 @@ reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; printf 'boo
 rm -f "$GA_BL_MARKER"; ticks 9120 9600
 run_test "MWD-93" "the marker removed (a verified write): the held reboot goes ahead on the next tick" \
   "[ \"\$(grep -c 'systemctl reboot' '$W/actions.log')\" = 1 ]"
-unset GA_BOOTLOADER_GUARD_BIN GA_BL_MARKER GA_BL_BOOT_ID
+WD="$WD_LIVE"; unset GA_BL_MARKER
 
 suite_end

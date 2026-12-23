@@ -499,7 +499,7 @@ case "$stage" in
             hold_log reboot_capped "reboot_capped: $detail — the shared reboot ledger ($REBOOT_LEDGER, also ga-wifi-watchdog's) has $(count "$reboots") reboot(s) in 24 h (limit $REBOOT_MAX_24H); holding, the ladder restarts after ${LADDER_RESET_S}s"
             publish reboot_capped "$detail; reboot limit reached"
             exit 0
-        elif _blg="$(${GA_BOOTLOADER_GUARD_BIN:-/usr/libexec/ga-bootloader-guard} active)"; then
+        elif _blg="$(/usr/libexec/ga-bootloader-guard active)"; then
             hold_log bootloader_unverified "bootloader_unverified: $detail — NOT rebooting: $_blg"
             publish bootloader_unverified "$detail; reboot held, bootloader write not verified"
             exit 0

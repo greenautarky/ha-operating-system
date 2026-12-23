@@ -229,7 +229,7 @@ guarded_reboot() {
         return 0
     fi
     # a bootloader write that could not be verified is unresolved in this boot: never reboot (Odoo #1277)
-    if _blg="$(${GA_BOOTLOADER_GUARD_BIN:-/usr/libexec/ga-bootloader-guard} active)"; then
+    if _blg="$(/usr/libexec/ga-bootloader-guard active)"; then
         loge "reload did NOT clear degraded TX — NOT rebooting: $_blg"
         record_action "reboot-held-bootloader"
         return 0
