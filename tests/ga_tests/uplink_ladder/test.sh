@@ -95,7 +95,7 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     GA_SHARE_STAGE_DIR="$WORK/stage" \
     GA_UPLINK_PATH_PROBE="$WORK/path-probe" GA_UPLINK_PATHS_DIR="$WORK/paths" NM_CONN="${NM_CONN:-}" \
     PROBE_VERDICT="${PROBE_VERDICT:-clean}" PROBE_LOG="$WORK/probe.log" GA_UPLINK_STRIKE_GAP_S=0 PROBE_DIR="$WORK" GA_UPLINK_FAILOVER="${GA_UPLINK_FAILOVER:-1}" GA_UPLINK_HIST_DIR="$WORK/hist" GA_UPLINK_SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}" \
-    GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 \
+    GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 GA_LADDER_RECHECK="${GA_LADDER_RECHECK:-0}" \
       sh "$LADDER" >/dev/null 2>&1
 }
 rescans() { grep -c "device wifi rescan" "$WORK/nm.log"; }
@@ -608,7 +608,7 @@ env -u GA_BUILTIN_MODEM NM_LOG="$WORK/nm.log" NM_CACHED="$WORK/cached" NM_FORCED
     GA_BOARD_CONF="$BCONF" GA_LTE_APN_FILE="$WORK/no-apn-file" GA_LADDER_RESCAN_WAIT_S=0 GA_LADDER_TRIED_DIR="$WORK/tried" \
     GA_NMCLI="$WORK/nmcli" GA_IP="$WORK/ip" GA_LADDER_SYS_NET="$WORK/sys" GA_LADDER_STATE="$WORK/state" GA_LADDER_BOOT_MARK="$WORK/booted" \
     GA_LADDER_PARK_DIR="$WORK/parked" GA_LADDER_STATUS="$WORK/status.json" GA_SHARE_PUBLISH="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-share-publish" \
-    GA_SHARE_STAGE_DIR="$WORK/stage" GA_LADDER_NOW=1000240 sh "$LADDER" >/dev/null 2>&1
+    GA_SHARE_STAGE_DIR="$WORK/stage" GA_LADDER_NOW=1000240 GA_LADDER_RECHECK=0 sh "$LADDER" >/dev/null 2>&1
 jq -e '.modem.present==true' "$WORK/status.json" >/dev/null 2>&1 && PASS "run with the REAL DSGW board file only: the status carries the modem object" || FAIL "board file reaches the ladder" "$(cat "$WORK/status.json")"
 
 echo "--- DSGW: SIM inserted after boot -> modem power-cycle (Odoo #2176) ---"
@@ -1098,6 +1098,53 @@ echo "--- PP-10 must-not-flag: a Wi-Fi at autoconnect no WITHOUT a record is lef
 pp_clean; pp_state "$WIFI|uuid-w|no|802-11-wireless" "$PROF_S"; printf '%s:wlan0\n' "$WIFI" > "$WORK/active"; pp_reboot; pp_run full full 1000100
 [ "$(pp_ac "$WIFI")" = no ] && PASS "PP-10 no record, no guess" || FAIL "PP-10" "autoconnect=$(pp_ac "$WIFI")"
 printf 'home-wifi:wlan0\n' > "$WORK/active"
+
+# ── Odoo #2373: speed. The fast re-check and the carrier-loss trigger ─────────
+echo "--- SPEED-01 fast re-check: the three strikes fall inside ONE run (60 s apart), not on three ticks 120 s apart ---"
+reset_state
+printf 'GA-5320\nGreenAutarky-Install\n' > "$WORK/scan-live"
+GA_LADDER_RECHECK=1 NM_SCAN="$WORK/scan-live" NM_SCAN_AFTER="$WORK/scan-fresh" tick limited "$WORK/k31-now" 1000120
+[ "$(parked_count)" = "1" ] && grep -q "connection up GreenAutarky-Install" "$WORK/nm.all" \
+    && PASS "SPEED-01 one failing run is enough: the dead rung is parked and the spare is up" \
+    || FAIL "SPEED-01 re-check inside one run" "parks=$(parked_count)"
+reset_state
+GA_LADDER_RECHECK=0 NM_SCAN="$WORK/scan-live" NM_SCAN_AFTER="$WORK/scan-fresh" tick limited "$WORK/k31-now" 1000120
+[ "$(parked_count)" = "0" ] && PASS "SPEED-01 the old behaviour is one strike per tick (GA_LADDER_RECHECK=0)" || FAIL "SPEED-01 RECHECK=0" "parked on the first tick"
+echo "--- SPEED-02 must-not-flag: a healthy tick never re-checks and never probes (a metered SIM stays unbilled) ---"
+reset_state
+GA_LADDER_RECHECK=1 tick full "$WORK/two-rungs" 1000120
+[ "$(probed)" = "0" ] && [ "$(parked_count)" = "0" ] && PASS "SPEED-02 healthy: no probe, no park, no second pass" || FAIL "SPEED-02 healthy tick" "probes=$(probed) parks=$(parked_count)"
+echo "--- SPEED-03 the NetworkManager dispatcher starts the ladder on a wired carrier loss, and only then ---"
+DISP="${GA_DISPATCHER:-$ROOT/buildroot-external/rootfs-overlay/etc/NetworkManager/dispatcher.d/50-ga-uplink-ladder}"
+cat > "$WORK/systemctl" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$SC_LOG"
+STUB
+chmod +x "$WORK/systemctl"
+dsp() {   # dsp <iface> <action> [carrier] [extra env...]  -> number of systemctl starts
+    _if="$1"; _ac="$2"; _cr="${3:-0}"; shift 3 2>/dev/null || shift $#
+    mkdir -p "$WORK/dsys/$_if"; printf '%s\n' "$_cr" > "$WORK/dsys/$_if/carrier"
+    : > "$WORK/sc.log"
+    env SC_LOG="$WORK/sc.log" GA_SYSTEMCTL="$WORK/systemctl" GA_LADDER_SYS_NET="$WORK/dsys" GA_BOARD_CONF="$WORK/no-board.conf" \
+        GA_LADDER_TRIGGER_STAMP="$WORK/trigger.stamp" GA_LADDER_TRIGGER_DELAY_S=0 "$@" sh "$DISP" "$_if" "$_ac" >/dev/null 2>&1
+    grep -c "start --no-block ga-uplink-ladder.service" "$WORK/sc.log"
+}
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 down 0)" = 1 ] && PASS "SPEED-03a eth0 down with no carrier: one start of the ladder" || FAIL "SPEED-03a" "no start"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 down 1)" = 0 ] && PASS "SPEED-03b must-not-flag: eth0 down with the carrier still on (our own park) starts nothing" || FAIL "SPEED-03b" "started on our own park"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 up 0)" = 0 ] && PASS "SPEED-03c must-not-flag: an 'up' event starts nothing" || FAIL "SPEED-03c" "started on up"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp wlan0 down 0)" = 0 ] && PASS "SPEED-03d must-not-flag: a Wi-Fi interface going down is not a cable pull" || FAIL "SPEED-03d" "started for wlan0"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 down 0)" = 1 ] && [ "$(dsp eth0 down 0)" = 0 ] && PASS "SPEED-03e a second carrier loss within the debounce window starts nothing (a loose plug cannot hit the systemd start limit)" || FAIL "SPEED-03e debounce" "second start not suppressed"
+printf 'GA_ETH_IFACE=end0\n' > "$WORK/dsgw-board.conf"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp end0 down 0 GA_BOARD_CONF="$WORK/dsgw-board.conf")" = 1 ] && PASS "SPEED-03f the board's wired interface (GA_ETH_IFACE=end0) is the one watched" || FAIL "SPEED-03f" "end0 ignored"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 down 0 GA_BOARD_CONF="$WORK/dsgw-board.conf")" = 0 ] && PASS "SPEED-03g must-not-flag: on that board eth0 is not the wired interface" || FAIL "SPEED-03g" "eth0 started on the DSGW"
+reset_state
 
 echo ""
 echo "Results: $pass passed, $fail failed"

@@ -124,6 +124,26 @@
 # Only acts while the current rung is `full`: a failing rung is the strike logic's
 # job. GA_LADDER_RETURN=0 turns it off. Logged as SWITCH ... reason=return: ...
 #
+# SPEED (Odoo #2373; the rules above are unchanged, only WHEN they are applied)
+# --------------------------------------------------------------------------
+#   * FAST RE-CHECK. A tick whose verdict is not `full` and that has not reached
+#     the strike threshold does not wait for the next 120 s tick: it re-checks
+#     after $GA_LADDER_RECHECK_S (60 s), at most threshold-1 times in the same run.
+#     Three strikes therefore span 2 min instead of 4 min. The number of probes
+#     is the same as before (one per strike); a healthy tick is untouched, so a
+#     metered SIM sees no extra traffic. GA_LADDER_RECHECK=0 turns it off.
+#   * CARRIER LOSS. If the rung seen active at the end of the last tick was
+#     wired, its carrier is gone and no default route is left, the threshold is
+#     not waited for: the cable is not a "maybe". The NetworkManager dispatcher
+#     script 50-ga-uplink-ladder starts a run at once when the wired interface
+#     goes down with no carrier.
+#   * STALE SCORES. A rung we left carries a probe score ("0 of 3") that holds
+#     the device off it. When the wired carrier comes back (0 -> 1) the scores,
+#     the tried-bar and the park cooldown of the Ethernet profiles are dropped:
+#     that verdict describes a cable that is no longer the same cable. At most
+#     one such early release per $GA_LADDER_CARRIER_GAP_S (10 min), so a loose
+#     plug cannot make the device ping-pong.
+#
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
 # switches silently is how we end up debugging a site instead of reading it.
@@ -192,6 +212,15 @@ RET_SEEN="$STATE.ret-seen"       # "<candidate> <consecutive ticks in range>"
 RET_SINCE="$STATE.ret-since"     # "<active rung> <since>"
 RET_LAST="$STATE.ret-last"       # time of the last return attempt
 RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
+RECHECK="${GA_LADDER_RECHECK:-1}"
+RECHECK_S="${GA_LADDER_RECHECK_S:-60}"
+RECHECK_MAX="${GA_LADDER_RECHECK_MAX:-$((FAIL_THRESHOLD - 1))}"
+RECHECK_WANTED=0
+CARRIER_REC="$STATE.carrier"         # last carrier of the wired interface seen by a tick
+CARRIER_REL="$STATE.carrier-rel"     # time of the last early release after a carrier return
+CARRIER_GAP_S="${GA_LADDER_CARRIER_GAP_S:-600}"
+# A pinned clock (GA_LADDER_NOW, tests) never really sleeps: the wait only moves the clock.
+PINNED=0; [ -n "${GA_LADDER_NOW:-}" ] && PINNED=1
 PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
@@ -608,6 +637,45 @@ unpark() {
         $NMCLI connection modify "$_c" connection.autoconnect yes >/dev/null 2>&1
     fi
     log notice "unparked '$_c' — its cooldown expired, it may compete again"
+}
+
+# Wait inside one run (the fast re-check). The seam GA_LADDER_SLEEP lets a test move a simulated clock.
+wait_s() {
+    if [ -n "${GA_LADDER_SLEEP:-}" ]; then $GA_LADDER_SLEEP "$1"
+    elif [ "$PINNED" = 0 ]; then sleep "$1"; fi
+    if [ "$PINNED" = 1 ]; then NOW=$((NOW + $1)); else NOW=$(date -u +%s); fi
+}
+
+# The rung seen active at the end of the last tick, when it was a wired profile whose carrier is gone NOW.
+# Positive evidence only (interface known and carrier file reads 0): anything unreadable is "not lost".
+carrier_lost_rung() {
+    _cs=$(cat "$HIST_DIR/active" 2>/dev/null)
+    [ -n "$_cs" ] && [ "$_cs" != none ] || return 0
+    [ "$(profile_type "$_cs")" = 802-3-ethernet ] || return 0
+    _ci2=$($NMCLI -t -f connection.interface-name connection show "$_cs" 2>/dev/null | cut -d: -f2-)
+    [ -n "$_ci2" ] && [ "$(cat "$SYS_NET/$_ci2/carrier" 2>/dev/null)" = 0 ] && echo "$_cs"
+    return 0
+}
+
+# Wired carrier came back (0 -> 1): what we knew about the Ethernet profiles while the cable was away is stale.
+carrier_edges() {
+    _cc=$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null); case "$_cc" in 0|1) ;; *) return 0 ;; esac
+    _cp=$(cat "$CARRIER_REC" 2>/dev/null)
+    mkdir -p "$(dirname "$CARRIER_REC")" 2>/dev/null; echo "$_cc" > "$CARRIER_REC" 2>/dev/null
+    [ "$_cp" = 0 ] && [ "$_cc" = 1 ] || return 0
+    _clr=$(cat "$CARRIER_REL" 2>/dev/null); case "$_clr" in ''|*[!0-9]*) _clr=0 ;; esac
+    if [ $((NOW - _clr)) -lt "$CARRIER_GAP_S" ]; then
+        log notice "$ETH_IF carrier is back, but the last early release was $((NOW - _clr))s ago (min ${CARRIER_GAP_S}s) - the scores stay"
+        return 0
+    fi
+    echo "$NOW" > "$CARRIER_REL" 2>/dev/null
+    $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null | while IFS=: read -r _n _t _a; do
+        [ "$_t" = 802-3-ethernet ] || continue
+        rm -f "$(score_file "$_n")" "$TRIED_DIR/$_n"
+        [ -f "$PARK_DIR/$_n" ] && echo "$NOW" > "$PARK_DIR/$_n"
+        log notice "$ETH_IF carrier is back - the old score, the tried-bar and the park cooldown of '$_n' are dropped, it competes again now"
+    done
+    rm -f "$UNSCORED_REC"
 }
 
 # A reboot is a fresh start: let every rung try before we judge any of them.
@@ -1082,8 +1150,16 @@ mesh_after_switch() {
 
 main() {
     observe_start
-    main_body "$@"
-    _rc=$?
+    _pass=0
+    while :; do
+        RECHECK_WANTED=0
+        main_body "$@"
+        _rc=$?
+        [ "$RECHECK" = 1 ] && [ "$RECHECK_WANTED" = 1 ] && [ "$_pass" -lt "$RECHECK_MAX" ] || break
+        _pass=$((_pass + 1))
+        log notice "uplink not full - checking again in ${RECHECK_S}s instead of waiting for the next tick ($_pass/$RECHECK_MAX)"
+        wait_s "$RECHECK_S"
+    done
     mesh_after_switch
     observe_end
     return "$_rc"
@@ -1092,6 +1168,7 @@ main() {
 main_body() {
     unpark_all_on_boot
     park_restore_orphans
+    carrier_edges
     _ACTIVE_NOW=$(active_connection)
     # A switch recorded by an EARLIER tick is verified on this one (built-in modem
     # boards; see the full branch below). Taken before release_expired, which may
@@ -1176,6 +1253,13 @@ main_body() {
     _strikes=$((_strikes + 1))
     echo "$_strikes" > "$STATE"
     log warning "uplink '${_active:-none}' reports '$_verdict' (strike $_strikes/$FAIL_THRESHOLD)"
+    if [ -z "$_active" ] && [ "$_strikes" -lt "$FAIL_THRESHOLD" ]; then
+        _cl=$(carrier_lost_rung)
+        if [ -n "$_cl" ]; then
+            log warning "carrier of '$_cl' is gone and no default route is left - not waiting for $FAIL_THRESHOLD checks"
+            _strikes=$FAIL_THRESHOLD; echo "$_strikes" > "$STATE"
+        fi
+    fi
     write_status "${_active:-none}" "$_verdict" "$_strikes"
 
     check_switch "$_verdict"; _csrc=$?
@@ -1193,7 +1277,7 @@ main_body() {
         return 0
     fi
 
-    [ "$_strikes" -ge "$FAIL_THRESHOLD" ] || return 0
+    [ "$_strikes" -ge "$FAIL_THRESHOLD" ] || { RECHECK_WANTED=1; return 0; }
     pick_spare "$_active"
     if [ -z "$SPARE" ]; then
         LAST_RUNG=true; SEARCHING=true

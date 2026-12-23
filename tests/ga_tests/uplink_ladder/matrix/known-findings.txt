@@ -202,3 +202,10 @@ ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|all-dead-heal|P=eth|
 ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|router-dead-heal|P=eth|120t  I7a  F-F
 ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|all-dead-heal|P=eth|120t  I7a  F-F
 ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|router-dead-heal|P=eth|120t  I7a  F-F
+
+# Odoo #2373: the same dsgw scenarios with the fast re-check ON (the device default) show the same pre-existing F-C (the modem is probed like any
+# path); the re-check changes none of it. They stay listed so that I7a/I7b are not silently accepted anywhere else.
+dsgw:spare=full|prim@30=dead,prim@90=full|ga_ladder_recheck1|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead,prim@90=full|ga_ladder_recheck1|180t  I7b  F-C
+dsgw:spare=full|prim@30=nocarrier,prim@60=full|ga_ladder_recheck1|180t  I7a  F-C
+dsgw:spare=full|prim@30=nocarrier,prim@60=full|ga_ladder_recheck1|180t  I7b  F-C

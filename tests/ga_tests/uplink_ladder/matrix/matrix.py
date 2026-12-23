@@ -153,6 +153,10 @@ class World:
             "GA_LADDER_STATUS": f"{self.W}/run/status.json", "GA_LADDER_SYS_NET": f"{self.W}/sys",
             "GA_UPLINK_HIST_DIR": f"{self.W}/persist/ga-uplink.d",
             "GA_UPLINK_STRIKE_GAP_S": "0", "GA_LADDER_RESCAN_WAIT_S": "0", "GA_LADDER_NOW": str(now),
+            # The tick matrix judges the per-tick strike logic: one strike per 120 s run (the behaviour its known findings and
+            # mutant scenarios were established on). The device default (fast re-check inside a run, Odoo #2373) is covered by
+            # the scenarios that set GA_LADDER_RECHECK=1, by the healthy-device golden run both ways, and by matrix/timing.py.
+            "GA_LADDER_RECHECK": "0",
         })
         if self.b["modem"]: e["GA_BUILTIN_MODEM"] = "1"
         # The board's wired interface comes from ga-board.conf (GA_ETH_IFACE; end0 on the DSGW), as on a device. Before
@@ -542,6 +546,18 @@ CI_SET = [
 ]
 
 
+# Odoo #2373: the device default (fast re-check ON) over the same behaviours: every invariant must hold, no known finding listed for them
+_RC1 = {"GA_LADDER_RECHECK": "1"}
+CI_SET += [
+    S_("ihost", {"spare": "full"}, [(30, "prim", "dead"), (90, "prim", "full")], env=_RC1),                 # Wi-Fi dies, dongle carries, Wi-Fi heals and returns
+    S_("dsgw", {"spare": "full"}, [(30, "prim", "dead"), (90, "prim", "full")], env=_RC1),                  # Ethernet dies, modem carries, Ethernet heals and returns
+    S_("dsgw", {"prim": "dead", "spare": "lim3"}, env=_RC1),                                                # #2358 on the device default
+    S_("ihost", {"prim": "nodhcp", "spare": "full"}, env=_RC1),
+    S_("ihost3", {"eth": "dead", "prim": "dead", "spare": "full"}, env=_RC1),                               # F-D class: router dead, dongle works
+    S_("dsgw", {"spare": "full"}, [(30, "prim", "nocarrier"), (60, "prim", "full")], env=_RC1),             # cable pulled and replugged
+]
+
+
 def _cls(lay, variant, seq):
     for s_ in class_matrix():
         if s_["board"] == lay and s_["variant"] == variant and s_["seq"] == seq: return s_
@@ -585,9 +601,9 @@ def run_one(args):
 
 
 
-def healthy_digest(ladder, board, shell="sh", ticks=14, ethif_fix=0):
+def healthy_digest(ladder, board, shell="sh", ticks=14, ethif_fix=0, env_extra=None):
     """every nmcli call, log line and probe call of a healthy device (all rungs full), one block per tick - the I3 comparison text"""
-    w = run_scenario(ladder, board, {}, (), (), ticks, 1, ethif_fix, shell)
+    w = run_scenario(ladder, board, {}, (), (), ticks, 1, ethif_fix, shell, env_extra=env_extra)
     try:
         out = []
         for rec in w.trace:
@@ -772,7 +788,11 @@ def golden_check(ladder, shell, rep, golden_dir, write=False):
             open(gp, "w").write(d); print("wrote", gp); continue
         g = open(gp).read() if os.path.exists(gp) else None
         if g is None: rep.bad(f"I3 healthy {b}: golden file missing", gp)
-        elif g == d: rep.ok(f"I3 healthy {b} (all rungs full, {d.count(chr(10))} lines of nmcli calls + log lines + probes): identical to release/1.6.2")
+        elif g == d:
+            rep.ok(f"I3 healthy {b} (all rungs full, {d.count(chr(10))} lines of nmcli calls + log lines + probes): identical to release/1.6.2")
+            d2 = healthy_digest(ladder, b, shell, env_extra={"GA_LADDER_RECHECK": "1"})
+            if d2 == g: rep.ok(f"I3 healthy {b} with the fast re-check ON (the device default): identical - a healthy device costs nothing extra")
+            else: rep.bad(f"I3 healthy {b} with the fast re-check on differs from release/1.6.2", "the re-check must not touch a healthy tick")
         else:
             import difflib
             df = list(difflib.unified_diff(g.splitlines(), d.splitlines(), "release/1.6.2", "head", lineterm="", n=0))
@@ -831,11 +851,21 @@ def mutant_check(ladder, shell, jobs, rep):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def timing_check(ladder, shell, jobs, rep):
+    """Odoo #2373: seconds, not ticks - the timing scenarios of matrix/timing.py (fast re-check, carrier loss, stale scores)"""
+    sys.path.insert(0, HERE)
+    import timing
+    for i, text, ok, detail in timing.scenarios(ladder, shell, jobs):
+        if ok: rep.ok(f"{i}: {text}"); print(f"        {detail}")
+        else: rep.bad(f"{i}: {text}", detail)
+    timing.timing_mutants(ladder, shell, jobs, rep)
+
+
 def main():
     import shlex, fnmatch
     ap = argparse.ArgumentParser()
     ap.add_argument("--ladder", required=True)
-    ap.add_argument("--mode", choices=("ci", "full", "mutants", "digest", "write-golden", "rejudge"), default="ci")
+    ap.add_argument("--mode", choices=("ci", "full", "mutants", "timing", "digest", "write-golden", "rejudge"), default="ci")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     ap.add_argument("--shell", default="sh")
     ap.add_argument("--out", default="")
@@ -881,6 +911,8 @@ def main():
         if a.json: json.dump(res, open(a.json, "w"))
     if a.mode == "mutants" or (a.mode == "ci" and not a.only):
         mutant_check(a.ladder, shell, a.jobs, rep)
+    if a.mode in ("timing", "ci", "full") and not a.only:
+        timing_check(a.ladder, shell, a.jobs, rep)
     print(f"\nResults: {rep.p} passed, {rep.f} failed  ({time.time() - t0:.0f}s)")
     sys.exit(min(rep.f, 125))
 

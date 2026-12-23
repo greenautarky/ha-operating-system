@@ -1,0 +1,4 @@
+#!/bin/sh
+# sleep stand-in of the timing scenarios: advances the simulated clock, applies the world events that fall due
+# meanwhile (incl. the NetworkManager dispatcher a wired carrier loss runs) and samples the default route.
+exec python3 "$SIM_TIMING_PY" --hook-sleep "$SIM_W" "${1:-0}"

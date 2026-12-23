@@ -1,0 +1,29 @@
+#!/bin/sh
+# NetworkManager dispatcher: run the uplink ladder NOW when the wired link loses its carrier (Odoo #2373).
+#
+# The ladder is a 120 s timer, so a pulled cable was noticed up to 2 min late, the mesh nudge that follows
+# every switch started that late too, and a device with no second route waited for the strike threshold.
+# NetworkManager takes the wired connection down the moment the carrier goes, and calls us with
+# `<interface> down`. We start ONE run of the existing unit; every decision stays in ga-uplink-ladder.
+#
+# Fires only for the board's wired interface (GA_ETH_IFACE of ga-board.conf; eth0 where it is absent) and only
+# when the carrier is really 0: our own `nmcli connection down` (a park) leaves the carrier on and is ignored.
+# A debounce keeps a loose plug from queueing a start every second (systemd rate-limits a unit at 5 starts / 10 s).
+# POSIX sh; every path is overridable so the decision runs host-side (tests/ga_tests/uplink_ladder).
+set -u
+IFACE="${1:-}"; ACTION="${2:-}"
+[ "$ACTION" = down ] && [ -n "$IFACE" ] || exit 0
+GA_BOARD_CONF="${GA_BOARD_CONF:-/usr/share/ga-board.conf}"
+# shellcheck disable=SC1090
+[ -r "$GA_BOARD_CONF" ] && . "$GA_BOARD_CONF"
+[ "$IFACE" = "${GA_UPLINK_ETH_IF:-${GA_ETH_IFACE:-eth0}}" ] || exit 0
+[ "$(cat "${GA_LADDER_SYS_NET:-/sys/class/net}/$IFACE/carrier" 2>/dev/null)" = 0 ] || exit 0
+STAMP="${GA_LADDER_TRIGGER_STAMP:-/run/ga-uplink-ladder.carrier-trigger}"
+DEBOUNCE_S="${GA_LADDER_TRIGGER_DEBOUNCE_S:-30}"
+NOW=$(date -u +%s); LAST=$(cat "$STAMP" 2>/dev/null); case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
+[ $((NOW - LAST)) -ge "$DEBOUNCE_S" ] || exit 0
+echo "$NOW" > "$STAMP" 2>/dev/null
+# a moment for NetworkManager to move the default route on its own before the ladder looks
+sleep "${GA_LADDER_TRIGGER_DELAY_S:-3}"
+logger -t ga-uplink-ladder -p daemon.notice "carrier of $IFACE lost - starting the ladder now" 2>/dev/null || true
+exec ${GA_SYSTEMCTL:-systemctl} start --no-block ga-uplink-ladder.service
