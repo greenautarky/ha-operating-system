@@ -185,16 +185,16 @@ ga_gate_auto_check() {
 					echo "  - bundle_sha256 mismatch: evidence says ${bsha}, the bundle being rolled is ${want_b}"; bad=1
 				fi ;;
 			auto_gate)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - auto_gate is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - auto_gate is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - auto_gate does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
 			resident_pin_reset_ui)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - resident_pin_reset_ui is '$v' (want 'PASS <date> ... sha256=<image sha>'; FAIL or SKIP does not release)"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - resident_pin_reset_ui is '$v' (want 'PASS <date> ... sha256=<image sha>'; FAIL or SKIP does not release)"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - resident_pin_reset_ui does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
 			onboarding)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - onboarding is '$v' (want 'PASS <date> ... sha256=<image sha>' from run-onboarding-gate.sh; FAIL or SKIP does not release)"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - onboarding is '$v' (want 'PASS <date> ... sha256=<image sha>' from run-onboarding-gate.sh; FAIL or SKIP does not release)"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - onboarding does not name sha256=${isha:-<no image sha>} (the browser walk passed for another image, or names none)"; bad=1; fi ;;
 			soak_k7)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_k7 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_k7 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
 				elif [ -z "$bsha" ] || [[ " $v " != *" bundle_sha256=$bsha "* ]]; then echo "  - soak_k7 does not name bundle_sha256=${bsha:-<none recorded>} (it soaked another bundle, or names none)"; bad=1; fi ;;
 		esac
 	done
@@ -211,14 +211,14 @@ ga_gate_dsgw_check() {
 		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (DSGW-210 release: bench fresh-flash gate + DUT3 soak)"; bad=1; continue; fi
 		case "$k" in
 			dsgw_fresh_flash)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - dsgw_fresh_flash is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - dsgw_fresh_flash is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - dsgw_fresh_flash does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
 			dsgw_fresh_flash_last_step)
 				[ "$v" = "$GA_GATE_DSGW_LAST_STEP" ] || { echo "  - dsgw fresh-flash gate stopped at stage '$v', not $GA_GATE_DSGW_LAST_STEP (no verdict was reached)"; bad=1; } ;;
 			bundle_sha256)
 				if [[ "$v" =~ ^[0-9a-f]{64}$ ]]; then bsha="$v"; else echo "  - bundle_sha256 is '$v' (want 64 lowercase hex)"; bad=1; fi ;;
 			soak_dut3)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_dut3 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_dut3 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
 				elif [ -z "$bsha" ] || [[ " $v " != *" bundle_sha256=$bsha "* ]]; then echo "  - soak_dut3 does not name bundle_sha256=${bsha:-<none recorded>} (it soaked another bundle, or names none)"; bad=1; fi ;;
 		esac
 	done
@@ -269,9 +269,9 @@ ga_release_gate_check() {
 			k31_reflash_last_step)
 				[ "$v" = "11" ] || { echo "  - k31 run stopped at step '$v', not 11 (no verdict was reached)"; bad=1; } ;;
 			onboarding)
-				printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE" || { echo "  - onboarding is '$v' (want 'PASS <date> ...')"; bad=1; } ;;
+				grep <<<"$v" -Eq "$GA_GATE_PASSED_RE" || { echo "  - onboarding is '$v' (want 'PASS <date> ...')"; bad=1; } ;;
 			ui_hand_test_thomas|signoff_ahmad|signoff_ramin)
-				printf '%s' "$v" | grep -Eq "$GA_GATE_SIGNED_RE" || { echo "  - $k is '$v' (want 'SIGNED <date> by <name>') - not signed"; bad=1; } ;;
+				grep <<<"$v" -Eq "$GA_GATE_SIGNED_RE" || { echo "  - $k is '$v' (want 'SIGNED <date> by <name>') - not signed"; bad=1; } ;;
 		esac
 	done
 	# DSGW-210: its own machine keys, and nothing of the iHost path below.
@@ -287,7 +287,7 @@ ga_release_gate_check() {
 			rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
 			if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
 			if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')"; bad=1; continue; fi
-			printf '%s' "$v" | grep -Eq "$GA_GATE_PASS_POINTER_RE" || { echo "  - $k is '$v' (want 'PASS <evidence pointer>')"; bad=1; }
+			grep <<<"$v" -Eq "$GA_GATE_PASS_POINTER_RE" || { echo "  - $k is '$v' (want 'PASS <evidence pointer>')"; bad=1; }
 		done
 	fi
 	# Weekly sprint (KB #381): automated K31 gate + K7 soak, each bound to its sha.

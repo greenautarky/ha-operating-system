@@ -62,7 +62,7 @@ if run_release "$T/pass" "$MAJ.$MIN.1.7" 2025.2.0; then
   [ "$got" = "1.7" ] && ok "must-pass/bump: the +VERSION_SUFFIX line of patch 0101 now says 1.7" || bad "must-pass/bump: patch line says '$got'"
   [ "$meta" = "$MAJ.$MIN.1.7" ] && ok "must-pass/bump: the patched meta reads $meta (what the build sees)" || bad "must-pass/bump: patched meta reads '$meta', want $MAJ.$MIN.1.7"
   grep -q "\"ihost\": \"$MAJ.$MIN.1.7\"" "$T/pass/hv/stable.json" && ok "must-pass/bump: stable.json hassos.ihost = $MAJ.$MIN.1.7" || bad "must-pass/bump: stable.json not updated"
-  git -C "$T/pass/os" show --stat --format=%s HEAD | grep -q "patches-haos/0101" && ok "must-pass/bump: the committed file is the meta patch" || bad "must-pass/bump: commit does not contain the patch"
+  grep <<<"$(git -C "$T/pass/os" show --stat --format=%s HEAD)" -q "patches-haos/0101" && ok "must-pass/bump: the committed file is the meta patch" || bad "must-pass/bump: commit does not contain the patch"
 else
   bad "must-pass/bump: release.sh exited non-zero: $(tail -3 "$T/pass/out.log" | tr '\n' ' ')"
 fi

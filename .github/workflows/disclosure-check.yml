@@ -251,7 +251,7 @@ jobs:
           # step fails the job whatever runs after it, so an override in a
           # separate step would look like a control and be decoration - the exact
           # class of defect this repo spent 2026-07-30 removing.
-          if printf '%s' "${PR_BODY:-}" | grep -q 'DISCLOSURE-REVIEWED'; then
+          if grep <<<"${PR_BODY:-}" -q 'DISCLOSURE-REVIEWED'; then
             echo "::warning::Overridden by DISCLOSURE-REVIEWED in the PR body:"
             printf '%s' "$PR_BODY" | grep -A3 'DISCLOSURE-REVIEWED'
             exit 0

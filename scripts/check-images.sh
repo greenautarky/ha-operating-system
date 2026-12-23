@@ -177,7 +177,7 @@ check_image() {
         # switched to private.)
         local token_resp token
         token_resp=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" 2>/dev/null || true)
-        if echo "$token_resp" | grep -qE '"code"[[:space:]]*:[[:space:]]*"(UNAUTHORIZED|DENIED|FORBIDDEN)"'; then
+        if grep <<<"$token_resp" -qE '"code"[[:space:]]*:[[:space:]]*"(UNAUTHORIZED|DENIED|FORBIDDEN)"'; then
             printf "${YELLOW}AUTH${NC}  %s (private — not authenticated, existence UNVERIFIED)\n" "$full"
             auth_count=$((auth_count + 1))
             return 1

@@ -50,7 +50,7 @@ wait_for_device() {
   local start=$(date +%s)
   echo -n "  Waiting for device"
   while true; do
-    if $SSH_CMD 'echo ok' 2>/dev/null | grep -q ok; then
+    if grep <<<"$($SSH_CMD 'echo ok' 2>/dev/null)" -q ok; then
       echo " UP ($(( $(date +%s) - start ))s)"
       return 0
     fi

@@ -97,7 +97,7 @@ cert_records() {
     fi
     subj="$(openssl x509 -in "$cert" -noout -subject 2>/dev/null | sed 's/^subject=*//')"
     end="$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')"
-    if openssl x509 -in "$cert" -noout -text 2>/dev/null | grep -q 'CA:TRUE'; then ca=yes; else ca=no; fi
+    if grep <<<"$(openssl x509 -in "$cert" -noout -text 2>/dev/null)" -q 'CA:TRUE'; then ca=yes; else ca=no; fi
     printf '%s\t%s\t%s\t%s\n' "$fp" "$subj" "$end" "$ca"
   done
   rm -rf "$dir"
@@ -255,7 +255,7 @@ grep -rq 'function add_legacy_ca_if_enabled' "$BR_SCRIPTS" 2>/dev/null && _resid
 # fallback for signing material.
 _sign_code="$(grep -hv '^[[:space:]]*#' "${BR_SCRIPTS}/rauc.sh" "${BR_SCRIPTS}/hdd-image.sh" 2>/dev/null)"
 for _pat in 'ga_is_prod' 'GA_ENV' 'dev-ca' 'dev-signing' 'dev-cert\.pem' 'dev-key\.pem' '/build/key\.pem' '/build/cert\.pem' 'generate-signing-key'; do
-  printf '%s\n' "$_sign_code" | grep -qE -- "$_pat" && _residue+="signing-code:'${_pat//\\/}' "
+  grep <<<"$_sign_code" -qE -- "$_pat" && _residue+="signing-code:'${_pat//\\/}' "
 done
 if [[ -z "$_residue" ]]; then
   _ok "KEYRING-06: retired signing paths fully removed (no CA bridge, no dev key selector, no checkout fallback)"

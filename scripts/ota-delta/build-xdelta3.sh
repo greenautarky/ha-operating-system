@@ -62,7 +62,7 @@ chown -R "$HOST_UID" /work
 IN
 docker run --rm -e SRC_URL="$SRC_URL" -e SRC_SHA256="$SRC_SHA256" -e SNAPSHOT="$SNAPSHOT" -e DEB_ARCH="$DEB_ARCH" -e TRIPLET="$TRIPLET" -e LONG="$LONG" \
   -e HOST_UID="$(id -u):$(id -g)" -v "$WORK:/work" "$IMG" bash /work/build.sh
-file "$WORK/xdelta3" | grep -q "$FILE_RE" || { echo "result is not a static $ARCH executable: $(file -b "$WORK/xdelta3")" >&2; exit 1; }
+grep <<<"$(file "$WORK/xdelta3")" -q "$FILE_RE" || { echo "result is not a static $ARCH executable: $(file -b "$WORK/xdelta3")" >&2; exit 1; }
 [ "$(od -An -tx1 -j18 -N2 "$WORK/xdelta3" | tr -d ' ')" = "$MACHINE" ] || { echo "result has the wrong ELF machine (want $MACHINE)" >&2; exit 1; }
 cp "$WORK/xdelta3" "$OUT"
 echo "built $OUT ($ARCH) sha256 $(sha256sum "$OUT" | cut -d' ' -f1)"
