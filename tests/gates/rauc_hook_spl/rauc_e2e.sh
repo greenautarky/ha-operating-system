@@ -12,7 +12,7 @@
 #     FAIL, RAUC reports the hook's reason ("NOT verified ... do NOT reboot"), exit 14
 # Sandbox: throwaway CA + signing key, raw slot FILES, bootloader=noop, `rauc service`
 # on a private D-Bus session bus, compatible haos-dsgw210 (no vccio5 pin). The disk is a
-# file-backed GPT image given to the SERVICE as GA_SPL_DEVICE_ROOT.
+# file-backed GPT image given to the SERVICE through findfs/lsblk shims in its PATH (the hook has no test overrides).
 # Needs root (loop + dm-verity mounts): root or passwordless sudo; RAUC=<path> to override.
 # -----------------------------------------------------------------------------
 set -uo pipefail

@@ -310,9 +310,7 @@ unverifiable write keep it. `ga-bootloader-guard` reads it:
 * the marker cannot be written (read-only or missing data partition): said loudly in the
   install log, the update goes on, and the guard is not armed for that write.
 
-**Not covered:** the hardware watchdog, a power loss, `ga-storage-watchdog` withholding its
-`WATCHDOG=1` ping, a reboot by an operator or a fleet job, and any reboot path that does not
-ask `ga-bootloader-guard`. The marker is advice to our own scripts, not a lock.
+**Scope of the guard.** Reboots that do not ask `ga-bootloader-guard` are not held; every reboot call of ours in the rootfs overlay must ask it or be on the short, reasoned list of `scripts/check-reboot-paths.sh` (gate `tests/gates/reboot_paths`), and a later component that reboots the device must ask it too. The marker is advice to our own scripts, not a lock. The hold has no automatic upper bound (owner decision 2026-12-23): a held device keeps running and keeps controlling locally, and it is released by a verified write or by a restart from outside. The guard and the lockout exist only once this system runs: the first update onto it is still carried out by the installer and watchdogs of the system that is running then.
 
 **What today's write does to the rest of the disk.** GPT: the header (LBA 1), the
 entries (LBA 2-33) and the backup table are outside the range, so they are not
@@ -322,7 +320,8 @@ bootloader keeps no environment on the disk (`CONFIG_ENV_IS_NOWHERE`; RAUC's
 BOOT_ORDER lives in the `hassos-bootstate` partition). The DSGW-210 U-Boot is built
 with `CONFIG_ENV_IS_IN_MMC` (rock64 defaults: offset `0x3F8000`, size `0x8000`, inside the
 range; device index 1, not the eMMC at index 0 - read from the built `.config`, not yet
-checked on a device); no script or hook in this tree calls `saveenv`, so that area is
+checked on a device; the built config sets both `CONFIG_ENV_IS_NOWHERE` and `CONFIG_ENV_IS_IN_MMC`, and
+which location U-Boot uses is not established here); no script or hook in this tree calls `saveenv`, so that area is
 zero fill in `spl.img`. If a device ever did save an environment there, the comparison
 reports a difference and the area is rewritten with zeros exactly as before; the skip
 never preserves it.
@@ -369,6 +368,11 @@ rebuilt nothing). Two mechanisms close that:
   changed" (review it, update the constant in a reviewed commit). A bootloader change cannot
   ship unnoticed, and each such change is a write on every device.
 
+**The finished artifacts.** `scripts/check-bootloader-shipped.sh` runs in every bake after the bundle and the image
+are named: the bundle manifest's `[image.spl]` sha256, `spl.img` inside the bundle and bytes [32 KiB, 16 MiB) of the
+disk image must equal one pinned sha256 of `spl.img` per board (`<board dir>/spl-img.sha256`); a missing bundle, image
+or constant fails the bake. It sees what the checks on `u-boot-rockchip.bin` cannot: the bundle and the image as shipped.
+
 **The first OTA after this change.** iHost: the build reproduces the bootloader of the released
 1.6.x bundles byte for byte (`buildroot-ihost/external.mk` pins the banner epoch 1794511883
 and, with `buildroot-external/uboot-fit-epoch/mkimage`, the FIT timestamp 1794511887: the released
@@ -380,10 +384,10 @@ Devices on an older iHost bootloader write once. DSGW-210: its own fixed value; 
 released or dev bootloader writes once (the FIT timestamp of that build was the wall clock, a few
 seconds off the banner). That write is expected, not a fault; the equality is not faked.
 
-**Checks.** `tests/gates/rauc_hook_spl` (CI: file-backed GPT, MBR and hybrid disks, busybox
+**Checks.** `tests/gates/bootloader_shipped` (the finished bundle and image), `tests/gates/reboot_paths` (every reboot call asks the guard), `tests/gates/rauc_hook_spl` (CI: file-backed GPT, MBR and hybrid disks, busybox
 and GNU tools, loop devices; every case watches the writes, not the result; the order write,
-sync, drop_caches, direct read-back is read from one log; 27 mutations of the hook, run in
-parallel), its real-RAUC `rauc_e2e.sh`, `tests/gates/bootloader_guard` and the OTAR-D16..D18
+sync, drop_caches, direct read-back is read from one log; 30 mutations of the hook, run in
+parallel, fail-fast), its real-RAUC `rauc_e2e.sh`, `tests/gates/bootloader_guard` and the OTAR-D16..D18
 and MWD-90..93 cases (the guard), `tests/gates/uboot_reproducible` (static: the pin is a
 literal constant) and `tests/gates/uboot_outcome` (the hash check and the U-Boot stamp, with
 a stale tree as a must-fail fixture). The byte comparison of two real builds needs a toolchain

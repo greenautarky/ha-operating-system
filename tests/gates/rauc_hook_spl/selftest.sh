@@ -128,7 +128,11 @@ for GA_T_M in $GA_T_MODE; do case "$GA_T_M" in
   no-direct)   case " $* " in *" iflag=direct "*) [ $r = 1 ] && { echo "dd: iflag=direct: Invalid argument" >&2; exit 1; } ;; esac ;;
   no-odirect)  [ $p = 1 ] && { echo "dd: failed to open: Invalid argument" >&2; exit 1; } ;;
 esac; done
-exec $GA_T_DD "$@"
+# the real dd runs as a child so that its exit status is in the log (the line after the call): a refused
+# O_DIRECT read ("Invalid argument") shows as a non-zero status, a read that was never tried as no line
+$GA_T_DD "$@"; rc=$?
+echo "dd-status rc=$rc" >> "$GA_T_LOG"
+exit $rc
 EOS
 chmod +x "$T/shim/dd"
 # the shell side of every run: functions stand in for the commands a device has and a test host
@@ -138,6 +142,7 @@ dd() { "$GA_T_SHIM" "$@"; }
 sync() { echo "sync" >> "$GA_T_LOG"; "$GA_T_REALSYNC"; }
 findfs() { echo /dev/null; }
 lsblk() { echo "$GA_T_DISKREL"; }
+cmp() { [ -z "$GA_T_CMP2" ] || return 2; command cmp "$@"; }
 ga_t_drop() { [ -z "$GA_T_DROPFAIL" ] || return 1; echo "drop_caches" >> "$GA_T_LOG"; }
 set -- slot-install
 . "$GA_T_HOOK"
@@ -145,7 +150,9 @@ EOS
 
 pass=0; fail=0; skipped=0; NOTRUN=0
 ok()  { pass=$((pass+1)); echo "  ok    $*"; }
-bad() { fail=$((fail+1)); echo "  FAIL  $*"; }
+# GA_FF is set only in a mutation child: the first red expectation proves the mutant caught and ends that run
+# (fail-fast); the line names the expectation, so "caught by the intended check" can be read, not assumed
+bad() { fail=$((fail+1)); echo "  FAIL  $*"; [[ -z "${GA_FF:-}" ]] || { echo "ok mutation ${MUT_LABEL[$GA_FF_I]}: caught by: $(tr "\n" " " <<<"$*" | cut -c1-150)" >&4; exit 0; }; }
 
 # --- fixtures ---------------------------------------------------------------
 SZ=2097152        # spl.img stand-in (the real one is 16 MiB; the full size runs in the loop section)
@@ -180,7 +187,7 @@ run() {
   M0="$(fx mtime "$d" 2> /dev/null)"
   OUT="$(env PATH="$ppath" RAUC_SLOT_CLASS=spl RAUC_IMAGE_NAME="$img" GA_T_DISK="$DISKP" GA_T_DISKREL="..$d" \
          GA_T_LOG="$T/dd.log" GA_T_MODE="$mode" GA_T_DD="$dd" GA_T_STATE="$T/once" GA_T_PARTIAL=2000 \
-         GA_T_CORRUPT_AT=$(( 1024 * 1024 + 7 )) GA_T_MARKER="$MARK" GA_T_DROPFAIL="" GA_T_REALSYNC="$REAL_SYNC" \
+         GA_T_CORRUPT_AT=$(( 1024 * 1024 + 7 )) GA_T_MARKER="$MARK" GA_T_DROPFAIL="" GA_T_CMP2="" GA_T_REALSYNC="$REAL_SYNC" \
          GA_T_SHIM="$T/shim/dd" GA_T_HOOK="$T/hook" "$@" $sh -c "$(cat "$T/wrap.sh")" 2>&1)"; RC=$?
   M1="$(fx mtime "$d" 2> /dev/null)"
   LOGW="$(grep " of=$DISKP " "$T/dd.log" | grep -vc " count=0\( \|$\)" || true)"
@@ -205,7 +212,7 @@ want_failed() {  # <label> <writes>: rc 14, the reason is the LAST stderr line a
 }
 log_line() { grep -n "$1" "$T/dd.log" | head -n "${2:-1}" | tail -n 1 | cut -d: -f1; }  # first (or Nth) match's line number
 no_marker() { [[ ! -e "$MARK" && ! -e "$MARK.new" ]]; }
-marker_ok() { [[ -f "$MARK" && "$(sed -n 's/^boot_id=//p' "$MARK")" = "$(cat /proc/sys/kernel/random/boot_id)" && "$(sed -n 's/^since=//p' "$MARK")" =~ ^[0-9]+$ ]]; }
+marker_ok() { local since; since="$(sed -n 's/^since=//p' "$MARK")"; [[ -f "$MARK" && "$(sed -n 's/^boot_id=//p' "$MARK")" = "$(cat /proc/sys/kernel/random/boot_id)" && "$since" =~ ^[0-9]+$ && "$since" -gt 1700000000 && "$since" -le $(( $(date +%s) + 5 )) ]]; }
 
 cases() {  # <profile> -> 0 when every expectation holds (used by the mutations, too)
   local P="$1" f0=$fail d img sum lab n lw lsync ldrop lread nrd nbad wcalls
@@ -292,6 +299,10 @@ cases() {  # <profile> -> 0 when every expectation holds (used by the mutations,
   run "$P" "$d" "$img" no-direct GA_T_DROPFAIL=1
   [[ $RC -eq 0 && $LOGW -ge 1 && "$OUT" == *"cannot be compared"* && "$OUT" == *"UNVERIFIED"* ]] && ok "[$P] GPT no uncached read at all -> equal disk written anyway (never skipped), UNVERIFIED announced" \
     || bad "[$P] no uncached read: rc=$RC writes=$LOGW out: ${OUT: -200}"
+  # cmp itself in trouble (exit 2: an image file that cannot be opened is the real-world cause): never "equal"
+  mkdisk gpt "$d" "$img"; rm -f "$MARK"
+  run "$P" "$d" "$img" none GA_T_CMP2=1
+  [[ "$OUT" != *"identical"* && $RC -eq 14 && $LOGW -ge 1 ]] && ok "[$P] cmp exits 2 (cannot read the image) on an EQUAL disk -> never 'identical': written, never verified, exit 14" || bad "[$P] cmp trouble: rc=$RC writes=$LOGW out: ${OUT: -200}"
   # ... and a failing write is still a failure then (the dd error is not ignored)
   mkdisk gpt "$d" "$img"
   run "$P" "$d" "$img" "no-direct fail-write" GA_T_DROPFAIL=1
@@ -373,7 +384,7 @@ loop_cases() {
     local ld="$1" mode="$2"
     : > "$T/dd.log"; rm -f "$T/once" "$MARK"; w0="$(wsect)"
     OUT="$(sudo -n env PATH="$ppath" RAUC_SLOT_CLASS=spl RAUC_IMAGE_NAME="$img" GA_T_DISK="$ld" GA_T_DISKREL="${ld#/dev/}" \
-           GA_T_LOG="$T/dd.log" GA_T_MODE="$mode" GA_T_DD="$dd" GA_T_STATE="$T/once" GA_T_MARKER="$MARK" GA_T_DROPFAIL="" \
+           GA_T_LOG="$T/dd.log" GA_T_MODE="$mode" GA_T_DD="$dd" GA_T_STATE="$T/once" GA_T_MARKER="$MARK" GA_T_DROPFAIL="" GA_T_CMP2="" \
            GA_T_REALSYNC="$REAL_SYNC" GA_T_SHIM="$T/shim/dd" GA_T_HOOK="$T/hook" $sh -c "$(cat "$T/wrap.sh")" 2>&1)"; RC=$?
     w1="$(wsect)"; LOGW="$(grep " of=$ld " "$T/dd.log" | grep -vc " count=0\( \|$\)" || true)"; LASTLINE="$(tail -n 1 <<< "$OUT")"
   }
@@ -392,6 +403,8 @@ loop_cases() {
   lrun "$dev" none
   nbad="$(grep " if=$dev " "$T/dd.log" | grep -vc "bs=32768" || true)"
   ndir="$(grep " if=$dev " "$T/dd.log" | grep -c "iflag=direct" || true)"
+  dst="$(awk -v d=" if=$dev " 'index($0, d) && /iflag=direct/ { getline nx; sub(/^dd-status /, "", nx); printf "%s ", nx }' "$T/dd.log")"
+  echo "  NOTE  [loop $P] reads of the loop device with iflag=direct: $ndir; their dd exit statuses: ${dst:-none}"
   [[ $RC -eq 0 && "$nbad" -eq 0 ]] && ok "[loop $P] odd image size on a block device: every read is a whole 32 KiB block (bs=32768, $ndir of them iflag=direct), rc=0" || bad "[loop $P] odd size: rc=$RC reads not bs=32768: $nbad; reads: $(grep " if=$dev " "$T/dd.log" | cut -c1-120 | head -4 | tr '\n' '|')"
   [[ "$ndir" -ge 2 ]] || echo "  NOTE  [loop $P] this host's loop device refused iflag=direct reads (fell back to drop_caches); the direct flag is asserted on the file-backed disks"
   img="$img0"
@@ -451,6 +464,11 @@ defmut end-short 'echo "32768 $(( _sr_sz - 32768 ))"' 'echo "32768 $(( _sr_sz - 
 defmut mbr-boot-code-short 'echo "0 440"' 'echo "0 439"'
 defmut mbr-sector1-skipped 'echo "512 $(( _sr_sz - 512 ))"' 'echo "512 $(( 1024 ))"'
 defmut first-range-only '            1) return 1 ;;' '            1) return 0 ;;'
+defmut cmp-trouble-is-equal '$(( $3 - _sc_a0 )) "$3"; then' '$(( $3 - _sc_a0 )) "$3" || [ "$?" -eq 2 ]; then'
+defmut marker-since-zero '"$(date +%s)" \
+        > /mnt/data' '0 \
+        > /mnt/data'
+defmut probe-writes 'oflag=direct conv=notrunc bs=32768 count=0 2> /dev/null; then' 'oflag=direct conv=notrunc bs=32768 2> /dev/null; then'
 defmut cmp-length-unbounded 'cmp -s -n "$4" - "$2"' 'cmp -s - "$2"'
 defmut cache-read 'dd if="$1" iflag=direct bs=32768 count=1 of=/dev/null 2> /dev/null; then
         GA_SPL_RD="iflag=direct"' 'dd if="$1" bs=32768 count=1 of=/dev/null 2> /dev/null; then
@@ -488,7 +506,7 @@ if s.count(a) < 1: sys.exit(1)
 open(sys.argv[2], "w").write(s.replace(a, b, 1))
 PY
   variant "$T/hook.m" "$T/hook" || { echo "FAIL mutation ${MUT_LABEL[$i]}: the test copy could not be derived"; return; }
-  fs=$fail; ps=$pass
+  fs=$fail; ps=$pass; GA_FF=1; GA_FF_I=$i; exec 4>&1
   cases "$MUTP" > /dev/null 2>&1; r=$((fail - fs))
   fail=$fs; pass=$ps
   if [[ $r -gt 0 ]]; then echo "ok mutation ${MUT_LABEL[$i]}: caught ($r expectation(s) went red)"; else echo "FAIL mutation ${MUT_LABEL[$i]} was NOT caught"; fi

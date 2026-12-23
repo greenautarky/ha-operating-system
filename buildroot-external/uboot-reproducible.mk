@@ -2,7 +2,8 @@
 #
 # Why: the RAUC hook (haos patch 0114) writes the one and only bootloader on a device only
 # when spl.img differs from the disk. Without a pinned epoch every clean U-Boot build differs
-# from the last one in 24 bytes (iHost) / 56 bytes (DSGW-210): the "U-Boot ... (Mon DD YYYY -
+# from the last one: 14 bytes (iHost) / 38 bytes (DSGW-210) between two clean builds of one tree, 24 / 56 between released
+# builds made at different times: the "U-Boot ... (Mon DD YYYY -
 # HH:MM:SS +0000)" banner (twice or three times), the FIT image timestamp in u-boot.itb at
 # 0x80004c, and on the DSGW-210 the FIT hash over the U-Boot that carries the banner (0x8001a4).
 # Measured on released bundles (docs/RAUC-SLOTS.md, "The bootloader slot").

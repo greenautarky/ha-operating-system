@@ -1458,7 +1458,7 @@ jobs:
       # written (cmdline ga.vccio5 cross-checked against PMUGRF 0x140 bit 5; mismatch or
       # unreadable -> exit 11, RAUC shows the reason). Drives the LIVE patched hook
       # (apply-haos-patches.sh --cat): every case, CRLF/no-newline/read-only/foreign
-      # board, and 13 mutations of the hook.
+      # board, and 30 mutations of the hook (run 4 at a time, fail-fast).
       - name: RAUC install-check pins the running vccio5 mode (Odoo #1981)
         run: bash tests/gates/vccio5_rauc_hook/selftest.sh
 
@@ -1538,7 +1538,7 @@ jobs:
       # (3 attempts, exit 14). Drives the LIVE patched hook on file-backed GPT / MBR / hybrid disks
       # under dash+GNU tools AND busybox ash+applets (the image's), and on real loop devices (kernel
       # write counters, a too-short device). Writes are WATCHED (dd shim, mtime,
-      # sector counter), not inferred from the result. 13 mutations of the hook must go red.
+      # sector counter), not inferred from the result. 30 mutations of the hook must go red.
       # busybox, gdisk (hybrid fixture) and the loop section are REQUIRED here, never skipped.
       - name: RAUC hook writes the bootloader only when it differs (Odoo #1277, ADR-0047)
         env:
@@ -1570,6 +1570,17 @@ jobs:
       # guard (this boot / an earlier boot / unreadable boot id) and the reboot paths that ask it.
       - name: bootloader reboot guard (Odoo #1277)
         run: ./tests/gates/bootloader_guard/selftest.sh
+
+      # The FINISHED bundle and disk image carry the pinned bootloader (Odoo #1277): manifest [image.spl] sha256,
+      # spl.img in the bundle and bytes [32 KiB, 16 MiB) of the image against one sha256 per board; a missing
+      # bundle, image or constant is a failure. Fixtures: good, wrong constant, flipped image bytes, missing inputs.
+      - name: shipped bootloader check (bundle + image, Odoo #1277)
+        run: ./tests/gates/bootloader_shipped/selftest.sh
+
+      # Every reboot call in the rootfs overlay asks ga-bootloader-guard or is on a short list with a reason, so a
+      # later component that reboots the device cannot forget the rule (Odoo #1277).
+      - name: reboot paths ask the guard (Odoo #1277)
+        run: ./tests/gates/reboot_paths/selftest.sh
 
       # RAUC-SIG-01's REAL code (extracted from the live runner) against bundles signed by a
       # throwaway CA with the real rauc installed above (Odoo #1632): right CA passes, another CA,
