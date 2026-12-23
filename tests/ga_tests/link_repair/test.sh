@@ -178,7 +178,7 @@ chk "LR-25 ga-recover itself refuses Ethernet that is not enabled" '[ "$(n "link
 new; eth_enabled; echo Neighbour > "$S/scan"; run 60
 chk "LR-21 Ethernet enabled and cable in: link down, then up; no reboot" '[ "$(n link:eth0-down)" = 1 ] && [ "$(grep link: "$S/ev" | tail -n 1 | cut -d: -f3)" = eth0-up ] && [ "$(n REBOOT)" = 0 ]'
 new; eth_enabled; echo Neighbour > "$S/scan"; echo 0 > "$S/net/eth0/carrier"; run 120
-chk "LR-22 no cable: nothing" '[ "$(n "link:|RELOAD|REBOOT")" = 0 ]'
+chk "LR-22 no cable: nothing, and the ladder does not even ask ga-recover" '[ "$(n "link:|RELOAD|REBOOT")" = 0 ] && ! grep -q eth-relink "$S/out"'
 new; ETHIF=end0; mv "$S/net/eth0" "$S/net/end0"; echo 'GA_ETH_IFACE=end0' > "$S/board.conf"; eth_enabled; echo Neighbour > "$S/scan"; run 60
 chk "LR-23 DSGW-210: the port is end0" '[ "$(n link:end0-down)" = 1 ] && [ "$(n link:eth0)" = 0 ]'
 

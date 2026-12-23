@@ -21,7 +21,9 @@ KEEP="${GA_WDLOG_KEEP:-50}"
 TAG=ga-watchdog-log
 warn() { logger -t "$TAG" -p daemon.warning "$1" 2>/dev/null || echo "<4>$TAG: $1" >&2; }
 clean() { printf '%s' "$1" | tr -d '"\\' | tr '\000-\037' ' ' | cut -c1-"$2"; }
-word() { case "$1" in ''|*[!a-z0-9_-]*) return 1 ;; esac; }
+# ga_manager (#458) rejects the WHOLE file for a word of more than 64 characters or another charset
+word() { case "$1" in ''|*[!a-z0-9_-]*) return 1 ;; esac; [ "${#1}" -le 64 ]; }
+upt() { _u=$(cut -d. -f1 "${GA_WDLOG_UPTIME:-/proc/uptime}" 2>/dev/null); case "$_u" in ''|*[!0-9]*) echo 0 ;; *) echo "$_u" ;; esac; }
 
 append() {   # JSON fields after seq/at
     _seq=$(cat "$DIR/seq" 2>/dev/null); case "$_seq" in ''|*[!0-9]*) _seq=0 ;; esac
@@ -31,7 +33,7 @@ append() {   # JSON fields after seq/at
     _seq=$((_seq + 1))
     echo "$_seq" > "$DIR/seq.tmp" && mv -f "$DIR/seq.tmp" "$DIR/seq" || return 1
     { cat "$DIR/log" 2>/dev/null
-      printf '{"seq":%s,"at":"%s","uptime_s":%s,%s}\n' "$_seq" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(cut -d. -f1 /proc/uptime)" "$1"
+      printf '{"seq":%s,"at":"%s","uptime_s":%s,%s}\n' "$_seq" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(upt)" "$1"
     } | tail -n "$KEEP" > "$DIR/log.tmp" && mv -f "$DIR/log.tmp" "$DIR/log" || return 1
     timeout 10 sync || warn "sync did not finish; entry $_seq may be lost on a power cut"
     printf '{"schema_version":1,"entries":[%s]}\n' "$(paste -sd, "$DIR/log")" | "$PUBLISH" "$SHARE" 0644 \
