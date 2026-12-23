@@ -17,8 +17,19 @@
 # SOURCE_DATE_EPOCH. Nothing else in the image gets a new timestamp: Buildroot's global
 # BR2_REPRODUCIBLE / SOURCE_DATE_EPOCH stays unset (boot.scr, rootfs, kernel are untouched).
 # 1797984000 = 2026-12-23 00:00:00 UTC, the date of the decision.
-GA_UBOOT_SOURCE_DATE_EPOCH = 1797984000
+#
+# A board may set its own value in its external.mk (read before this file, hence ?=): the iHost does,
+# so that its build reproduces the bootloader that is already installed (see buildroot-ihost/external.mk).
+GA_UBOOT_SOURCE_DATE_EPOCH ?= 1797984000
 UBOOT_MAKE_OPTS += SOURCE_DATE_EPOCH=$(GA_UBOOT_SOURCE_DATE_EPOCH)
+# Optional, per board: the FIT image in u-boot.itb gets its OWN fixed timestamp. mkimage stamps it with
+# SOURCE_DATE_EPOCH, which is also the banner's time; a board whose bootloader was built without a pin
+# (banner and FIT stamped a few seconds apart) needs the two apart to reproduce those bytes. binman
+# puts uboot-fit-epoch/ first on PATH, and its mkimage wrapper runs the real one with GA_FIT_EPOCH.
+GA_UBOOT_FIT_EPOCH ?=
+ifneq ($(strip $(GA_UBOOT_FIT_EPOCH)),)
+UBOOT_MAKE_OPTS += GA_FIT_EPOCH=$(GA_UBOOT_FIT_EPOCH) BINMAN_TOOLPATHS=$(BR2_EXTERNAL_GA_HAOS_PATH)/uboot-fit-epoch
+endif
 
 # TF-A (BL31, built for the DSGW-210 and linked into u-boot.itb) prints "Built : HH:MM:SS, Mon DD YYYY"
 # from __TIME__/__DATE__ unless BUILD_MESSAGE_TIMESTAMP is given, and that string (plus the FIT hash over BL31)

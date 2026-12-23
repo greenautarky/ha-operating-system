@@ -127,6 +127,19 @@ setvars 1797984000 v1; step "(no TF-A) unchanged" none
 ! grep -q atfclean "$T/log" && ok "a board without TF-A never gets an arm-trusted-firmware-dirclean" || bad "arm-trusted-firmware-dirclean on a board without TF-A"
 : > "$T/vars"; ( PATH="$T/bin:$PATH" ga_pkg_inputs_uboot_rebuild_if_changed "$OUTD" "$EXTP" > /dev/null 2>&1 ) && bad "printvars empty: the stamp step must FAIL, not pass" || ok "printvars unreadable -> the step fails closed"
 
+echo "== the board's own pin wins (iHost reproduces the installed bootloader)"
+printf 'GA_UBOOT_SOURCE_DATE_EPOCH = 1794511883\n' > "$T/board.mk"
+mkout "$T/b1" bootloader-B 1794511883
+out="$("$CHK" --out "$T/b1" --expected "$T/exp" --pin-file "$T/board.mk" --pin-file "$T/pin.mk" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"the bootloader changed"* && "$out" != *"STALE"* ]] && ok "built with the board's epoch, bytes differ -> 'the bootloader changed' (not STALE)" || bad "board pin, changed: rc=$rc $out"
+mkout "$T/b2" bootloader-B 1797984000
+out="$("$CHK" --out "$T/b2" --expected "$T/exp" --pin-file "$T/board.mk" --pin-file "$T/pin.mk" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"STALE U-Boot tree"* && "$out" == *"1797984000"* ]] && ok "built with the GA default while the board pins another epoch -> STALE" || bad "board pin, stale: rc=$rc $out"
+printf 'GA_UBOOT_SOURCE_DATE_EPOCH ?= 1797984000\n' > "$T/pin2.mk"
+mkout "$T/b3" bootloader-B 1797984000
+out="$("$CHK" --out "$T/b3" --expected "$T/exp" --pin-file "$T/pin2.mk" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"the bootloader changed"* ]] && ok "the default with ?= is read as the pin" || bad "?= default: rc=$rc $out"
+
 echo "== mutations of the live check"
 mut() {  # <label> <sed> <what must happen>
   sed -E "$2" "$CHK" > "$T/chk.m"; chmod +x "$T/chk.m"

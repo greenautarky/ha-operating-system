@@ -76,14 +76,46 @@ amut atf-from-the-clock "s/date -u -d @\\\$\\(GA_UBOOT_SOURCE_DATE_EPOCH\\) /dat
 amut atf-other-epoch 's/date -u -d @\$\(GA_UBOOT_SOURCE_DATE_EPOCH\)/date -u -d @1/'
 mut pin-removed         '/^UBOOT_MAKE_OPTS \+= SOURCE_DATE_EPOCH/d' nopin
 mut wrong-variable      's/^UBOOT_MAKE_OPTS \+= SOURCE_DATE_EPOCH=/UBOOT_MAKE_OPTS += KBUILD_BUILD_TIMESTAMP=/' nopin
-mut value-not-number    's/^GA_UBOOT_SOURCE_DATE_EPOCH = .*/GA_UBOOT_SOURCE_DATE_EPOCH = soon/' dynamic
-mut value-empty         's/^GA_UBOOT_SOURCE_DATE_EPOCH = .*/GA_UBOOT_SOURCE_DATE_EPOCH =/' nopin
-mut value-from-date     's/^GA_UBOOT_SOURCE_DATE_EPOCH = .*/GA_UBOOT_SOURCE_DATE_EPOCH = $(shell date +%s)/' dynamic
-mut value-from-git      's/^GA_UBOOT_SOURCE_DATE_EPOCH = .*/GA_UBOOT_SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)/' dynamic
+mut value-not-number    's/^GA_UBOOT_SOURCE_DATE_EPOCH [?]?= .*/GA_UBOOT_SOURCE_DATE_EPOCH = soon/' dynamic
+mut value-empty         's/^GA_UBOOT_SOURCE_DATE_EPOCH [?]?= .*/GA_UBOOT_SOURCE_DATE_EPOCH =/' nopin
+mut value-from-date     's/^GA_UBOOT_SOURCE_DATE_EPOCH [?]?= .*/GA_UBOOT_SOURCE_DATE_EPOCH = $(shell date +%s)/' dynamic
+mut value-from-git      's/^GA_UBOOT_SOURCE_DATE_EPOCH [?]?= .*/GA_UBOOT_SOURCE_DATE_EPOCH = $(shell git log -1 --format=%ct)/' dynamic
 sed '/uboot-reproducible\.mk/d' "$EXT" > "$T/ext.mk"
 has_include "$T/ext.mk" && bad "mutation include-removed was NOT caught" || ok "mutation include-removed -> caught"
 sed 's/^include/#include/' "$EXT" > "$T/ext2.mk"
 has_include "$T/ext2.mk" && bad "mutation include-commented-out was NOT caught" || ok "mutation include-commented-out -> caught"
+
+echo "== per-board value and the FIT timestamp wrapper (iHost reproduces the installed bootloader)"
+IH="$ROOT/buildroot-ihost/external.mk"; WRAP="$ROOT/buildroot-external/uboot-fit-epoch/mkimage"
+bt="$(sed -n 's/^GA_UBOOT_SOURCE_DATE_EPOCH = \([0-9]*\)$/\1/p' "$IH")"; ft="$(sed -n 's/^GA_UBOOT_FIT_EPOCH = \([0-9]*\)$/\1/p' "$IH")"
+[[ "$bt" == 1794511883 && "$ft" == 1794511887 ]] && ok "iHost external.mk pins banner 1794511883 (2026-11-12 19:31:23 UTC) and FIT 1794511887 (19:31:27)" || bad "iHost pins: banner='$bt' fit='$ft'"
+# the board value is read BEFORE the GA layer (BR2_EXTERNAL order haos:board:GA), so the GA default must be ?=
+grep -q '^GA_UBOOT_SOURCE_DATE_EPOCH ?= [0-9]\+$' "$MK" && ok "uboot-reproducible.mk gives the default with ?= (a board value wins)" || bad "the default is not ?="
+ev() {  # <board-mk-or-empty> -> UBOOT_MAKE_OPTS after the live GA file (BR2_EXTERNAL_GA_HAOS_PATH = the live dir)
+  printf 'UBOOT_MAKE_OPTS = CROSS_COMPILE=x\nBR2_EXTERNAL_GA_HAOS_PATH = %s\n%s\ninclude %s\n$(info OPTS=$(UBOOT_MAKE_OPTS))\nall:;\n' "$ROOT/buildroot-external" "${1:+include $1}" "$MK" | env -u SOURCE_DATE_EPOCH make -s -f - 2>&1 | sed -n 's/^OPTS=//p'
+}
+o="$(ev "$IH")"
+[[ "$o" == *"SOURCE_DATE_EPOCH=1794511883"* && "$o" == *"GA_FIT_EPOCH=1794511887"* && "$o" == *"BINMAN_TOOLPATHS=$ROOT/buildroot-external/uboot-fit-epoch"* ]] && ok "iHost: banner epoch, GA_FIT_EPOCH and the wrapper dir reach UBOOT_MAKE_OPTS" || bad "iHost opts: $o"
+o="$(ev "")"
+[[ "$o" == *"SOURCE_DATE_EPOCH=1797984000"* && "$o" != *"GA_FIT_EPOCH"* && "$o" != *"BINMAN_TOOLPATHS"* ]] && ok "another board (no override): the GA default, no FIT wrapper" || bad "default opts: $o"
+# the wrapper: next mkimage on PATH, SOURCE_DATE_EPOCH = GA_FIT_EPOCH, arguments and exit status kept, own dir skipped
+mkdir -p "$T/real" "$T/wrapdir"; cp "$WRAP" "$T/wrapdir/mkimage"
+printf '#!/bin/sh\necho "real mkimage sde=${SOURCE_DATE_EPOCH:-unset} args=$*"\nexit 7\n' > "$T/real/mkimage"; chmod +x "$T/real/mkimage"
+out="$(PATH="$T/wrapdir:$T/real:/usr/bin:/bin" GA_FIT_EPOCH=1794511887 SOURCE_DATE_EPOCH=1794511883 "$T/wrapdir/mkimage" -f auto -E -p 1000 2>&1)"; rc=$?
+[[ "$out" == "real mkimage sde=1794511887 args=-f auto -E -p 1000" && $rc -eq 7 ]] && ok "wrapper: the real mkimage runs with SOURCE_DATE_EPOCH=GA_FIT_EPOCH, same arguments, same exit status (7)" || bad "wrapper: rc=$rc out=$out"
+out="$(PATH="$T/wrapdir:/usr/bin:/bin" GA_FIT_EPOCH=5 "$T/wrapdir/mkimage" 2>&1)"; rc=$?
+[[ $rc -ne 0 && "$out" != *"real mkimage"* ]] && ok "wrapper: no other mkimage on PATH -> it fails, it does not call itself" || bad "wrapper without a real mkimage: rc=$rc out=$out"
+out="$(PATH="$T/wrapdir:$T/real" /usr/bin/env -u GA_FIT_EPOCH "$T/wrapdir/mkimage" 2>&1)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"GA_FIT_EPOCH is not set"* ]] && ok "wrapper: GA_FIT_EPOCH unset -> refuses (never a silent un-pinned FIT)" || bad "wrapper without epoch: rc=$rc out=$out"
+mutw() {  # <label> <sed>
+  sed -E "$2" "$WRAP" > "$T/wrapdir/mkimage"; chmod +x "$T/wrapdir/mkimage"
+  if cmp -s "$WRAP" "$T/wrapdir/mkimage"; then bad "mutation $1: dead"; return; fi
+  out="$(PATH="$T/wrapdir:$T/real:/usr/bin:/bin" /usr/bin/env -u SOURCE_DATE_EPOCH GA_FIT_EPOCH=1794511887 timeout 5 "$T/wrapdir/mkimage" -f auto 2>&1)"; rc=$?
+  [[ "$out" == "real mkimage sde=1794511887 args=-f auto" && $rc -eq 7 ]] && bad "mutation $1 NOT caught" || ok "mutation $1: caught"
+}
+mutw epoch-not-exported 's/^SOURCE_DATE_EPOCH="\$GA_FIT_EPOCH"; export SOURCE_DATE_EPOCH$/SOURCE_DATE_EPOCH="$GA_FIT_EPOCH"/'
+mutw own-dir-not-skipped 's/\[ "\$\(cd "\$e" 2> \/dev\/null \&\& pwd\)" = "\$D" \] \|\| //'
+mutw arguments-dropped 's/exec mkimage "\$@"/exec mkimage/'
 
 echo "uboot_reproducible: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

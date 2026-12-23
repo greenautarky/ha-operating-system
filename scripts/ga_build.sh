@@ -2640,7 +2640,7 @@ ga_pkg_inputs_uboot_record "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
 #     changed fails HERE, before any image is made; the message says which.
 log_build_step "Bootloader hash check"
 "${SCRIPT_DIR}/check-bootloader-hash.sh" --out "$OUT" --expected "${BOARD_BASE_DIR}/uboot-rockchip.sha256" \
-  --pin-file "${BR2EXT_NETBIRD}/uboot-reproducible.mk" 2>&1 | tee -a "$BUILD_LOG"
+  --pin-file "${BR2EXT_IHOST}/external.mk" --pin-file "${BR2EXT_NETBIRD}/uboot-reproducible.mk" 2>&1 | tee -a "$BUILD_LOG"
 [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the bootloader hash check failed -- see above" >&2; exit 1; }
 
 # 3) Inject build ID and regenerate final artifacts

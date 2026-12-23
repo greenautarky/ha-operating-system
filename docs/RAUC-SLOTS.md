@@ -369,10 +369,16 @@ rebuilt nothing). Two mechanisms close that:
   changed" (review it, update the constant in a reviewed commit). A bootloader change cannot
   ship unnoticed, and each such change is a write on every device.
 
-**The first OTA after this change** writes once on a device whose bootloader differs from the
-one this build produces, and that includes devices on the released 1.6.x bootloaders (their
-FIT timestamp is the wall-clock time of the `mkimage` run, which no single epoch reproduces
-together with the banner). That is expected, not a fault, and the equality is not faked.
+**The first OTA after this change.** iHost: the build reproduces the bootloader of the released
+1.6.x bundles byte for byte (`buildroot-ihost/external.mk` pins the banner epoch 1794511883
+and, with `buildroot-external/uboot-fit-epoch/mkimage`, the FIT timestamp 1794511887: the released
+build stamped the FIT by wall clock 4 s after the banner, which no single epoch gives). Measured on
+the builder, U-Boot built from this tree: `u-boot-rockchip.bin` sha256 `6ccba8df7c29b5bd...`, and
+the `spl.img` made from it (16 MiB, the binary at 32 KiB) sha256 `ad3e1c621590aae9...` = the
+`spl.img` of the released bundles; a device that carries that bootloader gets no write at all.
+Devices on an older iHost bootloader write once. DSGW-210: its own fixed value; a device on a
+released or dev bootloader writes once (the FIT timestamp of that build was the wall clock, a few
+seconds off the banner). That write is expected, not a fault; the equality is not faked.
 
 **Checks.** `tests/gates/rauc_hook_spl` (CI: file-backed GPT, MBR and hybrid disks, busybox
 and GNU tools, loop devices; every case watches the writes, not the result; the order write,
