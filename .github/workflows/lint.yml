@@ -2004,9 +2004,8 @@ jobs:
 
       - name: amd64 - rauc for the container-delta index test
         if: matrix.arch == 'amd64'
-        uses: ./.github/actions/apt-install
-        with:
-          packages: rauc squashfs-tools openssl jq
+        timeout-minutes: 5
+        run: sudo apt-get install -y -qq rauc squashfs-tools
 
       - name: amd64 - container_delta_index with the real ga-oci-delta-create
         if: matrix.arch == 'amd64'
