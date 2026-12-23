@@ -298,6 +298,14 @@ jobs:
             GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
             bash tests/ga_tests/ota_delta/test.sh
 
+      - name: oci_delta_pin - pinned static ga-oci-delta-apply decoder (WP6 container delta)
+        # Pin machinery only (no docker, no network): the pin file, the patch
+        # sha256 checks of the build script, --verify, the unknown-arch refusal,
+        # and a mutant of the live script that must turn the verify case red.
+        # The build itself is proven by the job oci-delta-build below.
+        timeout-minutes: 5
+        run: bash tests/ga_tests/oci_delta_pin/test.sh
+
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
         # then cd'd to the repo root. So it worked from the repo root — how every
@@ -1818,9 +1826,9 @@ jobs:
           git submodule update --init --depth 1 haos
           git -C haos submodule update --init --depth 1 buildroot
           XZ_FLOOR_REQUIRE_LIVE=1 ./tests/gates/xz_floor/selftest.sh
-      # runc 1.4.3 (buildroot pin) is below 1.4.4; runc-floor/ carries HAOS's six device
+      # runc 1.4.3 (buildroot pin) is below 1.4.5; runc-floor/ carries HAOS's six device
       # patches with one hunk rebased. Effective version via make, upstream patches pinned.
-      - name: runc floor (>= 1.4.4, HAOS device patches intact)
+      - name: runc floor (>= 1.4.5, HAOS device patches intact)
         run: |
           set -eu
           git submodule update --init --depth 1 haos
@@ -1891,3 +1899,74 @@ jobs:
       # the build does. Red-proven: the sed-on-meta release.sh fails it.
       - name: release.sh bumps the GA suffix in the meta patch (sandbox, read back like the build)
         run: ./tests/gates/release_suffix/selftest.sh
+
+  # The pinned container-delta decoder is BUILT here, for real (WP6): all three
+  # architectures with the real build script, twice each, then --verify against
+  # the pin file. A pin mismatch is red, so pin rot (a moved image digest, a changed
+  # dependency, a different toolchain output) becomes visible. On amd64 the built
+  # wrapper is also run: no arguments as root -> usage, exit 2; as the runner user ->
+  # refusal, exit 1; and a build of a MUTANT main.go (root check inverted) must fail
+  # the build script's own smoke run. Runs on every change, like the other jobs here
+  # (no paths filter, see the note at the top); about 5 minutes, in parallel.
+  oci-delta-build:
+    name: oci-delta-build (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, aarch64, armv7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build twice with the real script and verify against the pin
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          export TMPDIR="$RUNNER_TEMP"
+          for n in 1 2; do
+            scripts/container-delta/build-ga-oci-delta-apply.sh "$ARCH" "$RUNNER_TEMP/gcd.$n"
+            scripts/container-delta/build-ga-oci-delta-apply.sh --verify "$ARCH" "$RUNNER_TEMP/gcd.$n"
+          done
+          cmp "$RUNNER_TEMP/gcd.1" "$RUNNER_TEMP/gcd.2"
+
+      - name: amd64 - the wrapper as root prints usage (exit 2), as a normal user refuses (exit 1)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          rc=0; out="$(sudo "$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "root: rc=$rc $out"
+          # `A && B` as a non-last command does not stop `bash -e` when A fails: every check is an explicit if/exit.
+          if ! { [ "$rc" -eq 2 ] && echo "$out" | grep -q '^usage: ga-oci-delta-apply'; }; then echo "::error::root without args: want rc 2 + usage"; exit 1; fi
+          rc=0; out="$("$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "user: rc=$rc $out"
+          if ! { [ "$rc" -eq 1 ] && echo "$out" | grep -q 'refusing to run as a non-root user'; }; then echo "::error::non-root: want rc 1 + refusal"; exit 1; fi
+
+      - name: amd64 - a garbage delta as root fails (exit 1, result error, no partial output left)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          d="$RUNNER_TEMP/garbage"; rm -rf "$d"; mkdir -p "$d/tmp" "$d/src"
+          head -c 65536 /dev/urandom > "$d/bad.delta"
+          rc=0; out="$(sudo "$RUNNER_TEMP/gcd.1" "$d/bad.delta" "$d/out.oci" "$d/tmp" "$d/src" 2>&1)" || rc=$?
+          echo "rc=$rc"; echo "$out" | tail -3
+          if [ "$rc" -ne 1 ]; then echo "::error::garbage delta: want rc 1, got $rc"; exit 1; fi
+          if ! echo "$out" | grep -q '^apply took [0-9]* s, result: error: '; then echo "::error::garbage delta: no 'result: error:' line"; exit 1; fi
+          if echo "$out" | grep -q 'result: ok'; then echo "::error::garbage delta reported ok"; exit 1; fi
+          if [ -e "$d/out.oci" ]; then echo "::error::garbage delta left a partial out.oci"; exit 1; fi
+
+      - name: amd64 - a mutant main.go (root check inverted) must fail the build script's smoke run
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          export TMPDIR="$RUNNER_TEMP"
+          rm -rf "$RUNNER_TEMP/mut"; cp -r scripts/container-delta "$RUNNER_TEMP/mut"
+          sed -i 's/os.Geteuid() != 0/os.Geteuid() == 0/' "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"
+          if cmp -s scripts/container-delta/ga-oci-delta-apply/main.go "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"; then
+            echo "::error::the mutation did not change main.go"; exit 1
+          fi
+          rc=0; out="$("$RUNNER_TEMP/mut/build-ga-oci-delta-apply.sh" amd64 "$RUNNER_TEMP/gcd.mut" 2>&1)" || rc=$?
+          echo "$out" | tail -3
+          if ! { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'smoke test failed: as root with no arguments'; }; then echo "::error::the inverted-root mutant was not caught by the smoke run"; exit 1; fi
+          if [ -e "$RUNNER_TEMP/gcd.mut" ]; then echo "::error::the mutant produced an output file"; exit 1; fi

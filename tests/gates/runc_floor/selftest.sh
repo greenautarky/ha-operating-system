@@ -22,11 +22,11 @@ if [ ! -d "$live" ]; then
   echo "SKIP: $live not checked out"; exit 0
 fi
 ext "$tmp/e"; br "$tmp/b" 1.4.3; G="$tmp/good.mk"
-case_ "must-pass/1.4.3-floor-active" 0 "effective runc 1.4.4" "$tmp/e" "$tmp/b" "$G"
-br "$tmp/b5" 1.4.5; sed -i 's/runc-1.4.3-go2/runc-1.4.5-go2/' "$tmp/b5/package/runc/runc.hash"
+case_ "must-pass/1.4.3-floor-active" 0 "effective runc 1.4.5" "$tmp/e" "$tmp/b" "$G"
+br "$tmp/b5" 1.4.6; sed -i 's/runc-1.4.3-go2/runc-1.4.6-go2/' "$tmp/b5/package/runc/runc.hash"
 case_ "must-pass/submodule-newer-floor-off" 0 "the GA carry is obsolete" "$tmp/e" "$tmp/b5" "$G"
 ext "$tmp/e1"; sed -i 's/^GA_RUNC_VERSION_FLOOR = .*/GA_RUNC_VERSION_FLOOR = 1.4.3/' "$tmp/e1/runc-floor.mk"; case_ "must-fail/floor-lowered" 1 "below the pinned minimum" "$tmp/e1" "$tmp/b" "$G"
-ext "$tmp/e2"; sed -i 's/runc-1.4.4-go2/runc-1.4.3-go2/' "$tmp/e2/runc-floor/runc.hash"; case_ "must-fail/hash-names-other-version" 1 "no sha256 entry for runc-1.4.4-go2" "$tmp/e2" "$tmp/b" "$G"
+ext "$tmp/e2"; sed -i 's/runc-1.4.5-go2/runc-1.4.3-go2/' "$tmp/e2/runc-floor/runc.hash"; case_ "must-fail/hash-names-other-version" 1 "no sha256 entry for runc-1.4.5-go2" "$tmp/e2" "$tmp/b" "$G"
 ext "$tmp/e3"; sed -i '/LICENSE/d' "$tmp/e3/runc-floor/runc.hash"; case_ "must-fail/licence-hash-missing" 1 "LICENSE" "$tmp/e3" "$tmp/b" "$G"
 ext "$tmp/e4"; rm "$tmp/e4/runc-floor/"0005*; case_ "must-fail/a-device-patch-dropped" 1 "does not hold the six pinned patches" "$tmp/e4" "$tmp/b" "$G"
 ext "$tmp/e5"; sed -i '/^override RUNC_PKGDIR/d' "$tmp/e5/runc-floor.mk"; case_ "must-fail/pkgdir-redirect-dropped" 1 "HOST_RUNC_PKGDIR" "$tmp/e5" "$tmp/b" "$G"
@@ -37,6 +37,6 @@ case_ "must-fail/no-include" 1 "does not include runc-floor.mk" "$tmp/e" "$tmp/b
 case_ "must-fail/include-commented" 1 "does not include runc-floor.mk" "$tmp/e" "$tmp/b" "$tmp/com.mk"
 mkdir "$tmp/none"; case_ "must-fail/floor-file-missing" 2 "not found" "$tmp/none" "$tmp/b" "$G"
 n=$((n+1)); out="$("$gate" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && grep -qF "effective runc 1.4.4, 2 local.mk" <<<"$out"; then echo "  ok    live tree, both boards"; else echo "  FAIL  live rc=$rc $out"; bad=1; fi
+if [ "$rc" = 0 ] && grep -qF "effective runc 1.4.5, 2 local.mk" <<<"$out"; then echo "  ok    live tree, both boards"; else echo "  FAIL  live rc=$rc $out"; bad=1; fi
 [ "$n" -ge 14 ] || { echo "FAIL: only $n cases"; exit 1; }
 echo "$n cases ran"; exit "$bad"
