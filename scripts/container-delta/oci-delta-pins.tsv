@@ -1,0 +1,11 @@
+# Pinned static oci-delta builds (WP6 container delta): our fork = upstream containers/oci-delta
+# commit 15c02d0356635b40687523e20b5dadd34222cc83 + two patches:
+#   oci-delta-blockwriter.patch  sha256 1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545  (fixed 32 KiB write blocks, containers/oci-delta#97)
+#   oci-delta-no-reexec.patch    sha256 066d410c935741f92c4020a030fc8ea98c57cb46459e1c526697d2559ab8ff67  (no rootless re-exec; it loops forever in a CGO_ENABLED=0 build)
+# arch<TAB>sha256 of the file build-oci-delta.sh <arch> produces from this commit's pinned golang
+# image digest (go1.27.5) + source tarball sha256 + patches. Measured 2026-12-23, two builds each, byte-identical.
+# A new build that hashes differently is a NEW tool: review it, then change this file.
+# check a built file: build-oci-delta.sh --verify <arch> <file>
+amd64	948754d0e0d2a2e22449604ae43f414a03bdd710101429bdd8ecf5fefd45477b
+aarch64	8a034e705eec25f1d8b09036110684917b35e832a3eece9733e6b30e2ec430f7
+armv7	36d321354127b186cfdcc9a5b56c255d7b4d5b0d42105e8217dd3b159b04b4de

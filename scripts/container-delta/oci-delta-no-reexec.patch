@@ -1,0 +1,22 @@
+diff --git a/main.go b/main.go
+index 8a664d4..b90afde 100644
+--- a/main.go
++++ b/main.go
+@@ -3,14 +3,15 @@ package main
+ import (
+ 	"github.com/containers/oci-delta/cmd"
+ 	"github.com/containers/storage/pkg/reexec"
+-	"github.com/containers/storage/pkg/unshare"
+ )
+ 
+ func main() {
+ 	if reexec.Init() {
+ 		return
+ 	}
+-	unshare.MaybeReexecUsingUserNamespace(false)
++	// No unshare.MaybeReexecUsingUserNamespace here: it relies on the cgo constructor of
++	// containers/storage to mark the re-executed child; in a CGO_ENABLED=0 build it
++	// re-executes itself without end (a fork bomb, also as root).
+ 
+ 	cmd.Execute()
+ }
