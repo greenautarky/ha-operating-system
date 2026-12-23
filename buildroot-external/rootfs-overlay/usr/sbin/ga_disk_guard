@@ -225,12 +225,31 @@ tmp_in_use() {
   cat /proc/[0-9]*/maps 2>/dev/null | grep -qF " $1"
 }
 
-# Prints "<bytes> <mtime> <path>" of deletable files, largest first. Regular files
-# only, so sockets, directories and links stay; other services' private
-# directories and lost+found are not entered.
+# Prints "<bytes> <mtime> <dev:inode> <path>" of deletable files, largest first. Regular
+# files only, so sockets, directories and links stay; other services' private
+# directories and lost+found are not entered. A name with a line break in it is never
+# listed (it could forge a second line); those files are counted by tmp_odd_names.
+# The age is the modification time. A file copied here with its time preserved
+# (cp -p, rsync -t, tar) therefore looks old at once; the cleanup only starts from
+# 90 % and never touches an open file, but nothing may be staged in /tmp for later.
 tmp_candidates() {   # MIN_AGE_MIN
   find "$TMP_DIR" -xdev \( -path "$TMP_DIR/systemd-private-*" -o -path "$TMP_DIR/lost+found" \) -prune \
-    -o -type f -mmin +"$1" -exec stat -c '%s %Y %n' {} \; 2>/dev/null | sort -rn
+    -o -type f ! -path '*
+*' -mmin +"$1" -exec stat -c '%s %Y %d:%i %n' {} \; 2>/dev/null | sort -rn
+}
+tmp_odd_names() { find "$TMP_DIR" -xdev -type f -path '*
+*' 2>/dev/null | wc -l; }
+
+# Right before the delete: still the same plain file (not a link, not swapped), in a
+# directory that really is under $TMP_DIR (no symlinked directory in the path), and
+# still not in use. A swap in the few microseconds after this check cannot be excluded
+# with shell tools; it needs a local user who can write to /tmp.
+tmp_still_ok() {   # PATH DEVINO
+  case "$1" in "$TMP_DIR"/*) ;; *) return 1 ;; esac
+  [ "$(stat -c '%F %d:%i' "$1" 2>/dev/null)" = "regular file $2" ] || return 1
+  _dir=$(cd -P "$(dirname -- "$1")" 2>/dev/null && pwd -P) || return 1
+  case "$_dir" in "$TMP_DIR"|"$TMP_DIR"/*) ;; *) return 1 ;; esac
+  ! tmp_in_use "$1"
 }
 
 # One entry in the common watchdog log, which ga_manager reads (Odoo #2112). Only when
@@ -261,12 +280,24 @@ tmp_guard() {
     if [ "$pct" -ge "$TMP_FULL_PCT" ]; then min_age=$TMP_FULL_AGE_MIN; fi
     list=$(tmp_candidates "$min_age")
     before=$pct; deleted=0; biggest=""
-    while read -r bytes mtime path; do
+    now=$(date +%s); up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    # /tmp is empty at boot, so no file can be older than the uptime. If the clock jumped
+    # (no RTC, then NTP), the ages are wrong in either direction: delete nothing.
+    if [ "$up" -lt $((min_age * 60)) ]; then
+      echo "<4>ga_disk_guard: $TMP_DIR is ${pct}% full, but the system is younger than $min_age min - not deleting"
+      list=""
+    fi
+    odd=$(tmp_odd_names)
+    [ "${odd:-0}" -eq 0 ] || echo "<4>ga_disk_guard: $odd name(s) in $TMP_DIR contain a line break - never deleted by the guard"
+    while read -r bytes mtime devino path; do
       [ -n "${path:-}" ] || continue
+      age=$((now - mtime))
+      [ "$age" -ge $((min_age * 60)) ] && [ "$age" -le "$up" ] || continue   # clock not trustworthy for this file
       [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
-      if tmp_in_use "$path"; then continue; fi
+      tmp_in_use "$path" && continue
+      tmp_still_ok "$path" "$devino" || continue
       if rm -f -- "$path" 2>/dev/null; then
-        what="$path ($((bytes / 1024)) KB, $(( ($(date +%s) - mtime) / 60 )) min old)"
+        what="$path ($((bytes / 1024)) KB, $((age / 60)) min old)"
         echo "<4>ga_disk_guard: deleted $what"
         deleted=$((deleted + 1)); [ -n "$biggest" ] || biggest=$what
       fi
@@ -275,7 +306,7 @@ $list
 EOF
     pct=$(tmp_used_pct)
     if [ "$pct" -ge "$TMP_CRIT_PCT" ]; then
-      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use or younger than $min_age min - not deleting more"
+      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use, younger than $min_age min or without a trustworthy time - not deleting more"
     elif [ "$pct" -ge "$TMP_WARN_PCT" ]; then phase=warn
     else phase=ok; echo "<4>ga_disk_guard: $TMP_DIR is fine again: ${pct}% used"; fi
     tmp_report "$before" "$pct" "$deleted" "$biggest"

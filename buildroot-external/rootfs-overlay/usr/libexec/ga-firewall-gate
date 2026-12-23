@@ -40,7 +40,12 @@
 #     therefore fail-OPEN but LOUD: journal at err level plus status JSON
 #     ruleset_loaded=false / source=load-failed (read by ga_manager's firewall
 #     healthcheck).
-#   * If `nft -f` fails the table is deleted, leaving the device as it was.
+#   * The old table is replaced inside the same nft transaction that loads the new one. If
+#     `nft -f` fails, nothing changes: the active table stays and the status says
+#     `kept-previous`. With no active table the device stays as it was (see below).
+#   * The ruleset file lives in /run (TMPDIR), not in /tmp, and must end with a marker line:
+#     nft accepts an empty or cut-off file, so the end of the file is checked, and after
+#     loading the kernel is asked for the table before `ruleset_loaded` is reported.
 #
 # ACCEPTED RESIDUAL RISK (Odoo #1445, decision A, 2026-11-11): FAIL-OPEN BY DESIGN.
 # If the ruleset does not load (nft or a kernel module broken, a rule-generation
