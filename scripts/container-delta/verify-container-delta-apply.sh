@@ -66,8 +66,17 @@ echo "layers: $eq of $n equal"
 if [ "$DL" = 1 ]; then
   cfg="$(jq -r .config.digest "$W/rm.json")"
   if docker image inspect "$cfg" >/dev/null 2>&1; then echo "an image with this ID already exists here: not loading (it would be removed afterwards)"; echo "verify: VERIFIED (docker load skipped: image already present)"; exit 0; fi
-  lo="$(docker load -i "$OUT" 2>&1)" || { echo "$lo" | tail -2; echo "verify: docker load refused the rebuilt image"; exit 4; }
-  LOADED="$(echo "$lo" | sed -n 's/^Loaded image ID: //p; s/^Loaded image: //p' | tail -1)"
-  echo "docker load accepted the rebuilt image ($LOADED)"
+  if lo="$(docker load -i "$OUT" 2>&1)"; then
+    LOADED="$(echo "$lo" | sed -n 's/^Loaded image ID: //p; s/^Loaded image: //p' | tail -1)"
+    echo "docker load accepted the rebuilt OCI archive ($LOADED)"
+  else
+    echo "docker load refused the OCI archive: $(echo "$lo" | tail -1)"
+    # the OCI archive is not a docker-archive: try the transport that converts (skopeo -> docker-daemon, throwaway tag)
+    command -v skopeo >/dev/null 2>&1 || { echo "verify: docker load refused and skopeo is not available"; exit 4; }
+    skopeo copy --quiet "oci-archive:$OUT" "docker-daemon:ga-vcda-throwaway:$$" >"$W/sk.out" 2>&1 \
+      || { tail -2 "$W/sk.out"; echo "verify: the daemon refused the rebuilt image via skopeo too"; exit 4; }
+    LOADED="ga-vcda-throwaway:$$"
+    echo "the daemon accepted the rebuilt image through skopeo docker-daemon ($LOADED); plain docker load of the OCI archive did not"
+  fi
 fi
 echo "verify: VERIFIED"
