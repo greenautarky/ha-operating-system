@@ -202,3 +202,8 @@ ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|all-dead-heal|P=eth|
 ihx-ecd:eth=full,inst=nocarrier,prim=full,spare=full|siteok|router-dead-heal|P=eth|120t  I7a  F-F
 ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|all-dead-heal|P=eth|120t  I7a  F-F
 ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|router-dead-heal|P=eth|120t  I7a  F-F
+
+
+# MATRIX_RECHECK=1 (the whole matrix with the shipped default, compared with the base ladder, 521 scenarios). Expected result: 517 scenarios keep
+# their violation set; the three I7a entries for dsgw prim=dead,spare=lim1 (plain, lazyNM, ethiffix) do not reproduce; the scenario
+# `ihost prim=nodhcp,spare=lim3|reboot@50` additionally reports I6a. The CI matrix pins GA_LADDER_RECHECK=0 for these entries.
