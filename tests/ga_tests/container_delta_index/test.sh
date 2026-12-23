@@ -260,7 +260,7 @@ elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ]; then FAIL "CDI-04 REAL create tool requi
 else echo "  note  GA_CDX_REAL_CREATE not set: the generator ran with the fake create tool only"; fi
 # the apply proof with the REAL create and apply tools (needs root: the decoder refuses otherwise)
 if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
-  VER="$DIR/verify-container-delta-apply.sh"; SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -E"
+  VER="$DIR/verify-container-delta-apply.sh"; SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo env TMPDIR=$TMPDIR PATH=$PATH"
   # the committed pair fixtures/apply-{from,to}.oci.tar: layers compressed with Go compress/gzip (default level) like the
   # registry's, so the decoder's recompression is comparable; made by mkoci.sh with GA_MKOCI_GZIP=<a Go gzip filter>
   FXD="$(dirname "$0")/fixtures"; cp "$FXD/apply-from.oci.tar" "$WORK/vfrom.tar"; cp "$FXD/apply-to.oci.tar" "$WORK/vto.tar"
