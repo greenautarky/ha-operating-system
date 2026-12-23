@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # build-ga-oci-delta-apply.sh — build the STATIC ga-oci-delta-apply decoder (WP6 container
+# [also the builder-side ga-oci-delta-create: see build-ga-oci-delta-create.sh]
 # delta): a ~50-line wrapper (ga-oci-delta-apply/main.go) around the library of our pinned
 # fork of containers/oci-delta (upstream commit + oci-delta-blockwriter.patch), for one arch.
 #
@@ -22,9 +23,14 @@
 # unset). GOTOOLCHAIN=local: no toolchain is downloaded.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PINS="${GA_OCI_DELTA_PINS:-$HERE/ga-oci-delta-apply-pins.tsv}"
+# The same pinned toolchain, source and patch build both wrappers: ga-oci-delta-apply (device
+# side, default) and ga-oci-delta-create (builder side, via build-ga-oci-delta-create.sh, which
+# sets GA_OCI_DELTA_TOOL). Each has its own pin file; create is pinned for amd64 only.
+TOOL="${GA_OCI_DELTA_TOOL:-ga-oci-delta-apply}"
+case "$TOOL" in ga-oci-delta-apply|ga-oci-delta-create) ;; *) echo "build-ga-oci-delta-apply: unknown tool '$TOOL'" >&2; exit 2 ;; esac
+PINS="${GA_OCI_DELTA_PINS:-$HERE/$TOOL-pins.tsv}"
 PATCH="${GA_OCI_DELTA_PATCH:-$HERE/oci-delta-blockwriter.patch}"
-WRAPPER="$HERE/ga-oci-delta-apply"
+WRAPPER="$HERE/$TOOL"
 USAGE="usage: build-ga-oci-delta-apply.sh <amd64|aarch64|armv7> <out-file> | --verify <amd64|aarch64|armv7> <file>"
 
 # ── pins ────────────────────────────────────────────────────────────────────
@@ -102,12 +108,12 @@ unset GONOSUMDB GONOSUMCHECK GOINSECURE GOPRIVATE GONOPROXY
 export CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_"
 [ -z "$GOARM_" ] || export GOARM="$GOARM_"
 go version
-go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o /work/ga-oci-delta-apply .
+go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o /work/"$TOOL" .
 IN
 docker run --rm -e SRC_URL="$SRC_URL" -e TREE="$TREE" -e COMMIT="$COMMIT" \
-  -e GOARCH_="$GOARCH_" -e GOARM_="$GOARM_" -e HOST_UID="$(id -u):$(id -g)" \
+  -e TOOL="$TOOL" -e GOARCH_="$GOARCH_" -e GOARM_="$GOARM_" -e HOST_UID="$(id -u):$(id -g)" \
   -v "$WORK:/work" "$IMG" bash /work/build.sh
-BIN="$WORK/ga-oci-delta-apply"
+BIN="$WORK/$TOOL"
 chmod 755 "$WORK" "$BIN"   # the non-root smoke run must be able to reach it (mktemp makes the dir 0700)
 grep -q "$FILE_RE" <<<"$(file "$BIN")" || { echo "result is not a static $ARCH executable: $(file -b "$BIN")" >&2; exit 1; }
 [ "$(od -An -tx1 -j18 -N2 "$BIN" | tr -d ' ')" = "$MACHINE" ] || { echo "result has the wrong ELF machine (want $MACHINE)" >&2; exit 1; }
@@ -116,7 +122,7 @@ grep -q "$FILE_RE" <<<"$(file "$BIN")" || { echo "result is not a static $ARCH e
 # usage and exits 2; as a non-root user it refuses (exit 1). The container is named and
 # removed in the trap, so a timeout cannot leave a stray one. The pids limit keeps a runaway
 # process tree from exhausting the host (64: the limit of the 2026-12-11 device runs).
-if [ "$ARCH" = amd64 ]; then
+if [ "$ARCH" = amd64 ] && [ "$TOOL" = ga-oci-delta-apply ]; then
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-apply 2>&1)" || rc=$?
   { [ "$rc" -eq 2 ] && grep <<<"$msg" -q '^usage: ga-oci-delta-apply'; } \
     || { echo "smoke test failed: as root with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
@@ -124,6 +130,14 @@ if [ "$ARCH" = amd64 ]; then
   { [ "$rc" -eq 1 ] && grep <<<"$msg" -q 'refusing to run as a non-root user'; } \
     || { echo "smoke test failed: as non-root expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
   echo "smoke: root without arguments prints usage (exit 2), non-root refuses (exit 1)"
+elif [ "$ARCH" = amd64 ]; then   # ga-oci-delta-create: no root rule; usage, and a refusal on missing inputs
+  rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create 2>&1)" || rc=$?
+  { [ "$rc" -eq 2 ] && echo "$msg" | grep -q '^usage: ga-oci-delta-create'; } \
+    || { echo "smoke test failed: with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
+  rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" --tmpfs /t -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create /nonexistent.old /nonexistent.new /t/out.ocidelta /t 2>&1)" || rc=$?
+  { [ "$rc" -eq 1 ] && echo "$msg" | grep -q 'ga-oci-delta-create: old image'; } \
+    || { echo "smoke test failed: with a missing input expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
+  echo "smoke: no arguments prints usage (exit 2), a missing input is refused (exit 1)"
 fi
 cp "$BIN" "$OUT"
 echo "built $OUT ($ARCH) sha256 $(sha "$OUT")"

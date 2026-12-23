@@ -1,0 +1,258 @@
+#!/bin/bash
+# container_delta_index — the WP6 container-delta index: checker, generator, and the fixtures that
+# both must handle (seam page sections 2-4). Host-runnable: rauc, jq, openssl, tar, sha256sum.
+# Keys are THROWAWAY test keys generated per run and deleted with the work dir; the OTA release key
+# is never read. Every red case names the check that must refuse it and is asserted by that name
+# (a case that finds nothing to check FAILS); the guards are also run against MUTANTS of the live
+# checker and each mutant must make its case go green (rule 6/50); extraction failures FAIL, never skip.
+#
+#   CDI-01  good fixture passes, with a minimum number of checks (a checker that checks nothing fails)
+#   CDI-02  must flag: unsigned, wrong key, index.json changed after signing, base diff_id mismatch,
+#           wrong arch, wrong board, previous release's index, OS compatible, ratio >= 0.9 as built,
+#           index.json.release != meta.release, plus missing/changed delta file, empty index, missing field
+#   CDI-03  mutants of the live checker: each guard removed -> its red case is no longer flagged
+#   CDI-04  generator: built (layout, fields, checker passes), not_worth (no file), off, no_base,
+#           failed (nothing left behind), unchanged image, wrong-arch image, create tool not the pinned one
+#   CDI-05  the generator publishes nothing when its own checker refuses (mutant checker)
+#   CDI-06  the scripts hold no literal /tmp
+#   GA_CDX_REAL_CREATE=<ga-oci-delta-create binary> additionally runs the generator with the REAL tool
+#   GA_CDX_REAL_FIXTURE=<dir> additionally checks a real fixture set (index.raucb, index.json, cert.pem, board arch release)
+set -u
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+DIR="$ROOT/scripts/container-delta"
+CHECK="$DIR/check-container-delta-index.sh"; GEN="$DIR/make-container-delta-index.sh"
+MKOCI="$(dirname "$0")/mkoci.sh"
+pass=0; fail=0
+PASS() { echo "  PASS  $1"; pass=$((pass+1)); }
+FAIL() { echo "  FAIL  $1${2:+ ($2)}"; fail=$((fail+1)); }
+ok() { if eval "$2"; then PASS "$1"; else FAIL "$1" "${3:-}"; fi; }
+for t in rauc jq openssl tar sha256sum awk gzip; do command -v "$t" >/dev/null || { echo "FATAL: $t missing" >&2; exit 1; }; done
+[ -x "$CHECK" ] && [ -x "$GEN" ] && [ -x "$MKOCI" ] || { echo "FATAL: checker, generator or mkoci missing" >&2; exit 1; }
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdi-XXXXXX")"; [ -d "$WORK" ] || { echo "FATAL: no work dir" >&2; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+export TMPDIR="$WORK"
+SHA() { sha256sum "$1" | cut -d' ' -f1; }
+mkkey() {  # <name>: a throwaway key and self-signed cert
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$WORK/$1.key" -out "$WORK/$1.crt" -subj "/CN=cdi-test-$1" -days 2 >/dev/null 2>&1 \
+    || { echo "FATAL: cannot make a test key" >&2; exit 1; }
+}
+mkkey good; mkkey other
+REL=BOSv1.6.3-rc2; PREV=BOSv1.6.2; D1='sha256:1111111111111111111111111111111111111111111111111111111111111111'
+D2='sha256:2222222222222222222222222222222222222222222222222222222222222222'; D3='sha256:3333333333333333333333333333333333333333333333333333333333333333'
+
+# fixture <dir> [key=good] [compat] [meta_release] [index_filter] [delta_bytes] — a signed index dir; returns nothing
+#   index_filter: a jq filter applied to index.json BEFORE signing (so the signature covers it)
+fixture() {
+  local d="$1" key="${2:-good}" compat="${3:-haos-dsgw210-container-index}" mrel="${4:-$REL}" filt="${5:-.}" dbytes="${6:-2000}"
+  rm -rf "$d"; mkdir -p "$d" "$WORK/b.$$"; rm -rf "$WORK/b.$$"; mkdir -p "$WORK/b.$$"
+  head -c "$dbytes" /dev/zero | tr '\0' 'x' > "$d/core-1-2.ocidelta"; ( cd "$d" && sha256sum core-1-2.ocidelta > core-1-2.ocidelta.sha256 )
+  local ds; ds="$(SHA "$d/core-1-2.ocidelta")"
+  jq -n --arg rel "$REL" --arg base "$PREV" --arg ds "$ds" --argjson sz "$dbytes" --arg d1 "$D1" --arg d2 "$D2" --arg d3 "$D3" '
+    {schema: 1, board: "dsgw210", arch: "aarch64", release: $rel, base_release: $base,
+     deltas: [{name: "core", image: "ghcr.io/example/core-aarch64",
+       from: {tag: "1", manifest_digest: $d1, diff_ids: [$d1, $d3]},
+       to: {tag: "2", manifest_digest: $d2, diff_ids: [$d2, $d3], compressed_digests: [$d2, $d3]},
+       file: "core-1-2.ocidelta", sha256: $ds, size: $sz,
+       delta_bytes: $sz, replaced_bytes: 10000, ratio: ($sz / 10000), required_bytes: (($sz + 10000) * 1.2 | ceil),
+       tool: {name: "oci-delta", commit: "15c02d0356635b40687523e20b5dadd34222cc83", patch: "oci-delta#97 blockwriter"}}],
+     generator: {repo: "ga-ops", commit: "0000000", run: "0"}}' | jq "$filt" > "$d/index.json"
+  cp "$d/index.json" "$WORK/b.$$/index.json"; openssl rand -out "$WORK/b.$$/padding.bin" 8192
+  printf '[update]\ncompatible=%s\nversion=%s\n\n[bundle]\nformat=verity\n\n[meta.ga-container]\nindex_sha256=%s\nrelease=%s\nschema=1\n' \
+    "$compat" "$mrel" "$(SHA "$d/index.json")" "$mrel" > "$WORK/b.$$/manifest.raucm"
+  rauc bundle --cert="$WORK/$key.crt" --key="$WORK/$key.key" "$WORK/b.$$" "$d/index.raucb" >"$WORK/rauc.$$.log" 2>&1 || { echo "FATAL: rauc bundle failed: $(tail -2 "$WORK/rauc.$$.log")" >&2; exit 1; }
+  rm -rf "$WORK/b.$$"
+}
+check() {  # <checker> <dir> [extra args] -> $OUT, $RC
+  local c="$1" d="$2"; shift 2
+  OUT="$("$c" --dir "$d" --keyring "$WORK/good.crt" --board dsgw210 --arch aarch64 --release "$REL" "$@" 2>&1)"; RC=$?
+}
+# red <label> <check-label-that-must-fail> <dir> [extra]: rc 1, and that very check named FAIL, and the checks ran
+red() {
+  local lbl="$1" want="$2" d="$3"; shift 3; check "$CHECK" "$d" "$@"
+  ok "CDI-02 $lbl: refused (rc 1)" "[ $RC -eq 1 ]" "rc=$RC: $(echo "$OUT" | tail -2)"
+  ok "CDI-02 $lbl: refused by '$want'" "echo \"\$OUT\" | grep -q '^FAIL $want'" "$(echo "$OUT" | grep '^FAIL' | head -3 | tr '\n' '|')"
+}
+
+# ── CDI-01: the good fixture ────────────────────────────────────────────────
+fixture "$WORK/good"
+check "$CHECK" "$WORK/good"; n="$(echo "$OUT" | sed -n 's/^checked \([0-9]*\) checks, 0 failed$/\1/p')"
+ok "CDI-01 good fixture passes (rc 0)" "[ $RC -eq 0 ]" "rc=$RC: $(echo "$OUT" | grep '^FAIL')"
+ok "CDI-01 good fixture ran at least 17 checks (found: ${n:-none})" "[ '${n:-0}' -ge 17 ]"
+printf '%s\n%s\n' "$D1" "$D3" > "$WORK/base.good"; printf '%s\n%s\n' "$D2" "$D3" > "$WORK/base.bad"
+check "$CHECK" "$WORK/good" --base "core=$WORK/base.good"
+ok "CDI-01 good fixture passes the base check with the right diff_ids" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q '^ok   5 base core'" "$(echo "$OUT" | tail -2)"
+# the same fixture dir twice must not be what a red case varies: every red case below is built by fixture() from the SAME generator
+
+# ── CDI-02: must flag ───────────────────────────────────────────────────────
+fixture "$WORK/r1"; ( cd "$WORK/r1" && rm index.raucb && printf 'not a bundle, no signature at all\n%.0s' $(seq 1 400) > index.raucb )
+red "unsigned index.raucb" "1 signature" "$WORK/r1"
+fixture "$WORK/r1b" other
+red "index.raucb signed with a key that is not in the keyring" "1 signature" "$WORK/r1b"
+fixture "$WORK/r2"; jq '.deltas[0].tag_note = "changed after signing"' "$WORK/r2/index.json" > "$WORK/r2/x" && mv "$WORK/r2/x" "$WORK/r2/index.json"
+red "index.json changed after signing" "4 index: sha256(index.json)" "$WORK/r2"
+fixture "$WORK/r3"
+red "base diff_id mismatch" "5 base core" "$WORK/r3" --base "core=$WORK/base.bad"
+fixture "$WORK/r4" good haos-dsgw210-container-index "$REL" '.arch = "armv7"'
+red "wrong arch in index.json" "4 arch" "$WORK/r4"
+fixture "$WORK/r5" good haos-ihost-container-index "$REL" '.board = "ihost"'
+red "wrong board (compatible)" "2 compatible" "$WORK/r5"
+red "wrong board (index.json.board)" "4 board" "$WORK/r5"
+fixture "$WORK/r6" good haos-dsgw210-container-index "$PREV" ".release = \"$PREV\""
+red "index of the previous release" "3 replay" "$WORK/r6"
+fixture "$WORK/r7" good haos-dsgw210
+red "index.raucb with the OS compatible" "2 compatible" "$WORK/r7"
+fixture "$WORK/r8" good haos-dsgw210-container-index "$REL" '.' 9500
+red "delta with ratio >= 0.9 published as built" "core Q3" "$WORK/r8"
+fixture "$WORK/r9" good haos-dsgw210-container-index "$REL" ".release = \"$PREV\""
+red "index.json.release != meta.release" "4 index: index.json.release" "$WORK/r9"
+fixture "$WORK/r10"; rm "$WORK/r10/core-1-2.ocidelta"
+red "delta file missing" "core file" "$WORK/r10"
+fixture "$WORK/r11"; printf 'y' >> "$WORK/r11/core-1-2.ocidelta"
+red "delta file changed (size and sha256)" "core size" "$WORK/r11"
+red "delta file changed (sha256)" "core sha256" "$WORK/r11"
+fixture "$WORK/r12" good haos-dsgw210-container-index "$REL" '.deltas = []'
+red "empty index" "deltas" "$WORK/r12"
+fixture "$WORK/r13" good haos-dsgw210-container-index "$REL" 'del(.deltas[0].required_bytes)'
+red "a seam field is missing" "schema fields" "$WORK/r13"
+fixture "$WORK/r14" good haos-dsgw210-container-index "$REL" '.schema = 2'
+red "index.json.schema is not 1" "4 schema" "$WORK/r14"
+# usage guards: the pinned board -> arch table
+"$CHECK" --dir "$WORK/good" --keyring "$WORK/good.crt" --board dsgw210 --arch armv7 --release "$REL" >/dev/null 2>&1; rc=$?
+ok "CDI-02 checker refuses board dsgw210 with arch armv7 (exit 2)" "[ $rc -eq 2 ]" "rc=$rc"
+
+# ── CDI-03: mutants of the LIVE checker ─────────────────────────────────────
+# mutant <name> <sed> <red dir> <label that must stop failing>
+mutant() {
+  local m="$WORK/mut.$1.sh"; sed "$2" "$CHECK" > "$m"; chmod +x "$m"
+  if cmp -s "$CHECK" "$m"; then FAIL "CDI-03 mutant $1 did not change the checker (extraction broke)"; return; fi
+  check "$m" "$3" "${@:5}"
+  ok "CDI-03 mutant '$1' no longer flags '$4' (the guard is what flags it)" "! echo \"\$OUT\" | grep -q '^FAIL $4'" "still flagged"
+}
+mutant nosig 's/^if \[ "\$rc" -ne 0 \]; then$/if false; then/' "$WORK/r1b" "1 signature"
+mutant nosha 's/\[ -n "\$M_SHA" \] && \[ "\$(sha "\$IJ")" = "\$M_SHA" \]/true/' "$WORK/r2" "4 index"
+mutant nocompat 's/^if \[ "\$COMPAT" = "\$WANT_COMPAT" \]; then/if true; then/' "$WORK/r7" "2 compatible"
+mutant noreplay 's/^if \[ "\$M_REL" = "\$REL" \]; then/if true; then/' "$WORK/r6" "3 replay"
+mutant noratio 's/\[ \$((delta \* 10)) -lt \$((repl \* 9)) \]/true/' "$WORK/r8" "core Q3"
+mutant nobase 's/elif \[ "\$have" = "\$want" \]; then/elif true; then/' "$WORK/r3" "5 base core" --base "core=$WORK/base.bad"
+mutant noarch 's/= "\$ARCH" \] && ok "4 index.json.arch/= "$ARCH" -o 1 ] \&\& ok "4 index.json.arch/' "$WORK/r4" "4 arch"
+
+# ── CDI-04: the generator ───────────────────────────────────────────────────
+mkdir -p "$WORK/bin" "$WORK/fx" "$WORK/l1" "$WORK/l2" "$WORK/l3"
+head -c 200000 /dev/urandom > "$WORK/l1/big.bin"; echo base > "$WORK/l1/f"; cp "$WORK/l1/big.bin" "$WORK/l2/big.bin"
+printf X | dd of="$WORK/l2/big.bin" bs=1 seek=1000 conv=notrunc 2>/dev/null; echo new > "$WORK/l2/f"; echo common > "$WORK/l3/c"
+"$MKOCI" "$WORK/fx/core-aarch64-1" arm64 "$WORK/l1" "$WORK/l3"; "$MKOCI" "$WORK/fx/core-aarch64-2" arm64 "$WORK/l2" "$WORK/l3"
+"$MKOCI" "$WORK/fx/same-1" arm64 "$WORK/l3"; "$MKOCI" "$WORK/fx/same-2" arm64 "$WORK/l3"
+"$MKOCI" "$WORK/fx/amd-2" amd64 "$WORK/l2" "$WORK/l3"
+# fake skopeo: docker://<image>:<ref> -> $FX/<image basename>-<ref>
+cat > "$WORK/bin/skopeo" <<'SK'
+#!/bin/bash
+src=""; dst=""; for a in "$@"; do case "$a" in docker://*) src="${a#docker://}" ;; oci-archive:*) dst="${a#oci-archive:}" ;; esac; done
+f="$FX/$(basename "${src%:*}" | sed 's#.*/##')-${src##*:}"; [ -f "$f" ] || { echo "fake skopeo: no fixture $f" >&2; exit 1; }
+cp "$f" "$dst"
+SK
+chmod +x "$WORK/bin/skopeo"
+# fake create tool: a file of $FAKE_DELTA_BYTES; pinned through a pin file of this test
+cat > "$WORK/bin/ga-oci-delta-create" <<'CT'
+#!/bin/bash
+[ "$#" -eq 4 ] || exit 2
+[ -z "${FAKE_FAIL:-}" ] || { echo "fake create failure" >&2; exit 1; }
+head -c "${FAKE_DELTA_BYTES:-3000}" /dev/zero | tr '\0' 'd' > "$3"
+CT
+chmod +x "$WORK/bin/ga-oci-delta-create"
+printf 'amd64\t%s\n' "$(SHA "$WORK/bin/ga-oci-delta-create")" > "$WORK/pins.tsv"
+gen() {  # <outdir> [args...] -> $OUT $RC; runs with the fake tools
+  local o="$1"; shift
+  OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="${PINS:-$WORK/pins.tsv}" \
+    "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$o" \
+    --create-tool "${TOOLBIN:-$WORK/bin/ga-oci-delta-create}" --key "$WORK/good.key" --cert "$WORK/good.crt" "$@" 2>&1)"; RC=$?
+}
+IMG_CORE='core|ghcr.io/example/core-aarch64|1|2'
+CD="releases/18.0/$REL/containers/dsgw210"
+gen "$WORK/o1" --image "$IMG_CORE"
+ok "CDI-04 built: rc 0 and 'status: built'" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ]" "rc=$RC: $(echo "$OUT" | tail -3)"
+ok "CDI-04 built: layout releases/<os>/<release>/containers/<board>/ with index.raucb index.json delta + sidecar" \
+  "[ -f '$WORK/o1/$CD/index.raucb' ] && [ -f '$WORK/o1/$CD/index.json' ] && [ -f '$WORK/o1/$CD/core-1-2.ocidelta' ] && [ -f '$WORK/o1/$CD/core-1-2.ocidelta.sha256' ]"
+ok "CDI-04 built: the checker passes on the published directory" "'$CHECK' --dir '$WORK/o1/$CD' --keyring '$WORK/good.crt' --board dsgw210 --arch aarch64 --release '$REL' >/dev/null"
+IJ="$WORK/o1/$CD/index.json"
+ok "CDI-04 built: delta_bytes = file size 3000, replaced_bytes = compressed size of the changed layer, ratio = delta / replaced" \
+  "[ \"\$(jq -r '.deltas[0].delta_bytes' '$IJ')\" = 3000 ] && [ \"\$(jq -r '.deltas[0].replaced_bytes' '$IJ')\" = \"\$(jq -r '.layers[0].size' <(tar -xOf '$WORK/fx/core-aarch64-2' blobs/sha256/\$(tar -xOf '$WORK/fx/core-aarch64-2' index.json | jq -r '.manifests[0].digest[7:]')))\" ]"
+ok "CDI-04 built: from/to diff_ids and compressed digests come from the images (2 layers each, 1 shared)" \
+  "[ \"\$(jq -r '.deltas[0] | [(.from.diff_ids|length), (.to.diff_ids|length), (.to.compressed_digests|length), (.from.diff_ids[1] == .to.diff_ids[1])] | @csv' '$IJ')\" = '2,2,2,true' ]"
+ok "CDI-04 built: tool pin recorded (commit 15c02d03...)" "[ \"\$(jq -r '.deltas[0].tool.commit' '$IJ')\" = 15c02d0356635b40687523e20b5dadd34222cc83 ]"
+ok "CDI-04 built: the signed index.raucb is the OS-incompatible container index" \
+  "rauc info --keyring='$WORK/good.crt' '$WORK/o1/$CD/index.raucb' 2>&1 | grep -q \"Compatible: *'haos-dsgw210-container-index'\""
+# the payload inside the bundle is index.json itself (extract the verified bundle)
+if command -v unsquashfs >/dev/null; then
+  rm -rf "$WORK/x1"; unsquashfs -no-progress -d "$WORK/x1" "$WORK/o1/$CD/index.raucb" >/dev/null 2>&1
+  ok "CDI-04 built: the bundle payload holds index.json (identical) and an 8 KiB padding.bin" "cmp -s '$WORK/x1/index.json' '$IJ' && [ \"\$(stat -c %s '$WORK/x1/padding.bin')\" = 8192 ]"
+fi
+# Q3: delta >= 0.9 x replaced
+repl="$(jq -r '.deltas[0].replaced_bytes' "$IJ")"
+OUT="$(FAKE_DELTA_BYTES=$((repl * 95 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-04 not_worth: rc 0, 'status: not_worth'" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: not_worth' ]" "rc=$RC: $(echo "$OUT" | tail -2)"
+ok "CDI-04 not_worth: no delta file, no index published" "[ ! -e '$WORK/o2/$CD/core-1-2.ocidelta' ] && [ ! -e '$WORK/o2/$CD/index.raucb' ] && [ ! -e '$WORK/o2/$CD/index.json' ]"
+OUT="$(FAKE_DELTA_BYTES=$((repl * 89 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2b" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-04 0.89 x replaced is still built (the boundary is 0.9)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ]" "$(echo "$OUT" | tail -2)"
+# off / no_base
+gen "$WORK/o3" --image "$IMG_CORE" --off
+ok "CDI-04 off: 'status: off', rc 0, nothing written" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: off' ] && [ ! -e '$WORK/o3' ]"
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "" --out "$WORK/o4" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-04 no_base: 'status: no_base', rc 0, nothing written" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: no_base' ] && [ ! -e '$WORK/o4' ]"
+# failed: create tool fails -> nothing left behind
+OUT="$(FAKE_FAIL=1 FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o5" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-04 failed: create tool error -> rc 1, 'status: failed', no file published" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(find '$WORK/o5' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -2)"
+# a wrong-arch image
+gen "$WORK/o6" --image 'amd|ghcr.io/example/amd|1|2'
+cp "$WORK/fx/core-aarch64-1" "$WORK/fx/amd-1"; gen "$WORK/o6" --image 'amd|ghcr.io/example/amd|1|2'
+ok "CDI-04 an image of the wrong architecture fails (config architecture amd64, board needs arm64)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'image architecture is .amd64.' && [ -z \"\$(find '$WORK/o6' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -2)"
+# an unchanged image gets no entry; the changed one is still built
+gen "$WORK/o7" --image 'same|ghcr.io/example/same|1|2' --image "$IMG_CORE"
+ok "CDI-04 an image with unchanged layers gets no delta; the other is built" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ \"\$(jq -r '[.deltas[].name] | join(\",\")' '$WORK/o7/$CD/index.json')\" = core ] && jq -e '.images[] | select(.name == \"same\" and .status == \"unchanged\")' '$WORK/o7/$CD/status.json' >/dev/null" "$(echo "$OUT" | tail -2)"
+# the create tool must be the pinned one
+printf 'amd64\t%s\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" > "$WORK/pins.wrong"
+PINS="$WORK/pins.wrong" gen "$WORK/o8" --image "$IMG_CORE"
+ok "CDI-04 a create tool that is not the pinned build is refused before anything runs" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'does not match its pin' && [ ! -e '$WORK/o8' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+# an unknown board and a board/arch mismatch
+OUT="$(GA_SKOPEO="$WORK/bin/skopeo" "$GEN" --board toaster --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o9" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-04 an unknown board is refused" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q \"unknown board\"" "rc=$RC"
+
+# ── CDI-05: the generator publishes nothing when its own checker refuses ───
+mkdir -p "$WORK/gm/scripts"; cp -r "$DIR" "$WORK/gm/scripts/container-delta"; cp -r "$ROOT/scripts/lib" "$WORK/gm/scripts/lib"
+# a mutant checker that always refuses: the generator must stop and leave nothing
+sed -i 's/^done_() { echo "checked \$n checks, \$bad failed";/done_() { echo "checked $n checks, 1 failed"; exit 1;/' "$WORK/gm/scripts/container-delta/check-container-delta-index.sh"
+cmp -s "$CHECK" "$WORK/gm/scripts/container-delta/check-container-delta-index.sh" && FAIL "CDI-05 mutant checker did not change the checker (extraction broke)"
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$WORK/gm/scripts/container-delta/make-container-delta-index.sh" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o10" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-05 a generator whose own checker refuses publishes nothing (rc 1, status failed, no files)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'fails its own checker' && [ -z \"\$(find '$WORK/o10' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -2)"
+
+# ── CDI-06: no literal /tmp in the scripts ─────────────────────────────────
+ok "CDI-06 no literal /tmp in the generator, the checker or the build wrapper" "! grep -nE '(^|[ \"=:(])/tmp' '$GEN' '$CHECK' '$DIR/build-ga-oci-delta-create.sh' | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#'"
+
+# ── CDI-07: the create tool pin (amd64 only) and its build wrapper ─────────
+CP="$DIR/ga-oci-delta-create-pins.tsv"; CB="$DIR/build-ga-oci-delta-create.sh"
+cbody="$(grep -v '^#' "$CP" | grep -v '^$')"
+ok "CDI-07 the create pin file holds exactly one pin: amd64, 64 lowercase hex" "[ \"\$(printf '%s\\n' \"$cbody\" | awk -F'\\t' 'NF == 2 && \$1 == \"amd64\" && \$2 ~ /^[0-9a-f]{64}\$/' | wc -l)\" = 1 ] && [ \"\$(printf '%s\\n' \"$cbody\" | wc -l)\" = 1 ]" "$cbody"
+"$CB" aarch64 "$WORK/x" >/dev/null 2>&1; rc=$?
+ok "CDI-07 the create wrapper refuses an architecture that is not pinned (aarch64, exit 2, nothing produced)" "[ $rc -eq 2 ] && [ ! -e '$WORK/x' ]" "rc=$rc"
+head -c 100 /dev/urandom > "$WORK/notool"
+"$CB" --verify amd64 "$WORK/notool" >/dev/null 2>&1; rc=$?
+ok "CDI-07 --verify refuses a file that is not the pinned build (exit 1)" "[ $rc -eq 1 ]" "rc=$rc"
+printf 'amd64\t%s\n' "$(SHA "$WORK/notool")" > "$WORK/pins.notool"
+GA_OCI_DELTA_PINS="$WORK/pins.notool" "$CB" --verify amd64 "$WORK/notool" >/dev/null 2>&1; rc=$?
+ok "CDI-07 --verify accepts a file whose hash is in the pin file (the same check goes green)" "[ $rc -eq 0 ]" "rc=$rc"
+
+# ── optional: the REAL create tool, and a real fixture set ─────────────────
+if [ -n "${GA_CDX_REAL_CREATE:-}" ]; then
+  printf 'amd64\t%s\n' "$(SHA "$GA_CDX_REAL_CREATE")" > "$WORK/pins.real"
+  PINS="$WORK/pins.real" TOOLBIN="$GA_CDX_REAL_CREATE" gen "$WORK/o11" --image "$IMG_CORE"
+  ok "CDI-04 REAL create tool: built, checker passes, delta is smaller than the changed layer" \
+    "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ \"\$(jq -r '.deltas[0].ratio < 1' '$WORK/o11/$CD/index.json')\" = true ]" "rc=$RC $(echo "$OUT" | tail -3)"
+elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ]; then FAIL "CDI-04 REAL create tool required (GA_CDX_REQUIRE_REAL) but GA_CDX_REAL_CREATE is not set"
+else echo "  note  GA_CDX_REAL_CREATE not set: the generator ran with the fake create tool only"; fi
+if [ -n "${GA_CDX_REAL_FIXTURE:-}" ]; then
+  f="$GA_CDX_REAL_FIXTURE"; read -r rb ra rr < "$f/params"
+  OUT="$("$CHECK" --dir "$f" --keyring "$f/cert.pem" --board "$rb" --arch "$ra" --release "$rr" 2>&1)"; RC=$?
+  ok "CDI-01 REAL fixture $(basename "$f") passes" "[ $RC -eq 0 ]" "$(echo "$OUT" | grep '^FAIL' | head -3)"
+fi
+
+echo "container_delta_index: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
