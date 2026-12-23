@@ -162,7 +162,7 @@ template `manifest.raucm.gtpl` (`buildroot-external/ota/` on the 1.5 line, `haos
 `[image.boot]` whenever `BOOT_SPL=true`, which the iHost `meta` sets): the
 bundle has four images, `boot` (boot.vfat) and `spl` (spl.img) both with an
 `install` hook. `rauc install` would therefore rewrite the SPL region of the
-boot disk (raw `dd`) and `cp -rf` over the SHARED boot partition
+boot disk (raw `dd`; since #1277 only when the bytes differ, see "The bootloader slot") and `cp -rf` over the SHARED boot partition
 (`rauc-hook install_boot`). On a healthy device a power loss there can brick
 BOTH slots. (Checked against the July bundle and the template; the rc12/rc13
 bundles on the builder were not unpacked.)
@@ -265,6 +265,79 @@ slot then reads 1.6 and `mark-active other && reboot` boots it; (3) power loss
 during the write: the booted slot boots again and the half-written slot is not
 selected; (4) a second request is `skipped: same line`; (5) rootfs mount of the
 other slot for the release read works on the iHost (erofs, read-only).
+
+## The bootloader slot: written only when it differs (Odoo #1277, ADR-0047)
+
+There is one bootloader per disk (`spl.0`, no A/B) and a RAUC rollback does not
+restore it. The bundle carries it as `spl.img` with an `install` hook, so the hook
+(`ota/rauc-hook`, `install_spl()`, GA patch `0114`) decides what happens to it:
+
+| state of the disk against `spl.img`      | what the hook does                                   | exit |
+|------------------------------------------|------------------------------------------------------|------|
+| every range equal                        | nothing is written, one log line says so             | 0    |
+| a range differs (or the disk is short)   | writes as before, reads back from the media, verifies | 0    |
+| cannot be compared (no uncached read)    | writes as before, announces `UNVERIFIED` on stderr   | 0    |
+| write error, or read-back differs        | the write is repeated, 3 attempts in all             |      |
+| still wrong after 3 attempts             | loud last stderr line ("NOT verified ... do NOT reboot") | 14 |
+
+Exit 14 aborts the install in RAUC; `ga-rauc-install` reboots only after a
+successful `rauc install`, so a bootloader that could not be verified is not
+followed by a reboot. The next install compares again and repairs (a power cut that
+tore the write leaves a difference, and a difference is rewritten).
+
+**The ranges** are the ones the hook always wrote: GPT (the iHost; the DSGW-210's
+hybrid layout is read as `gpt` by `sfdisk`) bytes 32768 up to the end of `spl.img`
+(16 MiB, so sectors 64 to 32767); MBR the 440 bytes of boot code and bytes 512 to the
+end. They are compared with `dd iflag=direct` (else after `drop_caches`) into
+`cmp -n`, never from the page cache and never through `/tmp` (15 MB on a device).
+
+**What today's write does to the rest of the disk.** GPT: the header (LBA 1), the
+entries (LBA 2-33) and the backup table are outside the range, so they are not
+touched. MBR: the disk signature and the partition table (bytes 440-511) are outside
+the range. Inside the range there is the bootloader and zero fill. The iHost
+bootloader keeps no environment on the disk (`CONFIG_ENV_IS_NOWHERE`; RAUC's
+BOOT_ORDER lives in the `hassos-bootstate` partition). The DSGW-210 U-Boot is built
+with `CONFIG_ENV_IS_IN_MMC` (rock64 defaults: offset `0x3F8000`, size `0x8000`, inside the
+range; device index 1, not the eMMC at index 0 - read from the built `.config`, not yet
+checked on a device); no script or hook in this tree calls `saveenv`, so that area is
+zero fill in `spl.img`. If a device ever did save an environment there, the comparison
+reports a difference and the area is rewritten with zeros exactly as before; the skip
+never preserves it.
+
+**Why the bytes are now stable.** U-Boot embeds its build time (the version banner
+two or three times, the FIT timestamp in `u-boot.itb`, and on the DSGW-210 the FIT hash
+over the U-Boot that carries the banner). `buildroot-external/uboot-reproducible.mk`
+pins `SOURCE_DATE_EPOCH` for U-Boot's own build to a constant; nothing else in the image
+gets a new timestamp. Measured between two released builds with different build times:
+
+| board    | differing bytes | where                                                              |
+|----------|-----------------|--------------------------------------------------------------------|
+| iHost    | 24              | banner `0xe34e`, `0x197b4`, `0x846927` (18 B each, month and day kept); FIT timestamp `0x80004d` (3 B) |
+| DSGW-210 | 56              | banner `0x24a89`, `0x897c49` (22 B); FIT timestamp `0x80004c` (4 B); FIT hash `0x8001a4` (32 B) |
+
+Measured on two clean U-Boot builds of the same tree, built 3 to 5 minutes apart: without
+the pin 14 bytes differ (iHost) and 38 bytes (DSGW-210: banner at `0x1ca9b`, `0x88fc5b`,
+the 32-byte FIT hash at `0x7f81a4`); with the pin 0 bytes differ on both boards, and the
+pinned build differs from an unpinned one only in the banner, FIT timestamp and FIT hash
+bytes (21 and 43 bytes). Two clean builds are byte-identical (see "Checks" below). A change of
+any real input (U-Boot version, patch, config fragment, rkbin or ATF blob, toolchain)
+changes the bytes and so the next OTA writes: the hook compares bytes, not versions.
+The constant is never changed per release; changing it rewrites every device once.
+
+**The first OTA after this change** still writes once on a device whose bootloader
+was built at another time: its disk differs from the pinned build. That is expected,
+not a fault, and the equality is not faked.
+
+**Checks.** `tests/gates/rauc_hook_spl` (CI: file-backed GPT, MBR and hybrid disks, busybox
+and GNU tools, loop devices; every case watches the writes, not the result; 13 mutations
+of the hook) and `tests/gates/uboot_reproducible` (CI, static: the pin is wired and is a
+literal constant). The byte comparison of two real builds needs a toolchain and runs on
+the build host: `scripts/check-uboot-reproducible.sh <ihost|dsgw210> <own work dir>`
+(`--control` switches the pin off and must make it fail).
+
+**Not proven by these checks:** a write on a real eMMC or SD card (the loop device has
+no O_DIRECT alignment or flush behaviour of its own), a power cut on the bench, and
+that a device boots the pinned build. Bench list: PR description.
 
 ## Where it is proven
 

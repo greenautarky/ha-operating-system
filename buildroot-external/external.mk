@@ -11,6 +11,10 @@ include $(sort $(wildcard $(BR2_EXTERNAL_GA_HAOS_PATH)/package/*/*.mk))
 # Hooks only (read at recipe time), so it can follow the package includes.
 include $(BR2_EXTERNAL_GA_HAOS_PATH)/go-modfloor.mk
 
+# U-Boot with a pinned SOURCE_DATE_EPOCH, so an unchanged bootloader is byte-identical
+# between builds and the RAUC hook can skip the write (Odoo #1277, ADR-0047).
+include $(BR2_EXTERNAL_GA_HAOS_PATH)/uboot-reproducible.mk
+
 # CPE identifiers for upstream Buildroot packages that ship without one.
 #
 # Without a CPE, Buildroot's cve-check cannot match a package against NVD at

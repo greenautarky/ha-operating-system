@@ -1523,6 +1523,40 @@ jobs:
       # untouched, an accepted install writes the slot AND the pinned key (Odoo #1981).
       - name: vccio5 install-check hook through a real RAUC (Odoo #1981)
         run: ./tests/gates/vccio5_rauc_hook/rauc_e2e.sh
+      # install_spl() behind a REAL `rauc service` (Odoo #1277): the bundle's spl image has an
+      # `install` hook; a differing disk is written and verified, the same bundle again writes
+      # NOTHING, an unwritable disk makes RAUC's install fail with the hook's exit 14 and reason.
+      - name: bootloader slot hook through a real RAUC (Odoo #1277)
+        run: |
+          set -euo pipefail
+          command -v sfdisk >/dev/null && command -v jq >/dev/null && command -v chattr >/dev/null \
+            || timeout 300 sudo apt-get install -y -qq util-linux jq e2fsprogs
+          ./tests/gates/rauc_hook_spl/rauc_e2e.sh
+
+      # Odoo #1277 / ADR-0047: the hook's install_spl() wrote the one and only bootloader on EVERY
+      # OS OTA. It now writes only when the disk differs from spl.img, then reads back and verifies
+      # (3 attempts, exit 14). Drives the LIVE patched hook on file-backed GPT / MBR / hybrid disks
+      # under dash+GNU tools AND busybox ash+applets (the image's), and on real loop devices (kernel
+      # write counters, a too-short device). Writes are WATCHED (dd shim, mtime,
+      # sector counter), not inferred from the result. 13 mutations of the hook must go red.
+      # busybox, gdisk (hybrid fixture) and the loop section are REQUIRED here, never skipped.
+      - name: RAUC hook writes the bootloader only when it differs (Odoo #1277, ADR-0047)
+        env:
+          GA_GATE_REQUIRE_BUSYBOX: "1"
+          GA_GATE_REQUIRE_LOOP: "1"
+        run: |
+          set -euo pipefail
+          command -v busybox >/dev/null && command -v sgdisk >/dev/null && command -v jq >/dev/null \
+            || timeout 300 sudo apt-get install -y -qq busybox-static gdisk jq
+          ./tests/gates/rauc_hook_spl/selftest.sh
+
+      # The static half of "an unchanged bootloader is byte-identical between builds" (Odoo #1277):
+      # U-Boot's SOURCE_DATE_EPOCH is a literal constant in buildroot-external/uboot-reproducible.mk,
+      # evaluated with make; a missing include/pin, a non-number and a value taken from date/git go
+      # red. The byte comparison of two real builds needs a toolchain and runs on the builder:
+      # scripts/check-uboot-reproducible.sh (docs/RAUC-SLOTS.md, "The bootloader slot").
+      - name: U-Boot SOURCE_DATE_EPOCH is pinned (Odoo #1277, static half)
+        run: ./tests/gates/uboot_reproducible/selftest.sh
 
       # RAUC-SIG-01's REAL code (extracted from the live runner) against bundles signed by a
       # throwaway CA with the real rauc installed above (Odoo #1632): right CA passes, another CA,
