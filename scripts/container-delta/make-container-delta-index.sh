@@ -113,6 +113,17 @@ fetch() {  # <image> <ref> <file>
   "$SKOPEO" "${args[@]}" "docker://$1:$2" "oci-archive:$3" || die "cannot fetch $1:$2"
 }
 
+# reg_digest <image> <ref> -> the manifest digest the REGISTRY serves for the board's platform. skopeo converts a docker
+# schema2 manifest to the OCI one when it writes an oci-archive, so the archive's manifest digest is not the registry's
+# (measured on the Core fixture 2026-12-23); the index records the registry's, the layers and diff_ids are unchanged.
+reg_digest() {
+  local args=(inspect --raw "${SKOPEO_PLAT[@]}"); [ -z "$AUTH" ] || args+=(--authfile "$AUTH")
+  "$SKOPEO" "${args[@]}" "docker://$1:$2" > "$WORK/raw.json" || die "cannot read the manifest of $1:$2"
+  if jq -e '.manifests' "$WORK/raw.json" >/dev/null 2>&1; then
+    jq -r --arg g "$GOARCH_" '[.manifests[] | select(.platform.architecture == $g)][0].digest // empty' "$WORK/raw.json"
+  else printf 'sha256:%s\n' "$(sha "$WORK/raw.json")"; fi
+}
+
 ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"; STATUS="$WORK/status.jsonl"; : > "$STATUS"
 mkdir -p "$WORK/stage" "$WORK/tmp"
 for spec in "${IMAGES[@]}"; do
@@ -121,6 +132,8 @@ for spec in "${IMAGES[@]}"; do
   case "$NAME$FROM$TO" in */*|*..*|*" "*) die "bad name or ref in '$spec'" ;; esac
   fetch "$IMAGE" "$FROM" "$WORK/$NAME.from.oci"; fetch "$IMAGE" "$TO" "$WORK/$NAME.to.oci"
   FI="$(oci_info "$WORK/$NAME.from.oci")"; TI="$(oci_info "$WORK/$NAME.to.oci")"
+  RFD="$(reg_digest "$IMAGE" "$FROM")"; RTD="$(reg_digest "$IMAGE" "$TO")"
+  [[ "$RFD" =~ ^sha256:[0-9a-f]{64}$ ]] && [[ "$RTD" =~ ^sha256:[0-9a-f]{64}$ ]] || die "$NAME: no registry manifest digest for $FROM / $TO"
   for w in "$FI" "$TI"; do [ "$(jq -r .config_arch <<<"$w")" = "$GOARCH_" ] || die "$NAME: image architecture is '$(jq -r .config_arch <<<"$w")', board $BOARD needs $GOARCH_"; done
   # replaced bytes = compressed size of the target layers whose diff_id the base does not have
   REPL="$(jq -n --argjson f "$FI" --argjson t "$TI" '[range(0; $t.diff_ids | length) as $i | select(($f.diff_ids | index($t.diff_ids[$i])) == null) | $t.layers[$i].size] | add // 0')"
@@ -138,10 +151,10 @@ for spec in "${IMAGES[@]}"; do
   fi
   ga_write_sha_sidecar "$WORK/stage/$F"
   jq -nc --arg n "$NAME" --arg img "$IMAGE" --arg ft "$FROM" --arg tt "$TO" --argjson f "$FI" --argjson t "$TI" \
-     --arg file "$F" --arg sha "$(sha "$WORK/stage/$F")" --argjson size "$DELTA" --argjson repl "$REPL" --arg commit "$COMMIT" '
+     --arg rfd "$RFD" --arg rtd "$RTD" --arg file "$F" --arg sha "$(sha "$WORK/stage/$F")" --argjson size "$DELTA" --argjson repl "$REPL" --arg commit "$COMMIT" '
     {name: $n, image: $img,
-     from: {tag: $ft, manifest_digest: $f.manifest_digest, diff_ids: $f.diff_ids},
-     to: {tag: $tt, manifest_digest: $t.manifest_digest, diff_ids: $t.diff_ids, compressed_digests: [$t.layers[].digest]},
+     from: {tag: $ft, manifest_digest: $rfd, diff_ids: $f.diff_ids},
+     to: {tag: $tt, manifest_digest: $rtd, diff_ids: $t.diff_ids, compressed_digests: [$t.layers[].digest]},
      file: $file, sha256: $sha, size: $size,
      delta_bytes: $size, replaced_bytes: $repl, ratio: (($size / $repl * 10000 | round) / 10000),
      required_bytes: ((($size + $repl) * 12 + 9) / 10 | floor),

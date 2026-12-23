@@ -34,8 +34,13 @@ WRAPPER="$HERE/$TOOL"
 USAGE="usage: build-ga-oci-delta-apply.sh <amd64|aarch64|armv7> <out-file> | --verify <amd64|aarch64|armv7> <file>"
 
 # ── pins ────────────────────────────────────────────────────────────────────
-# Toolchain: official golang image (go1.27.5, bookworm), by digest. Measured 2026-12-23.
-IMG="golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e"
+# Toolchain: official golang image (go1.26.12, bookworm), by digest. Measured 2026-12-23.
+# The toolchain is part of the RESULT, not only of the build: the decoder recompresses every rebuilt layer with Go's
+# compress/gzip and the digest must equal the registry's. The Core layers of our registry reproduce byte for byte with
+# go1.24.13, go1.25.14 and go1.26.12 and do NOT with go1.27.5 (measured 2026-12-23 on a 373 KB layer of the aarch64
+# Core: 134860 bytes in the registry and with go1.24-1.26, 140585 bytes with go1.27.5). So this pin must not move to a
+# Go release whose compress/flate output differs, and the apply proof (verify-container-delta-apply.sh) is run in CI.
+IMG="golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0"
 # Source: fetched with git at the pinned commit; commit id AND tree hash are checked
 # (git objects are content-addressed; a tarball sha256 is not byte-stable).
 SRC_URL="https://github.com/containers/oci-delta.git"

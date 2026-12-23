@@ -15,6 +15,7 @@
 #           failed (nothing left behind), unchanged image, wrong-arch image, create tool not the pinned one
 #   CDI-05  the generator publishes nothing when its own checker refuses (mutant checker)
 #   CDI-06  the scripts hold no literal /tmp
+#   CDI_VERBOSE=1 prints the checker's refusal lines of every red case
 #   GA_CDX_REAL_CREATE=<ga-oci-delta-create binary> additionally runs the generator with the REAL tool
 #   GA_CDX_REAL_FIXTURE=<dir> additionally checks a real fixture set (index.raucb, index.json, cert.pem, board arch release)
 set -u
@@ -70,6 +71,7 @@ check() {  # <checker> <dir> [extra args] -> $OUT, $RC
 red() {
   local lbl="$1" want="$2" d="$3"; shift 3; check "$CHECK" "$d" "$@"
   ok "CDI-02 $lbl: refused (rc 1)" "[ $RC -eq 1 ]" "rc=$RC: $(echo "$OUT" | tail -2)"
+  [ -z "${CDI_VERBOSE:-}" ] || echo "$OUT" | grep '^FAIL' | cut -c1-200 | sed 's/^/          checker: /'
   ok "CDI-02 $lbl: refused by '$want'" "echo \"\$OUT\" | grep -q '^FAIL $want'" "$(echo "$OUT" | grep '^FAIL' | head -3 | tr '\n' '|')"
 }
 
@@ -85,7 +87,9 @@ ok "CDI-01 good fixture passes the base check with the right diff_ids" "[ $RC -e
 
 # ── CDI-02: must flag ───────────────────────────────────────────────────────
 fixture "$WORK/r1"; ( cd "$WORK/r1" && rm index.raucb && printf 'not a bundle, no signature at all\n%.0s' $(seq 1 400) > index.raucb )
-red "unsigned index.raucb" "1 signature" "$WORK/r1"
+red "unsigned index.raucb (a plain file, no signature at all)" "1 signature" "$WORK/r1"
+fixture "$WORK/r1c"; sz="$(stat -c %s "$WORK/r1c/index.raucb")"; head -c $((sz - 8)) "$WORK/r1c/index.raucb" > "$WORK/r1c/x"; head -c 8 /dev/zero >> "$WORK/r1c/x"; mv "$WORK/r1c/x" "$WORK/r1c/index.raucb"
+red "index.raucb with its signature cut off (signature size 0)" "1 signature" "$WORK/r1c"
 fixture "$WORK/r1b" other
 red "index.raucb signed with a key that is not in the keyring" "1 signature" "$WORK/r1b"
 fixture "$WORK/r2"; jq '.deltas[0].tag_note = "changed after signing"' "$WORK/r2/index.json" > "$WORK/r2/x" && mv "$WORK/r2/x" "$WORK/r2/index.json"
@@ -148,6 +152,10 @@ cat > "$WORK/bin/skopeo" <<'SK'
 #!/bin/bash
 src=""; dst=""; for a in "$@"; do case "$a" in docker://*) src="${a#docker://}" ;; oci-archive:*) dst="${a#oci-archive:}" ;; esac; done
 f="$FX/$(basename "${src%:*}" | sed 's#.*/##')-${src##*:}"; [ -f "$f" ] || { echo "fake skopeo: no fixture $f" >&2; exit 1; }
+if [ "$1" = inspect ]; then   # --raw: the registry serves a DOCKER schema2 manifest (not the OCI one of the archive): a distinct digest
+  tar -xOf "$f" "blobs/sha256/$(tar -xOf "$f" index.json | jq -r '.manifests[0].digest[7:]')" | jq -c '.mediaType = "application/vnd.docker.distribution.manifest.v2+json"'
+  exit 0
+fi
 cp "$f" "$dst"
 SK
 chmod +x "$WORK/bin/skopeo"
@@ -178,6 +186,8 @@ ok "CDI-04 built: delta_bytes = file size 3000, replaced_bytes = compressed size
   "[ \"\$(jq -r '.deltas[0].delta_bytes' '$IJ')\" = 3000 ] && [ \"\$(jq -r '.deltas[0].replaced_bytes' '$IJ')\" = \"\$(jq -r '.layers[0].size' <(tar -xOf '$WORK/fx/core-aarch64-2' blobs/sha256/\$(tar -xOf '$WORK/fx/core-aarch64-2' index.json | jq -r '.manifests[0].digest[7:]')))\" ]"
 ok "CDI-04 built: from/to diff_ids and compressed digests come from the images (2 layers each, 1 shared)" \
   "[ \"\$(jq -r '.deltas[0] | [(.from.diff_ids|length), (.to.diff_ids|length), (.to.compressed_digests|length), (.from.diff_ids[1] == .to.diff_ids[1])] | @csv' '$IJ')\" = '2,2,2,true' ]"
+ok "CDI-04 built: manifest_digest is the REGISTRY's (sha256 of the raw manifest it serves), not the converted OCI manifest of the archive" \
+  "[ \"\$(jq -r '.deltas[0].to.manifest_digest' '$IJ')\" = \"sha256:\$(tar -xOf '$WORK/fx/core-aarch64-2' blobs/sha256/\$(tar -xOf '$WORK/fx/core-aarch64-2' index.json | jq -r '.manifests[0].digest[7:]') | jq -c '.mediaType = \"application/vnd.docker.distribution.manifest.v2+json\"' | sha256sum | cut -c1-64)\" ]"
 ok "CDI-04 built: tool pin recorded (commit 15c02d03...)" "[ \"\$(jq -r '.deltas[0].tool.commit' '$IJ')\" = 15c02d0356635b40687523e20b5dadd34222cc83 ]"
 ok "CDI-04 built: the signed index.raucb is the OS-incompatible container index" \
   "rauc info --keyring='$WORK/good.crt' '$WORK/o1/$CD/index.raucb' 2>&1 | grep -q \"Compatible: *'haos-dsgw210-container-index'\""
