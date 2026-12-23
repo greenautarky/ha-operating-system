@@ -5,18 +5,23 @@ GA delta of the bundle hook (Odoo #1277, ADR-0047, owner decision 2026-12-23):
 install_spl() rewrote the one and only bootloader (no A/B, not restored by a
 RAUC rollback) on every OS OTA, even when spl.img was unchanged. It now compares
 the exact ranges it would write (GPT: from sector 64; MBR: the 440 bytes plus from
-sector 1) with spl.img, reading the media itself (iflag=direct, else drop_caches),
-and skips the write when they are equal. Different, or not comparable: written as
-before (conv=notrunc,fsync), read back and verified, up to 3 attempts; still wrong
-after that is loud and exit 14 (RAUC aborts the install, nothing reboots). Board
-neutral: the same code for every board that ships the hook. Gate:
-tests/gates/rauc_hook_spl.
+sector 1) with spl.img, reading the media itself with 32 KiB blocks (iflag=direct,
+else drop_caches), and skips the write when they are equal. Different, or not
+comparable: written as before (conv=notrunc,fsync), then sync + drop_caches, read
+back and verified, up to 3 attempts; still wrong after that is loud and exit 14
+(RAUC aborts the install, nothing reboots). A marker on the data partition
+(/mnt/data/ga-bootloader-unverified: boot id + time) is set before the first
+write, removed after a verified write or an equal read, and kept after exit 14, so
+our own reboot paths can refuse (ga-bootloader-guard). The O_DIRECT probe opens
+the disk (count=0) instead of dd's stdout. No environment overrides: nothing an
+inherited variable could redirect. Board neutral: the same code for every board
+that ships the hook. Gate: tests/gates/rauc_hook_spl.
 ---
 diff --git a/buildroot-external/ota/rauc-hook b/buildroot-external/ota/rauc-hook
-index cc42cf5..2be7cd0 100755
+index cc42cf5..903ed93 100755
 --- a/buildroot-external/ota/rauc-hook
 +++ b/buildroot-external/ota/rauc-hook
-@@ -47,23 +47,137 @@ install_boot() {
+@@ -47,6 +47,113 @@ install_boot() {
      fi
  }
  
@@ -34,20 +39,54 @@ index cc42cf5..2be7cd0 100755
 +#                             missing verification is announced at the same level
 +# The compared and written ranges are the ones the hook always wrote: GPT from
 +# sector 64 to the end of spl.img; MBR the 440 bytes of boot code plus sector 1 to
-+# the end. Reads never come from the page cache: iflag=direct, else drop_caches.
-+# GA_SPL_DEVICE_ROOT overrides the disk and exists for the gate
-+# tests/gates/rauc_hook_spl only.
++# the end. Reads never come from the page cache: iflag=direct, else drop_caches;
++# they always use 32 KiB blocks (page-aligned buffers, also in busybox dd) over a
++# range rounded out to whole blocks.
++# A marker on the data partition says "a bootloader write is not verified": it is set
++# before the first write, removed after a verified write (or after a read that finds
++# the disk equal), and KEPT after exit 14. It carries the boot id of the boot that set
++# it: our own reboot paths (ga-bootloader-guard) refuse to reboot while the marker
++# belongs to the RUNNING boot. A marker from an earlier boot (power cut in the middle
++# of a write, device booted again) proves the bootloader as written is bootable, so it
++# does not block anything; the next OTA compares and repairs. A marker that cannot be
++# written is announced loudly and does not block the update.
++# There are no environment overrides here: a variable inherited from RAUC's
++# environment must never redirect a write (tests/gates/rauc_hook_spl substitutes the
++# literal paths in a copy instead).
++
++# ga_spl_marker_set / ga_spl_marker_clear
++ga_spl_marker_set() {
++    { printf 'boot_id=%s\nsince=%s\n' "$(cat /proc/sys/kernel/random/boot_id)" "$(date +%s)" \
++        > /mnt/data/ga-bootloader-unverified.new \
++      && mv -f /mnt/data/ga-bootloader-unverified.new /mnt/data/ga-bootloader-unverified \
++      && sync; } 2> /dev/null \
++        || echo "GA SPL: cannot write the marker /mnt/data/ga-bootloader-unverified - the reboot guard is NOT armed for this write (the update goes on)" >&2
++}
++ga_spl_marker_clear() {
++    if [ -e /mnt/data/ga-bootloader-unverified ]; then
++        rm -f /mnt/data/ga-bootloader-unverified /mnt/data/ga-bootloader-unverified.new 2> /dev/null \
++            || echo "GA SPL: cannot remove the marker /mnt/data/ga-bootloader-unverified" >&2
++        sync
++    fi
++}
++
++# ga_spl_flush: write back and forget cached blocks (best effort; the direct reads
++# are the proof, this is independent of dd)
++ga_spl_flush() {
++    sync
++    { echo 3 > /proc/sys/vm/drop_caches; } 2> /dev/null || true
++}
 +
 +# ga_spl_uncached <disk> -> 0 when the next read of <disk> comes from the media
 +ga_spl_uncached() {
 +    GA_SPL_RD=""
-+    if dd if="$1" iflag=direct bs=512 count=1 of=/dev/null 2> /dev/null; then
++    if dd if="$1" iflag=direct bs=32768 count=1 of=/dev/null 2> /dev/null; then
 +        GA_SPL_RD="iflag=direct"
 +        return 0
 +    fi
 +    sync
-+    { echo 3 > "${GA_SPL_DROP_CACHES:-/proc/sys/vm/drop_caches}"; } 2> /dev/null || return 1
-+    dd if="$1" bs=512 count=1 of=/dev/null 2> /dev/null
++    { echo 3 > /proc/sys/vm/drop_caches; } 2> /dev/null || return 1
++    dd if="$1" bs=32768 count=1 of=/dev/null 2> /dev/null
 +}
 +
 +# ga_spl_cmp <disk> <image> <offset> <length>  (bytes)
@@ -56,13 +95,11 @@ index cc42cf5..2be7cd0 100755
 +ga_spl_cmp() {
 +    [ "$4" -gt 0 ] || return 2
 +    ga_spl_uncached "$1" || return 2
-+    # read whole sectors that cover the range, skip into them for the compare
-+    _sc_a0=$(( $3 / 512 * 512 ))
-+    _sc_n=$(( ($3 + $4 - _sc_a0 + 511) / 512 * 512 ))
-+    _sc_bs=512
-+    if [ $(( _sc_a0 % 32768 )) -eq 0 ] && [ $(( _sc_n % 32768 )) -eq 0 ]; then _sc_bs=32768; fi
++    # whole 32 KiB blocks that cover the range; cmp skips into them
++    _sc_a0=$(( $3 / 32768 * 32768 ))
++    _sc_n=$(( ($3 + $4 - _sc_a0 + 32767) / 32768 * 32768 ))
 +    # shellcheck disable=SC2086  # GA_SPL_RD is one flag or empty
-+    if dd if="$1" ${GA_SPL_RD} bs=${_sc_bs} skip=$(( _sc_a0 / _sc_bs )) count=$(( _sc_n / _sc_bs )) 2> /dev/null \
++    if dd if="$1" ${GA_SPL_RD} bs=32768 skip=$(( _sc_a0 / 32768 )) count=$(( _sc_n / 32768 )) 2> /dev/null \
 +        | cmp -s -n "$4" - "$2" $(( $3 - _sc_a0 )) "$3"; then
 +        return 0
 +    fi
@@ -96,23 +133,17 @@ index cc42cf5..2be7cd0 100755
 +}
 +
  install_spl() {
--    DEVICE_CHILD="$(findfs LABEL="hassos-boot")"
--    DEVICE_ROOT="/dev/$(lsblk -no pkname "${DEVICE_CHILD}")"
-+    if [ -n "${GA_SPL_DEVICE_ROOT:-}" ]; then
-+        DEVICE_ROOT="${GA_SPL_DEVICE_ROOT}"
-+    else
-+        DEVICE_CHILD="$(findfs LABEL="hassos-boot")"
-+        DEVICE_ROOT="/dev/$(lsblk -no pkname "${DEVICE_CHILD}")"
-+    fi
-     PART_TABLE="$(sfdisk -lqJ "${DEVICE_ROOT}")"
+     DEVICE_CHILD="$(findfs LABEL="hassos-boot")"
+     DEVICE_ROOT="/dev/$(lsblk -no pkname "${DEVICE_CHILD}")"
+@@ -54,16 +161,55 @@ install_spl() {
      PART_LABEL="$(echo "${PART_TABLE}" | jq -r '.partitiontable.label')"
      FLAGS=""
  
 -    if dd oflag=direct if=/dev/null 2> /dev/null; then
-+    # Probe the DISK for O_DIRECT and write nothing (count=0). The probe used to be
-+    # `dd oflag=direct if=/dev/null`, which opens dd's STDOUT with O_DIRECT: RAUC's own
-+    # output, not the disk.
-+    if dd if=/dev/null of="${DEVICE_ROOT}" oflag=direct conv=notrunc bs=512 count=0 2> /dev/null; then
++    # Probe the DISK for O_DIRECT and write nothing (count=0), with the block size
++    # the writes use. The probe used to be `dd oflag=direct if=/dev/null`, which
++    # opens dd's STDOUT with O_DIRECT (with GNU dd: RAUC's own output, not the disk).
++    if dd if=/dev/null of="${DEVICE_ROOT}" oflag=direct conv=notrunc bs=32768 count=0 2> /dev/null; then
          FLAGS="oflag=direct"
      fi
  
@@ -122,6 +153,7 @@ index cc42cf5..2be7cd0 100755
 +    ga_spl_state "${DEVICE_ROOT}" "${RAUC_IMAGE_NAME}" "${PART_LABEL}" || _is_state=$?
 +    if [ "${_is_state}" -eq 0 ]; then
 +        echo "GA SPL: the bootloader on ${DEVICE_ROOT} is identical to spl.img (${PART_LABEL}) - not written"
++        ga_spl_marker_clear
 +        return 0
 +    elif [ "${_is_state}" -eq 1 ]; then
 +        echo "GA SPL: the bootloader on ${DEVICE_ROOT} differs from spl.img - writing it"
@@ -131,6 +163,7 @@ index cc42cf5..2be7cd0 100755
 +        echo "GA SPL: the bootloader on ${DEVICE_ROOT} cannot be compared with spl.img (no uncached read) - writing it" >&2
      fi
 +
++    ga_spl_marker_set
 +    _is_try=1
 +    while [ "${_is_try}" -le 3 ]; do
 +        _is_w=0
@@ -141,13 +174,15 @@ index cc42cf5..2be7cd0 100755
 +            dd if="${RAUC_IMAGE_NAME}" of="${DEVICE_ROOT}" conv=notrunc,fsync ${FLAGS} bs=512 seek=1 skip=1 || _is_w=1
 +        fi
 +        if [ "${_is_w}" -eq 0 ]; then
++            ga_spl_flush
 +            _is_state=0
 +            ga_spl_state "${DEVICE_ROOT}" "${RAUC_IMAGE_NAME}" "${PART_LABEL}" || _is_state=$?
 +            if [ "${_is_state}" -eq 0 ]; then
 +                echo "GA SPL: bootloader written and read back from the media - verified (attempt ${_is_try})"
++                ga_spl_marker_clear
 +                return 0
 +            elif [ "${_is_state}" -eq 2 ]; then
-+                echo "GA SPL: bootloader written, but it could NOT be read back from the media - UNVERIFIED" >&2
++                echo "GA SPL: bootloader written, but it could NOT be read back from the media - UNVERIFIED (the marker stays)" >&2
 +                return 0
 +            fi
 +            echo "GA SPL: attempt ${_is_try}: the media does not hold spl.img after the write" >&2
@@ -161,7 +196,7 @@ index cc42cf5..2be7cd0 100755
  }
  
  check_grubenv() {
-@@ -200,6 +314,7 @@ case "$1" in
+@@ -200,6 +346,7 @@ case "$1" in
          if [ "${RAUC_SLOT_CLASS}" = "boot" ]; then
              install_boot
          elif [ "${RAUC_SLOT_CLASS}" = "spl" ]; then

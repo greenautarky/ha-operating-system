@@ -9,6 +9,7 @@
                                     prints sha256 of everything ELSE on <file>
   region <file> <label> <img>       "equal" when the hook's ranges on <file> equal <img>
   mtime <file>                      st_mtime_ns
+  put <disk> <img> <off> [<len>]    copy img[off:off+len] (to the end without len) to disk at off
 """
 import hashlib, os, random, sys
 
@@ -45,6 +46,12 @@ def main():
             print(hashlib.sha256(bytes(d)).hexdigest())
         else:
             print("equal" if all(d[a:z] == im[a:z] for a, z in rg) else "differ")
+    elif c == "put":
+        disk, img, off = sys.argv[2], sys.argv[3], int(sys.argv[4])
+        im = open(img, "rb").read()
+        end = off + int(sys.argv[5]) if len(sys.argv) > 5 else len(im)
+        with open(disk, "r+b") as f:
+            f.seek(off); f.write(im[off:end]); f.flush(); os.fsync(f.fileno())
     elif c == "mtime":
         print(os.stat(sys.argv[2]).st_mtime_ns)
 

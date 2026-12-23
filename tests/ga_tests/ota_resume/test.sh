@@ -109,6 +109,8 @@ case "$1" in
   info) case "$2" in *.delta.raucb) [ ! -e "$OTAR_CASE/delta_info_fail" ] || exit 1 ;; esac; exit 0 ;;
   install) echo "rauc install $2 $(sha256sum "$2" | cut -d' ' -f1)" >> "$OTAR_CASE/calls"; sleep "${OTAR_RAUC_SLEEP:-0}"
            # a delta bundle the hook refuses: its reason code, as rauc-hook-delta writes it
+           # the RAUC hook could not verify the bootloader (exit 14): it keeps its marker, install fails
+           if [ -e "$OTAR_CASE/set_marker" ]; then printf 'boot_id=boot-A\nsince=%s\n' "$(date +%s)" > "$GA_BL_MARKER"; exit 1; fi
            case "$2" in *.delta.raucb) if [ -e "$OTAR_CASE/delta_hook_reason" ]; then
                mkdir -p "$(dirname "$GA_DELTA_REASON_FILE")"; cp "$OTAR_CASE/delta_hook_reason" "$GA_DELTA_REASON_FILE"; exit 1; fi ;; esac
            [ ! -e "$OTAR_CASE/full_install_fails" ] || case "$2" in *.delta.raucb) ;; *) exit 1 ;; esac
@@ -471,6 +473,30 @@ run "$V1" "$RC"
 ok "OTAR-D04 the same (version, release) again: the refused delta is NOT tried again, full installed" \
    "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$RC_SHA' ] && [ -z \"\$(reqs $DRC_PATH)\" ] && [ \"\$(djson | cut -d' ' -f1)\" = full ] && grep -q previously_failed '$C/gm/ga-rauc-install.delta.json'" "rc=$(rc) json=$(djson) out: $(out)"
 
+# Odoo #1277 / ADR-0047: an unverified bootloader write (the hook keeps ga-bootloader-guard's marker after exit 14).
+# BOUND: one write round per request - no delta -> full second round, no new install for 6 h (while the marker
+# belongs to the running boot); a marker of an earlier boot or an old one ends the lockout.
+GUARD_BIN="$EXT/usr/libexec/ga-bootloader-guard"
+blenv() { INSTENV="GA_BL_MARKER=$C/bl-marker GA_BL_BOOT_ID=$C/boot-id GA_BOOTLOADER_GUARD_BIN=$GUARD_BIN"; printf 'boot-A\n' > "$C/boot-id"; }
+status_err() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["error"])' "$C/gm/ga-rauc-install.status" 2>&1; }
+dfresh d16; blenv; : > "$C/set_marker"
+run "$V1" "$RC"
+ok "OTAR-D16 the install fails and the hook left its marker: NO delta->full second round (one install), rc 5, status says why" \
+   "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 1 ] && [ \"\$(installed)\" = '$DRC_SHA' ] && status_err | grep -q 'bootloader write not verified' && grep -q 'no second install round' '$C/out'" "rc=$(rc) n=$(n_installs) err=$(status_err) out: $(out)"
+dfresh d17; blenv; printf 'boot_id=boot-A\nsince=%s\n' "$(date +%s)" > "$C/bl-marker"
+run "$V1" "$RC"
+ok "OTAR-D17 a young marker of THIS boot: no install is started (rc 5, zero installs), status says the lockout" \
+   "[ \"\$(rc)\" = 5 ] && [ \"\$(n_installs)\" = 0 ] && status_err | grep -q 'no new install before' " "rc=$(rc) n=$(n_installs) err=$(status_err) out: $(out)"
+dfresh d18; blenv; printf 'boot_id=boot-OLD\nsince=%s\n' "$(date +%s)" > "$C/bl-marker"
+run "$V1" "$RC"
+ok "OTAR-D18a a marker of an EARLIER boot (power cut, the device booted since): the install goes ahead" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ]" "rc=$(rc) n=$(n_installs) out: $(out)"
+dfresh d18b; blenv; printf 'boot_id=boot-A\nsince=1\n' > "$C/bl-marker"
+run "$V1" "$RC"
+ok "OTAR-D18b an OLD marker of this boot (older than the 6 h lockout): the install goes ahead" \
+   "[ \"\$(rc)\" = 0 ] && [ \"\$(n_installs)\" = 1 ]" "rc=$(rc) n=$(n_installs) out: $(out)"
+INSTENV=""
+
 python3 -I -c 'import json,sys
 ref=json.load(open(sys.argv[1])); got=json.load(open(sys.argv[2]))
 ok=set(ref)==set(got) and all(type(ref[k])==type(got[k]) for k in ref) and got["schema"]==1
@@ -588,7 +614,7 @@ ok "OTAR-D15 a corrected delta under the same name IS tried, and the markers are
 
 # coverage (rule 9): every case must have actually run the installer
 ran=0; for d in "$WORK"/case/*; do [ -s "$d/out" ] && ran=$((ran+1)); done
-ok "OTAR-99 all 37 cases ran the installer" "[ $ran = 37 ]" "ran=$ran"
+ok "OTAR-99 all 41 cases ran the installer" "[ $ran = 41 ]" "ran=$ran"
 
 echo "--- ota_resume: $pass passed, $fail failed ---"
 [ "$fail" = 0 ]

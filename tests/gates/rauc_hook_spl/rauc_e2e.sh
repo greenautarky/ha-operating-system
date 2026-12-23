@@ -34,6 +34,15 @@ fx() { python3 -I "$HERE/fx.py" "$@"; }
 bash "$ROOT/scripts/apply-haos-patches.sh" --cat buildroot-external/ota/rauc-hook > "$W/hook" 2>/dev/null \
   || { echo "FATAL: cannot extract the patched rauc-hook"; exit 1; }
 grep -q 'ga_spl_cmp()' "$W/hook" || { echo "FATAL: the patched rauc-hook has no ga_spl_cmp"; exit 1; }
+# the production hook has no test seams; the copy that RAUC runs differs in two literals only: the marker
+# path (so the sandbox never touches /mnt/data) and the drop_caches write (so it never drops the host's caches)
+python3 -I - "$W/hook" "$W/marker" <<'PYX' || { echo "FATAL: a literal is missing in the hook"; exit 1; }
+import sys
+s = open(sys.argv[1]).read()
+m = "/mnt/data/ga-bootloader-unverified"; d = "echo 3 > /proc/sys/vm/drop_caches"
+if s.count(m) < 1 or s.count(d) < 1: sys.exit(1)
+open(sys.argv[1], "w").write(s.replace(m, sys.argv[2]).replace(d, "true"))
+PYX
 chmod +x "$W/hook"
 cd "$W" || exit 1
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=spl-e2e-ca" -addext basicConstraints=critical,CA:TRUE >/dev/null 2>&1
@@ -76,11 +85,16 @@ bootname=B
 EOS
 truncate -s 128K splslot.img slotA.img slotB.img
 
+# findfs / lsblk as a device has them: the hook builds /dev/<lsblk output>, and /dev/../abs/path is the file
+mkdir -p shimbin
+printf '#!/bin/sh\necho /dev/null\n' > shimbin/findfs
+printf '#!/bin/sh\necho "..%s/disk.img"\n' "$W" > shimbin/lsblk
+chmod +x shimbin/findfs shimbin/lsblk
 cat > run-install.sh <<'EOS'
 #!/bin/sh
 # $1 rauc  $2 workdir — the service gets the disk and the fakes; the client nothing
 export DBUS_STARTER_BUS_TYPE=session
-env GA_SPL_DEVICE_ROOT="$2/disk.img" "$1" service --conf="$2/system.conf" --override-boot-slot=A >"$2/service.log" 2>&1 &
+env PATH="$2/shimbin:$PATH" "$1" service --conf="$2/system.conf" --override-boot-slot=A >"$2/service.log" 2>&1 &
 svc=$!
 i=0; until "$1" status >/dev/null 2>&1 || [ $i -ge 20 ]; do i=$((i+1)); sleep 0.5; done
 "$1" install "$2/b.raucb"; rc=$?
@@ -97,7 +111,7 @@ iso() { $SUDO chown "$(id -u)" disk.img 2>/dev/null; }
 
 mkdisk
 install; iso
-[[ $RC == 0 && "$(fx region disk.img gpt c/spl.img)" == equal && "$LOG" == *"differs from spl.img - writing it"* && "$LOG" == *"verified (attempt 1)"* ]] \
+[[ $RC == 0 && "$(fx region disk.img gpt c/spl.img)" == equal && "$LOG" == *"differs from spl.img - writing it"* && "$LOG" == *"verified (attempt 1)"* && ! -e marker ]] \
   && ok "differing disk: RAUC installs, the hook writes and verifies, the region equals spl.img" \
   || bad "differing disk: rc=$RC region=$(fx region disk.img gpt c/spl.img) :: $(grep -E 'GA SPL|rror' <<<"$LOG" | tail -3 | tr '\n' ' ')"
 
@@ -109,8 +123,8 @@ install; iso
 
 mkdisk; $SUDO chattr +i disk.img 2>/dev/null || { echo "FATAL: chattr +i not supported here (use a ext4 GA_GATE_TMP)"; exit 1; }
 install; $SUDO chattr -i disk.img
-[[ $RC != 0 && "$LOG" == *"NOT verified"*"do NOT reboot"* && "$LOG" == *"3 write attempts"* && "$LOG" == *"exited with code 14"* ]] \
-  && ok "unwritable disk: RAUC's install FAILS (rc=$RC) and reports the hook's reason" \
+[[ $RC != 0 && "$LOG" == *"NOT verified"*"do NOT reboot"* && "$LOG" == *"3 write attempts"* && "$LOG" == *"exited with code 14"* && -f marker ]] \
+  && ok "unwritable disk: RAUC's install FAILS (rc=$RC), reports the hook's reason, and the unverified marker is kept" \
   || bad "unwritable disk: rc=$RC :: $(grep -E 'GA SPL|rror|Hook' <<<"$LOG" | tail -4 | tr '\n' ' ')"
 [[ "$LOG" == *"returned"* || "$LOG" == *"Hook"* || "$LOG" == *"hook"* ]] && ok "RAUC names the failing hook in its error" || bad "RAUC's error does not name the hook: $(tail -3 <<<"$LOG" | tr '\n' ' ')"
 

@@ -1558,6 +1558,19 @@ jobs:
       - name: U-Boot SOURCE_DATE_EPOCH is pinned (Odoo #1277, static half)
         run: ./tests/gates/uboot_reproducible/selftest.sh
 
+      # The pin must reach the bytes that SHIP (Odoo #1277, review F2): a bake reuses its output tree and
+      # Buildroot does not track UBOOT_MAKE_OPTS. The bake compares the sha256 of u-boot-rockchip.bin with a
+      # per-board constant in the repo (stale tree vs. changed bootloader are told apart), and dircleans
+      # U-Boot when its pin, patches, fragments, blobs or the pin makefile changed. A stale tree is a
+      # must-fail fixture; the constants and the wiring in ga_build.sh are checked live.
+      - name: bootloader hash check and U-Boot stamp (Odoo #1277)
+        run: ./tests/gates/uboot_outcome/selftest.sh
+
+      # What reads the "bootloader write not verified" marker the RAUC hook keeps after exit 14: the
+      # guard (this boot / an earlier boot / unreadable boot id) and the reboot paths that ask it.
+      - name: bootloader reboot guard (Odoo #1277)
+        run: ./tests/gates/bootloader_guard/selftest.sh
+
       # RAUC-SIG-01's REAL code (extracted from the live runner) against bundles signed by a
       # throwaway CA with the real rauc installed above (Odoo #1632): right CA passes, another CA,
       # a stale bundle, no bundle and an output-format drift fail with their specific reason.
