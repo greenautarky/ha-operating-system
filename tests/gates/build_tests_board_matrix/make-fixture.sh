@@ -71,11 +71,14 @@ done < "$HERE/overlay-refresh.txt"
 # patch file to the fixture's dtsi (not a copy of the reference: DT-01 must still compare two things).
 # Drop an entry once the fixtures are re-captured from a bake that carries it.
 # 0006-rv1126-ihost-ramoops.patch: pstore/ramoops reserved-memory node, Odoo #2101
+# 0008-rv1126-ihost-wifi-reset-delays.patch: sdio_pwrseq reset/settle delays (kernel 6.18 test image, optional Wi-Fi commit)
 if [ "$BOARD" = ihost ]; then
-  _dtp="$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/0006-rv1126-ihost-ramoops.patch"
-  for _kd in "$OUT"/build/linux-[0-9]*; do
-    [ -f "$_kd/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi" ] || continue
-    patch -s -N -p1 -d "$_kd" < "$_dtp" >&2 || { echo "make-fixture: $_dtp does not apply to the fixture dtsi in $_kd" >&2; exit 2; }
+  for _dtp in "$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/6.18.71/0006-rv1126-ihost-ramoops.patch" \
+              "$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/6.18.71/0008-rv1126-ihost-wifi-reset-delays.patch"; do
+    for _kd in "$OUT"/build/linux-[0-9]*; do
+      [ -f "$_kd/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi" ] || continue
+      patch -s -N -p1 -d "$_kd" < "$_dtp" >&2 || { echo "make-fixture: $_dtp does not apply to the fixture dtsi in $_kd" >&2; exit 2; }
+    done
   done
 fi
 cp "$FX/go.mk" "$W/buildroot/package/go/go.mk"

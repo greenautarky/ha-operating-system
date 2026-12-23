@@ -1,0 +1,94 @@
+--- a/drivers/mmc/core/pwrseq_simple.c
++++ b/drivers/mmc/core/pwrseq_simple.c
+@@ -16,6 +16,7 @@
+ #include <linux/err.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/delay.h>
++#include <linux/reboot.h>
+ #include <linux/property.h>
+ #include <linux/of.h>
+ #include <linux/reset.h>
+@@ -24,8 +25,13 @@
+ 
+ #include "pwrseq.h"
+ 
++/* longest busy wait in the restart handler (atomic context, interrupts off) */
++#define MMC_PWRSEQ_SIMPLE_RESTART_MAX_MS	50
++
+ struct mmc_pwrseq_simple {
+ 	struct mmc_pwrseq pwrseq;
++	struct notifier_block restart_nb;
++	bool restart_nb_registered;
+ 	bool clk_enabled;
+ 	u32 post_power_on_delay_ms;
+ 	u32 power_off_delay_us;
+@@ -108,6 +114,35 @@
+ 	}
+ }
+ 
++/*
++ * Hold the chip in reset across a warm restart. Nothing else asserts the reset
++ * line on reboot: the host driver has no shutdown hook, so the chip (and its
++ * 32 kHz clock) keeps running through the SoC reset and can come back in a
++ * state it cannot be probed from (rtw88: "failed to dump efuse logical map").
++ * Same idea as pwrseq_emmc: a restart handler of the highest priority, so it
++ * also runs from emergency_restart() (panic reboot). Only plain GPIO resets are
++ * handled (no sleeping controller in atomic context); the reset line stays
++ * asserted until the next power-on sequence releases it.
++ */
++static int mmc_pwrseq_simple_restart_nb(struct notifier_block *this,
++					unsigned long mode, void *cmd)
++{
++	struct mmc_pwrseq_simple *pwrseq = container_of(this,
++					struct mmc_pwrseq_simple, restart_nb);
++	struct gpio_descs *reset_gpios = pwrseq->reset_gpios;
++	unsigned int i, ms;
++
++	for (i = 0; i < reset_gpios->ndescs; i++)
++		gpiod_set_value(reset_gpios->desc[i], 1);
++
++	ms = DIV_ROUND_UP(pwrseq->power_off_delay_us, 1000);
++	if (!ms)
++		ms = 1;
++	mdelay(min_t(unsigned int, ms, MMC_PWRSEQ_SIMPLE_RESTART_MAX_MS));
++
++	return NOTIFY_DONE;
++}
++
+ static const struct mmc_pwrseq_ops mmc_pwrseq_simple_ops = {
+ 	.pre_power_on = mmc_pwrseq_simple_pre_power_on,
+ 	.post_power_on = mmc_pwrseq_simple_post_power_on,
+@@ -161,6 +196,24 @@
+ 	device_property_read_u32(dev, "power-off-delay-us",
+ 				 &pwrseq->power_off_delay_us);
+ 
++	if (!IS_ERR_OR_NULL(pwrseq->reset_gpios)) {
++		int i;
++		bool atomic = true;
++
++		for (i = 0; i < pwrseq->reset_gpios->ndescs; i++)
++			if (gpiod_cansleep(pwrseq->reset_gpios->desc[i]))
++				atomic = false;
++
++		if (atomic) {
++			pwrseq->restart_nb.notifier_call = mmc_pwrseq_simple_restart_nb;
++			pwrseq->restart_nb.priority = 255;
++			if (!register_restart_handler(&pwrseq->restart_nb))
++				pwrseq->restart_nb_registered = true;
++		} else {
++			dev_notice(dev, "reset GPIO may sleep; no reset on restart\n");
++		}
++	}
++
+ 	pwrseq->pwrseq.dev = dev;
+ 	pwrseq->pwrseq.ops = &mmc_pwrseq_simple_ops;
+ 	pwrseq->pwrseq.owner = THIS_MODULE;
+@@ -173,6 +226,8 @@
+ {
+ 	struct mmc_pwrseq_simple *pwrseq = platform_get_drvdata(pdev);
+ 
++	if (pwrseq->restart_nb_registered)
++		unregister_restart_handler(&pwrseq->restart_nb);
+ 	mmc_pwrseq_unregister(&pwrseq->pwrseq);
+ }
+ 
