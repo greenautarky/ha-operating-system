@@ -2,6 +2,8 @@
 # mkoci.sh — build a tiny, deterministic OCI image archive (oci-archive: index.json, oci-layout,
 # blobs/sha256/...) from layer directories, for the container-delta tests. No registry, no docker.
 #   mkoci.sh <out.tar> <architecture: arm64|arm|amd64> <layer-dir> [<layer-dir> ...]
+# GA_MKOCI_GZIP overrides the compressor (a command reading stdin, writing stdout): the committed fixtures/ pair was made with a Go
+# compress/gzip default-level filter, like the registry's layers.
 # Layers are gzip-compressed tars in the order given; the config carries the diff_ids.
 set -euo pipefail
 OUT="${1:?usage: mkoci.sh <out.tar> <arch> <layer-dir>...}"; ARCH="${2:?arch}"; shift 2
@@ -11,7 +13,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 diffids=(); layers=()
 for d in "$@"; do
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf "$W/l.tar" -C "$d" .
-  did="$(sha "$W/l.tar")"; gzip -n -9 -c "$W/l.tar" > "$W/l.tgz"; cd="$(sha "$W/l.tgz")"
+  did="$(sha "$W/l.tar")"; ${GA_MKOCI_GZIP:-gzip -n -9 -c} < "$W/l.tar" > "$W/l.tgz"; cd="$(sha "$W/l.tgz")"
   mv "$W/l.tgz" "$W/oci/blobs/sha256/$cd"
   diffids+=("sha256:$did"); layers+=("$cd:$(stat -c %s "$W/oci/blobs/sha256/$cd")")
 done
