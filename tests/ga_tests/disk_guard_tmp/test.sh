@@ -25,7 +25,7 @@ case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guar
     prog="age() { touch -d \"\$1 minutes ago\" \"\$2\"; }; mb() { head -c \$(( \$2 * 1048576 )) /dev/zero > \"\$1\"; }
 $2
 OUT=\$(sh /run/dg 2>&1); { $3; } || { echo \"--- guard output:\"; echo \"\$OUT\"; ls -la /tmp | head -20; ls /run; cat /run/first 2>/dev/null; false; }"
-    cp "$DG" "$W/run/dg"; cp "$HS" "$W/run/hs"; rm -f "$W/run/journal" "$W/run/wdlog" "$W/run/hang" "$W/run/opened" "$W/run/swapped" "$W/run/first" "$W/run/mode"; rm -rf "${W:?}/run/ga_disk_guard"
+    cp "$DG" "$W/run/dg"; cp "$HS" "$W/run/hs"; rm -f "$W/run/journal" "$W/run/wdlog" "$W/run/hang" "$W/run/opened" "$W/run/swapped" "$W/run/first" "$W/run/mode"; rm -rf "${W:?}/run/ga_disk_guard" 2>/dev/null || sudo -n rm -rf "${W:?}/run/ga_disk_guard"
     if [ -n "$NS_ROOT" ]; then
         # Real root and its own mount and network namespace, for the firewall cases on a runner where
         # nft cannot load rules inside bubblewrap: /tmp, /var/log, /var/tmp, /run and /mnt are private.
@@ -33,9 +33,14 @@ OUT=\$(sh /run/dg 2>&1); { $3; } || { echo \"--- guard output:\"; echo \"\$OUT\"
             mount --make-rprivate / && mount -t tmpfs -o size=15728640 tmpfs /tmp && mount -t tmpfs tmpfs /var/log && mount -t tmpfs tmpfs /var/tmp \
             && mount --bind "$NSW/run" /run && mount --bind "$NSW/mnt" /mnt && mount --bind "$NSW/libexec" /usr/libexec \
             && mount --bind "$NSW/run/uptime_big" /proc/uptime && exec bash -c "$NSPROG"' > "$W/log" 2>&1
-    elif timeout 60 $BW --unshare-pid --ro-bind / / --proc /proc --dev /dev --size 15728640 --tmpfs /tmp --tmpfs /var/log --tmpfs /var/tmp --bind "$W/run" /run --bind "$W/mnt" /mnt \
+        rc=$?
+    else
+        timeout 60 $BW --unshare-pid --ro-bind / / --proc /proc --dev /dev --size 15728640 --tmpfs /tmp --tmpfs /var/log --tmpfs /var/tmp --bind "$W/run" /run --bind "$W/mnt" /mnt \
         --ro-bind "$W/bin/journalctl" "$(readlink -f "$(command -v journalctl)")" --ro-bind "$W/libexec" /usr/libexec $XB_BASE $XB \
         bash -c "$prog" > "$W/log" 2>&1
+        rc=$?
+    fi
+    if [ "$rc" -eq 0 ]
     then pass=$((pass+1)); echo "  PASS  $name"; else fail=$((fail+1)); echo "  FAIL  $name"; sed 's/^/        /' "$W/log" | head -25; fi
 }
 case_ "DGT-01 one forgotten file fills /tmp: deleted, logged with name, size and age" \
