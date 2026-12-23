@@ -138,9 +138,6 @@ reg_digest() {
   else printf 'sha256:%s\n' "$(sha "$WORK/raw.json")"; fi
 }
 
-# reg_config -> the config digest in the raw manifest read by the last reg_digest (empty for an image index)
-reg_config() { jq -r '.config.digest // empty' "$WORK/raw.json"; }
-
 ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"; STATUS="$WORK/status.jsonl"; : > "$STATUS"
 mkdir -p "$WORK/stage" "$WORK/tmp"
 for spec in "${IMAGES[@]}"; do
@@ -149,9 +146,10 @@ for spec in "${IMAGES[@]}"; do
   case "$NAME$FROM$TO" in */*|*..*|*" "*) die "bad name or ref in '$spec'" ;; esac
   fetch "$IMAGE" "$FROM" "$WORK/$NAME.from.oci"; fetch "$IMAGE" "$TO" "$WORK/$NAME.to.oci"
   FI="$(oci_info "$WORK/$NAME.from.oci")"; TI="$(oci_info "$WORK/$NAME.to.oci")"
-  RFD="$(reg_digest "$IMAGE" "$FROM")"; RTD="$(reg_digest "$IMAGE" "$TO")"; RTC="$(reg_config)"
-  # the config blob is not touched by skopeo's manifest conversion: the registry's config digest must be the archive's
-  [ -z "$RTC" ] || [ "$RTC" = "$(jq -r .config_digest <<<"$TI")" ] || die "$NAME: the registry's config digest $RTC is not the fetched archive's $(jq -r .config_digest <<<"$TI")"
+  RFD="$(reg_digest "$IMAGE" "$FROM")"; RTD="$(reg_digest "$IMAGE" "$TO")"
+  # to.config_digest is the digest of the config blob the DECODER writes (the one in the delta = the OCI config of the archive).
+  # It is NOT the registry's config digest when the registry serves a docker schema2 manifest: skopeo rewrites the config when it
+  # converts (measured on the Core pair: registry b73de6c8..., archive/decoder 9da7b192...). Layers and diff_ids are the registry's.
   [[ "$RFD" =~ ^sha256:[0-9a-f]{64}$ ]] && [[ "$RTD" =~ ^sha256:[0-9a-f]{64}$ ]] || die "$NAME: no registry manifest digest for $FROM / $TO"
   for w in "$FI" "$TI"; do [ "$(jq -r .config_arch <<<"$w")" = "$GOARCH_" ] || die "$NAME: image architecture is '$(jq -r .config_arch <<<"$w")', board $BOARD needs $GOARCH_"; done
   # replaced bytes = compressed size of the target layers whose diff_id the base does not have
