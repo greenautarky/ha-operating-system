@@ -1,0 +1,11 @@
+# Pinned static ga-oci-delta-apply decoders (WP6 container delta): a wrapper around the library of our fork =
+# upstream containers/oci-delta commit 15c02d0356635b40687523e20b5dadd34222cc83 (tree 8557bd6de3b64d72da8424ff638dda2e9c5f26c1)
+# + oci-delta-blockwriter.patch (sha256 1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545; containers/oci-delta#97).
+# arch<TAB>sha256 of the file build-ga-oci-delta-apply.sh <arch> produces from this commit's pinned golang
+# image digest (go1.27.5) + git-verified source + patch + ga-oci-delta-apply/{main.go,go.mod,go.sum}.
+# Measured 2026-12-23 on the builder, two builds each, byte-identical. amd64 is for host tests only.
+# A new build that hashes differently is a NEW decoder: review it, then change this file.
+# check a built file: build-ga-oci-delta-apply.sh --verify <arch> <file>
+amd64	2b4ab2ad77fbcce83f6f1d3aa9ecdf2e36445ef97db56d3d607c5e74f986797a
+aarch64	a0d95e5bb8219ae1ee1d0e983715c53ce79de66528281094befb44a1b09a6da5
+armv7	07dc006547087e3ffa67cfba571e27b5330835de5260880ea5d2c2efa2371c0d
