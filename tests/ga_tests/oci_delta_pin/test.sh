@@ -17,15 +17,13 @@
 #           environment of the build read from the LIVE script: GOTOOLCHAIN=local,
 #           GOFLAGS=-mod=readonly, CGO_ENABLED=0, no GOPROXY=direct, no GONOSUMDB /
 #           GONOSUMCHECK / GOINSECURE / GOFLAGS=-insecure
-#   ODP-07  the wrapper source: root-only refusal, usage exit 2, uses the library only
-#           (no containers/storage import)
+#   (wrapper behaviour and pin rot: CI job oci-delta-build, which builds for real)
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 DIR="$ROOT/scripts/container-delta"
 SCRIPT="$DIR/build-ga-oci-delta-apply.sh"
 PINS="$DIR/ga-oci-delta-apply-pins.tsv"
 PATCHF="$DIR/oci-delta-blockwriter.patch"
-MAINGO="$DIR/ga-oci-delta-apply/main.go"
 pass=0; fail=0
 PASS() { echo "  PASS  $1"; pass=$((pass+1)); }
 FAIL() { echo "  FAIL  $1${2:+ ($2)}"; fail=$((fail+1)); }
@@ -33,7 +31,7 @@ ok() { if eval "$2"; then PASS "$1"; else FAIL "$1" "${3:-}"; fi; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/oci-delta-pin-XXXXXX")"; [ -d "$WORK" ] || { echo "FATAL: no work dir" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 for t in sha256sum awk file cmp; do command -v "$t" >/dev/null || { echo "FATAL: $t missing" >&2; exit 1; }; done
-[ -x "$SCRIPT" ] && [ -f "$PINS" ] && [ -f "$PATCHF" ] && [ -f "$MAINGO" ] || { echo "FATAL: script, pins, patch or wrapper missing" >&2; exit 1; }
+[ -x "$SCRIPT" ] && [ -f "$PINS" ] && [ -f "$PATCHF" ] || { echo "FATAL: script, pins, patch or wrapper missing" >&2; exit 1; }
 export TMPDIR="$WORK"
 SHA() { sha256sum "$1" | cut -d' ' -f1; }
 
@@ -107,24 +105,41 @@ fi
 ok "ODP-06 toolchain image is pinned by digest" "grep -qE '^IMG=\"golang@sha256:[0-9a-f]{64}\"' '$SCRIPT'"
 ok "ODP-06 source pinned by 40-hex commit and 40-hex tree, fetched with git, no tarball pin" \
   "grep -qE '^COMMIT=\"[0-9a-f]{40}\"' '$SCRIPT' && grep -qE '^TREE=\"[0-9a-f]{40}\"' '$SCRIPT' && grep -q 'fetch -q --depth 1' '$SCRIPT' && grep -q 'git rev-parse .HEAD^{tree}.' '$SCRIPT' && ! grep -qiE 'SRC_SHA256|codeload|tar.gz' '$SCRIPT'"
-ok "ODP-06 GOTOOLCHAIN=local, GOFLAGS=-mod=readonly, CGO_ENABLED=0 are set" \
-  "grep -q 'GOTOOLCHAIN=local' '$SCRIPT' && grep -q 'GOFLAGS=-mod=readonly' '$SCRIPT' && grep -q 'export CGO_ENABLED=0' '$SCRIPT'"
-ok "ODP-06 reproducibility flags -trimpath -buildvcs=false -buildid=" \
-  "grep -q -- '-trimpath' '$SCRIPT' && grep -q -- '-buildvcs=false' '$SCRIPT' && grep -q -- \"-ldflags '-s -w -buildid='\" '$SCRIPT'"
-ok "ODP-06 no GOPROXY=direct/off, no GONOSUMDB/GONOSUMCHECK/GOINSECURE assignment, no -insecure" \
-  "! grep -qE 'GOPROXY=(direct|off)' '$SCRIPT' && ! grep -qE 'GONOSUMDB=|GONOSUMCHECK=|GOINSECURE=|insecure' '$SCRIPT'"
-ok "ODP-06 the sumdb bypass variables are unset before the build" "grep -q '^unset GONOSUMDB GONOSUMCHECK GOINSECURE' '$SCRIPT'"
-if mutate m06 's/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/'; then
-  ok "ODP-06 RED: a script without GOTOOLCHAIN=local fails the same assertion" "! grep -q 'GOTOOLCHAIN=local' '$WORK/m06/build-ga-oci-delta-apply.sh'"
-fi
+# the build environment is read from the REAL lines only: the `export` lines and the
+# `go build` line of the script (comments, which also mention these words, are ignored)
+env_ok() {  # <script> -> 0 when the real export/go build lines hold every guard
+  s="$1"
+  exp="$(grep -E '^export ' "$s")"; gb="$(grep -E '^go build ' "$s")"; live="$(grep -vE '^[[:space:]]*#' "$s")"
+  [ -n "$exp" ] && [ -n "$gb" ] || return 10                       # extraction broke: fail, never skip
+  echo "$exp" | grep -qE '(^| )GOTOOLCHAIN=local( |$)' || return 1
+  echo "$exp" | grep -qE '(^| )GOFLAGS=-mod=readonly( |$)' || return 2
+  echo "$exp" | grep -qE '(^| )CGO_ENABLED=0( |$)' || return 3
+  for f in -trimpath -buildvcs=false "-ldflags '-s -w -buildid='"; do echo "$gb" | grep -qF -- "$f" || return 4; done
+  echo "$live" | grep -qE 'GOPROXY=(direct|off)' && return 5
+  echo "$live" | grep -qE 'GONOSUMDB=|GONOSUMCHECK=|GOINSECURE=|insecure' && return 6
+  echo "$live" | grep -qE '^unset GONOSUMDB GONOSUMCHECK GOINSECURE' || return 7
+  return 0
+}
+env_ok "$SCRIPT"; rc=$?
+ok "ODP-06 the real export/go build lines carry GOTOOLCHAIN=local, -mod=readonly, CGO_ENABLED=0, -trimpath, -buildvcs=false, -buildid=, and no sumdb/proxy bypass" "[ $rc -eq 0 ]" "step $rc"
+# each mutant changes the REAL line only; the comment mentioning the same words stays
+red06() {  # <name> <sed-expr> <expected guard step> [<comment-text-that-must-survive>]
+  if mutate "$1" "$2"; then
+    [ -z "${4:-}" ] || grep -qF -- "$4" "$WORK/$1/build-ga-oci-delta-apply.sh" && PASS "ODP-06 mutant $1: the comment mentioning '${4:-}' is untouched" || FAIL "ODP-06 mutant $1 removed the comment too (would not prove the real line is read)"
+    env_ok "$WORK/$1/build-ga-oci-delta-apply.sh"; rc=$?
+    ok "ODP-06 RED $1: the guard function fails at step $3 (the named guard, not another)" "[ $rc -eq $3 ]" "rc=$rc"
+  fi
+}
+red06 m06a '/^export GOTOOLCHAIN/s/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/' 1 'GOTOOLCHAIN=local: no toolchain'
+red06 m06b '/^export GOTOOLCHAIN/s/GOFLAGS=-mod=readonly/GOFLAGS=-mod=mod/' 2 '-mod=readonly'
+red06 m06c '/^export CGO_ENABLED/s/CGO_ENABLED=0/CGO_ENABLED=1/' 3 'CGO_ENABLED'
+red06 m06d '/^go build /s/-trimpath //' 4 
+red06 m06e '/^export GOTOOLCHAIN/a export GONOSUMDB=*' 6 'GONOSUMDB and friends'
+red06 m06f '/^export GOTOOLCHAIN/s/GOPROXY=https:\/\/proxy.golang.org/GOPROXY=direct/' 5 'GOPROXY'
 
-# ODP-07 (the wrapper, from the live source)
-ok "ODP-07 wrapper refuses euid != 0 (exit 1) and prints usage with exit 2" \
-  "grep -q 'os.Geteuid() != 0' '$MAINGO' && grep -q 'os.Exit(1)' '$MAINGO' && grep -q 'os.Exit(2)' '$MAINGO' && grep -q '^// Exit codes: 0 applied, 1 refused or failed, 2 usage' '$MAINGO'"
-ok "ODP-07 wrapper uses the oci-delta library only (no containers/storage, no unshare)" \
-  "! grep -qE 'containers/storage|unshare' '$MAINGO' && grep -q 'VmHWM' '$MAINGO' && grep -q 'apply took' '$MAINGO'"
-ok "ODP-07 the wrapper module replaces oci-delta by the patched tree built in the script" \
-  "grep -q '^replace github.com/containers/oci-delta => ./oci-delta-src' '$DIR/ga-oci-delta-apply/go.mod' && grep -q 'mkdir oci-delta-src' '$SCRIPT'"
+# The behaviour of the built wrapper (usage exit 2, non-root refusal exit 1, a mutated root
+# check being caught) and pin rot are proven by the CI job oci-delta-build in lint.yml,
+# which builds all three architectures with the real script and runs --verify.
 
 echo "oci_delta_pin: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

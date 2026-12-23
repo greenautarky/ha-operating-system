@@ -6,7 +6,9 @@
 //	ga-oci-delta-apply <delta> <out.oci> <tmpdir> <source-root>
 //
 // Exit codes: 0 applied, 1 refused or failed, 2 usage. The last two lines on stdout are
-// metrics read by the caller: the peak resident set (VmHWM) and the timing line.
+// metrics read by the caller: the peak resident set (VmHWM) and the result line,
+// "apply took N s, result: ok" or "apply took N s, result: error: <msg>". A failed run
+// removes the partial <out.oci> it created.
 package main
 
 import (
@@ -30,17 +32,24 @@ func main() {
 	}
 	t := time.Now()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	err := run(os.Args[1], os.Args[2], os.Args[3], os.Args[4], log)
+	out := os.Args[2]
+	_, statErr := os.Lstat(out)
+	existed := statErr == nil
+	err := run(os.Args[1], out, os.Args[3], os.Args[4], log)
+	if err != nil && !existed {
+		os.RemoveAll(out) // never leave a partial result behind
+	}
 	b, _ := os.ReadFile("/proc/self/status")
 	for _, l := range bytes.Split(b, []byte("\n")) {
 		if bytes.HasPrefix(l, []byte("VmHWM")) {
 			fmt.Printf("%s\n", l)
 		}
 	}
-	fmt.Printf("apply took %.0f s, error: %v\n", time.Since(t).Seconds(), err)
 	if err != nil {
+		fmt.Printf("apply took %.0f s, result: error: %v\n", time.Since(t).Seconds(), err)
 		os.Exit(1)
 	}
+	fmt.Printf("apply took %.0f s, result: ok\n", time.Since(t).Seconds())
 }
 
 func run(in, out, tmp, src string, log *slog.Logger) error {
@@ -50,14 +59,16 @@ func run(in, out, tmp, src string, log *slog.Logger) error {
 	}
 	d, err := ocidelta.ParseDeltaArtifact(r, log)
 	if err != nil {
+		r.Close()
 		return err
 	}
-	defer d.Close()
+	defer d.Close() // closes the reader
 	w, err := ocidelta.OpenOCIWriter(out)
 	if err != nil {
 		return err
 	}
 	if err := ocidelta.ApplyDelta(d, w, ocidelta.NewFilesystemDataSource(src), ocidelta.ApplyOptions{TmpDir: tmp}, log); err != nil {
+		w.Close()
 		return err
 	}
 	return w.Close()

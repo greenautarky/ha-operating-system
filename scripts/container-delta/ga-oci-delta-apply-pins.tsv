@@ -6,6 +6,6 @@
 # Measured 2026-12-23 on the builder, two builds each, byte-identical. amd64 is for host tests only.
 # A new build that hashes differently is a NEW decoder: review it, then change this file.
 # check a built file: build-ga-oci-delta-apply.sh --verify <arch> <file>
-amd64	2b4ab2ad77fbcce83f6f1d3aa9ecdf2e36445ef97db56d3d607c5e74f986797a
-aarch64	a0d95e5bb8219ae1ee1d0e983715c53ce79de66528281094befb44a1b09a6da5
-armv7	07dc006547087e3ffa67cfba571e27b5330835de5260880ea5d2c2efa2371c0d
+amd64	c454b4a3697efccbb378af51d57f4c068d988a3a4f6bb8e8087f93b46be117d6
+aarch64	ac6e42f65c042604687f1420c90c431264bf26acb924fe03fb91ac279d63338b
+armv7	8f46543ce3cc441fc7187b67d339a91adabb6386a194d62e0fe09c1eb5166514

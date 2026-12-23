@@ -36,8 +36,8 @@ SRC_URL="https://github.com/containers/oci-delta.git"
 COMMIT="15c02d0356635b40687523e20b5dadd34222cc83"
 TREE="8557bd6de3b64d72da8424ff638dda2e9c5f26c1"   # measured 2026-12-23
 PATCH_SHA256="1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545"
-# Smoke run: pids limit = measured need with headroom (see the note at the smoke run).
-SMOKE_PIDS=16
+# Smoke run: pids limit 64, the limit the 2026-12-11 device runs of this decoder used successfully.
+SMOKE_PIDS=64
 
 arch_vars() {  # sets GOARCH_ GOARM_ MACHINE FILE_RE for $1, or returns 1
   case "$1" in
@@ -114,9 +114,8 @@ file "$BIN" | grep -q "$FILE_RE" || { echo "result is not a static $ARCH executa
 # the amd64 binary is also RUN (host tests only build amd64; a binary that links but loops or
 # ignores its guards would pass the checks above): as root with no arguments it prints the
 # usage and exits 2; as a non-root user it refuses (exit 1). The container is named and
-# removed in the trap, so a timeout cannot leave a stray one. The pids limit is the measured
-# need (usage and refusal pass with a limit of 2 when measured 2026-12-23; 16 is 8x headroom)
-# a runaway re-exec would hit it at once instead of exhausting the host.
+# removed in the trap, so a timeout cannot leave a stray one. The pids limit keeps a runaway
+# process tree from exhausting the host (64: the limit of the 2026-12-11 device runs).
 if [ "$ARCH" = amd64 ]; then
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-apply 2>&1)" || rc=$?
   { [ "$rc" -eq 2 ] && echo "$msg" | grep -q '^usage: ga-oci-delta-apply'; } \

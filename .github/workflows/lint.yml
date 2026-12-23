@@ -302,7 +302,7 @@ jobs:
         # Pin machinery only (no docker, no network): the pin file, the patch
         # sha256 checks of the build script, --verify, the unknown-arch refusal,
         # and a mutant of the live script that must turn the verify case red.
-        # The build itself is proven by two byte-identical builds per arch.
+        # The build itself is proven by the job oci-delta-build below.
         timeout-minutes: 5
         run: bash tests/ga_tests/oci_delta_pin/test.sh
 
@@ -1892,3 +1892,60 @@ jobs:
       # the build does. Red-proven: the sed-on-meta release.sh fails it.
       - name: release.sh bumps the GA suffix in the meta patch (sandbox, read back like the build)
         run: ./tests/gates/release_suffix/selftest.sh
+
+  # The pinned container-delta decoder is BUILT here, for real (WP6): all three
+  # architectures with the real build script, twice each, then --verify against
+  # the pin file. A pin mismatch is red, so pin rot (a moved image digest, a changed
+  # dependency, a different toolchain output) becomes visible. On amd64 the built
+  # wrapper is also run: no arguments as root -> usage, exit 2; as the runner user ->
+  # refusal, exit 1; and a build of a MUTANT main.go (root check inverted) must fail
+  # the build script's own smoke run. Runs on every change, like the other jobs here
+  # (no paths filter, see the note at the top); about 5 minutes, in parallel.
+  oci-delta-build:
+    name: oci-delta-build (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, aarch64, armv7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build twice with the real script and verify against the pin
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          export TMPDIR="$RUNNER_TEMP"
+          for n in 1 2; do
+            scripts/container-delta/build-ga-oci-delta-apply.sh "$ARCH" "$RUNNER_TEMP/gcd.$n"
+            scripts/container-delta/build-ga-oci-delta-apply.sh --verify "$ARCH" "$RUNNER_TEMP/gcd.$n"
+          done
+          cmp "$RUNNER_TEMP/gcd.1" "$RUNNER_TEMP/gcd.2"
+
+      - name: amd64 - the wrapper as root prints usage (exit 2), as a normal user refuses (exit 1)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          rc=0; out="$(sudo "$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "root: rc=$rc $out"
+          [ "$rc" -eq 2 ] && echo "$out" | grep -q '^usage: ga-oci-delta-apply'
+          rc=0; out="$("$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "user: rc=$rc $out"
+          [ "$rc" -eq 1 ] && echo "$out" | grep -q 'refusing to run as a non-root user'
+
+      - name: amd64 - a mutant main.go (root check inverted) must fail the build script's smoke run
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          export TMPDIR="$RUNNER_TEMP"
+          rm -rf "$RUNNER_TEMP/mut"; cp -r scripts/container-delta "$RUNNER_TEMP/mut"
+          sed -i 's/os.Geteuid() != 0/os.Geteuid() == 0/' "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"
+          if cmp -s scripts/container-delta/ga-oci-delta-apply/main.go "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"; then
+            echo "::error::the mutation did not change main.go"; exit 1
+          fi
+          rc=0; out="$("$RUNNER_TEMP/mut/build-ga-oci-delta-apply.sh" amd64 "$RUNNER_TEMP/gcd.mut" 2>&1)" || rc=$?
+          echo "$out" | tail -3
+          [ "$rc" -ne 0 ] && echo "$out" | grep -q 'smoke test failed: as root with no arguments'
+          [ ! -e "$RUNNER_TEMP/gcd.mut" ]
