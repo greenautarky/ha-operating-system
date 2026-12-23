@@ -258,6 +258,18 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ]; then
     "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ \"\$(jq -r '.deltas[0].ratio < 1' '$WORK/o11/$CD/index.json')\" = true ]" "rc=$RC $(echo "$OUT" | tail -3)"
 elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ]; then FAIL "CDI-04 REAL create tool required (GA_CDX_REQUIRE_REAL) but GA_CDX_REAL_CREATE is not set"
 else echo "  note  GA_CDX_REAL_CREATE not set: the generator ran with the fake create tool only"; fi
+# the apply proof with the REAL create and apply tools (needs root: the decoder refuses otherwise)
+if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
+  VER="$DIR/verify-container-delta-apply.sh"; SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -E"
+  mkdir -p "$WORK/v1" "$WORK/v2"; seq 1 300000 > "$WORK/v1/big.txt"; seq 1 300000 | sed 's/7$/seven/' > "$WORK/v2/big.txt"; cp "$WORK/l3/c" "$WORK/v1/c"; cp "$WORK/l3/c" "$WORK/v2/c"
+  "$MKOCI" "$WORK/vfrom.tar" arm64 "$WORK/v1"; "$MKOCI" "$WORK/vto.tar" arm64 "$WORK/v2"
+  "$GA_CDX_REAL_CREATE" "$WORK/vfrom.tar" "$WORK/vto.tar" "$WORK/v.ocidelta" "$WORK" >/dev/null 2>&1
+  VOUT="$($SUDO "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/v.ocidelta" --from "$WORK/vfrom.tar" --to "$WORK/vto.tar" 2>&1)"; rc=$?
+  ok "CDI-08 apply proof: the real tools rebuild the target layer with the registry's compressed digest and diff_id" "[ $rc -eq 0 ] && echo \"\$VOUT\" | grep -q '^verify: VERIFIED' && echo \"\$VOUT\" | grep -q 'layers: 1 of 1 equal'" "rc=$rc $(echo "$VOUT" | tail -3)"
+  VOUT="$($SUDO "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/v.ocidelta" --from "$WORK/vfrom.tar" --to "$WORK/vto.tar" --source "$WORK/vto.tar" 2>&1)"; rc=$?
+  ok "CDI-08 a WRONG source root (the target's) is refused (rc 3 = decoder, rc 4 = digest verify; never 0)" "[ $rc -eq 3 ] || [ $rc -eq 4 ]" "rc=$rc $(echo "$VOUT" | tail -3)"
+  echo "        wrong-source verdict: $(echo "$VOUT" | tail -1)"
+elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ]; then FAIL "CDI-08 apply proof required but GA_CDX_REAL_APPLY is not set"; fi
 if [ -n "${GA_CDX_REAL_FIXTURE:-}" ]; then
   f="$GA_CDX_REAL_FIXTURE"; read -r rb ra rr < "$f/params"
   OUT="$("$CHECK" --dir "$f" --keyring "$f/cert.pem" --board "$rb" --arch "$ra" --release "$rr" 2>&1)"; RC=$?
