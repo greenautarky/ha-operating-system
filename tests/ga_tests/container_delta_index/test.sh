@@ -198,13 +198,20 @@ printf X | dd of="$WORK/l2/big.bin" bs=1 seek=1000 conv=notrunc 2>/dev/null; ech
 # fake skopeo: docker://<image>:<ref> -> $FX/<image basename>-<ref>
 cat > "$WORK/bin/skopeo" <<'SK'
 #!/bin/bash
+[ -z "${FAKE_SKOPEO_LOG:-}" ] || echo "$*" >> "$FAKE_SKOPEO_LOG"
 src=""; dst=""; for a in "$@"; do case "$a" in docker://*) src="${a#docker://}" ;; oci-archive:*) dst="${a#oci-archive:}" ;; esac; done
-f="$FX/$(basename "${src%:*}" | sed 's#.*/##')-${src##*:}"; [ -f "$f" ] || { echo "fake skopeo: no fixture $f" >&2; exit 1; }
+case "$src" in
+  *@sha256:*) hex="${src##*@sha256:}"; [ -f "$FX/.map-$hex" ] || { echo "fake skopeo: unknown digest $hex" >&2; exit 1; }; f="$(cat "$FX/.map-$hex")" ;;
+  *) f="$FX/$(basename "${src%:*}" | sed 's#.*/##')-${src##*:}"; [ -f "$f" ] || { echo "fake skopeo: no fixture $f" >&2; exit 1; } ;;
+esac
 if [ "$1" = inspect ]; then   # the registry serves a DOCKER schema2 manifest naming a DOCKER-style config (the archive's OCI config + container_config)
   m="blobs/sha256/$(tar -xOf "$f" index.json | jq -r '.manifests[0].digest[7:]')"
   cfg="$(tar -xOf "$f" "blobs/sha256/$(tar -xOf "$f" "$m" | jq -r '.config.digest[7:]')" | jq -c '. + {container_config: {}}')"
+  [ -z "${FAKE_MUTATE_CFG:-}" ] || cfg="$(printf '%s' "$cfg" | sed 's/"os":"linux"/"os":"linuw"/')"   # one byte changed; the manifest below names THIS config
   case " $* " in *" --config "*) printf '%s' "$cfg"; exit 0 ;; esac
-  tar -xOf "$f" "$m" | jq -c --arg d "sha256:$(printf '%s' "$cfg" | sha256sum | cut -c1-64)" '.mediaType = "application/vnd.docker.distribution.manifest.v2+json" | .config.digest = $d'
+  out="$(tar -xOf "$f" "$m" | jq -c --arg d "sha256:$(printf '%s' "$cfg" | sha256sum | cut -c1-64)" '.mediaType = "application/vnd.docker.distribution.manifest.v2+json" | .config.digest = $d')"
+  printf '%s\n' "$out"
+  printf '%s' "$f" > "$FX/.map-$(printf '%s\n' "$out" | sha256sum | cut -c1-64)"   # a digest the registry would serve this manifest under
   exit 0
 fi
 cp "$f" "$dst"
@@ -365,8 +372,47 @@ vfy "$WORK/out.good.tar" "$WORK/fx/base-gz1.tar"
 ok "CDI-12 a reused layer whose compressed digest is not the base's for that diff_id is refused" "[ $RC -eq 4 ] && echo \"\$OUT\" | grep -q 'layer 1: the base.s layer for this diff_id has another compressed digest'" "rc=$RC $(echo "$OUT" | tail -3)"
 OUT="$(GA_CDX_TEST=1 FAKE_OUT="$WORK/out.good.tar" "$VER" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/core-aarch64-1" --to "$WORK/fx/core-aarch64-2" --runner 'sh -c id' 2>&1)"; RC=$?
 ok "CDI-12 the verify script refuses a free-form --runner (exit 2)" "[ $RC -eq 2 ]" "rc=$RC"
-OUT="$(FAKE_OUT="$WORK/out.good.tar" "$VER" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/core-aarch64-1" --to "$WORK/fx/core-aarch64-2" --registry-config "$WORK/regcfg.json" --registry-config-digest "sha256:$(SHA "$WORK/regcfg.json")" --docker-host unix:///var/run/docker.sock --docker-root /var/lib/docker 2>&1)"; RC=$?
+OUT="$(FAKE_OUT="$WORK/out.good.tar" "$VER" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/core-aarch64-1" --to "$WORK/fx/core-aarch64-2" --registry-config "$WORK/regcfg.json" --registry-config-digest "sha256:$(SHA "$WORK/regcfg.json")" --load-proof classic=unix:///var/run/docker.sock=/var/lib/docker 2>&1)"; RC=$?
 ok "CDI-12 the verify script refuses the default docker socket for the load proof (exit 2)" "[ $RC -eq 2 ] && echo \"\$OUT\" | grep -q 'default docker socket'" "rc=$RC $OUT"
+
+# ── CDI-13: tags are resolved once; partial summary; socket path; hostile layers ──
+SL="$WORK/skopeo.log"; rm -f "$SL"
+OUT="$(FAKE_SKOPEO_LOG="$SL" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --out "$WORK/o30" 2>&1)"; RC=$?
+ok "CDI-13 each tag is resolved ONCE (one tag-form call per ref); every other registry call goes by @sha256" "[ \"\$(grep docker:// '$SL' | grep -vc '@sha256:')\" = 2 ] && [ \"\$(grep -c '@sha256:' '$SL')\" -ge 5 ]" "$(cat "$SL" | head -9)"
+cd_copy="$(grep '^copy ' "$SL" | grep -o '@sha256:[0-9a-f]*' | sort -u)"; cd_read="$(grep inspect "$SL" | grep -o '@sha256:[0-9a-f]*' | sort -u)"
+missing="$(comm -23 <(printf '%s\n' "$cd_copy") <(printf '%s\n' "$cd_read"))"
+ok "CDI-13 the fetch and the manifest read use the same digest (every copied digest is a digest whose manifest was read)" "[ -n '$(echo $cd_copy)' ] && [ -z '$missing' ]" "copy=$cd_copy read=$cd_read"
+ok "CDI-13 status.json records the digests the tags were resolved to" "jq -e '.images[0] | (.from_resolved_digest | test(\"^sha256:[0-9a-f]{64}$\")) and (.to_resolved_digest | test(\"^sha256:[0-9a-f]{64}$\"))' '$WORK/o30/$CD/status.json' >/dev/null"
+ok "CDI-13 a partial result prints a loud summary and says partial: true" "echo \"\$(cat \"\$WORK/o12.out\" 2>/dev/null)\" >/dev/null; jq -e '.partial == true' '$WORK/o12/$CD/status.json' >/dev/null"
+OUT="$(FAKE_VERIFY_FAIL='core-*' FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --image 'other|ghcr.io/example/other|1|2' --out "$WORK/o31" 2>&1)"; RC=$?
+ok "CDI-13 partial: exit 0, loud 'PARTIAL: 1 of 2 images WITHOUT delta: core', partial: true in status.json" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'PARTIAL: 1 of 2 images WITHOUT delta: core' && jq -e '.partial == true' '$WORK/o31/$CD/status.json' >/dev/null" "rc=$RC $(echo "$OUT" | tail -3)"
+ok "CDI-13 a complete result carries no partial flag" "! jq -e '.partial' '$WORK/o30/$CD/status.json' >/dev/null 2>&1"
+LONGT="$WORK/$(printf 'a%.0s' $(seq 1 60))"; mkdir -p "$LONGT"
+OUT="$(TMPDIR="$LONGT" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --out "$WORK/o32" 2>&1)"; RC=$?
+ok "CDI-13 a TMPDIR whose dockerd socket path would exceed 100 characters is refused with a clear message" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'too long: the throwaway dockerd socket path' && [ ! -e '$WORK/o32' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+
+# hostile layers in the BASE image: whiteouts that point outside the work dir are refused before anything is deleted
+HL="$WORK/hostile"; mkdir -p "$HL"; echo keep > "$WORK/sentinel"
+python3 - "$HL" "$WORK" <<'PY'
+import sys, tarfile, io
+d, work = sys.argv[1:3]
+def add(t, name, data=b"", typ=tarfile.REGTYPE, link=""):
+    i = tarfile.TarInfo(name); i.type = typ; i.linkname = link; i.size = len(data) if typ == tarfile.REGTYPE else 0
+    t.addfile(i, io.BytesIO(data) if typ == tarfile.REGTYPE else None)
+with tarfile.open(d + "/dotdot.tar", "w") as t: add(t, "../../.wh.sentinel")            # whiteout for ../../sentinel = outside the work dir
+with tarfile.open(d + "/sym1.tar", "w") as t: add(t, "lnk", typ=tarfile.SYMTYPE, link=work)  # a symlink out of the root
+with tarfile.open(d + "/sym2.tar", "w") as t: add(t, "lnk/.wh.sentinel")                  # a whiteout THROUGH it
+PY
+"$MKOCI" "$WORK/fx/hostile-dotdot.tar" arm64 "$WORK/l3" "@$HL/dotdot.tar"
+"$MKOCI" "$WORK/fx/hostile-sym.tar" arm64 "@$HL/sym1.tar" "@$HL/sym2.tar"
+vfy "$WORK/out.good.tar" "$WORK/fx/hostile-dotdot.tar"
+ok "CDI-13 a base layer with a '../' whiteout is refused before anything is deleted (rc 4); the file outside is still there" "[ $RC -eq 4 ] && echo \"\$OUT\" | grep -q 'unsafe path' && [ -f '$WORK/sentinel' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+vfy "$WORK/out.good.tar" "$WORK/fx/hostile-sym.tar"
+ok "CDI-13 a whiteout THROUGH a symlink that leads outside the work dir is refused; the file outside is still there" "[ $RC -eq 4 ] && echo \"\$OUT\" | grep -qE 'unsafe path|resolves outside the work dir' && [ -f '$WORK/sentinel' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+cp "$VER" "$WORK/verify.mut"; sed -i 's/if unsafe "\$e"; then/if false; then/; s/if unsafe "\$t"; then/if false; then/' "$WORK/verify.mut"; chmod +x "$WORK/verify.mut"
+cmp -s "$VER" "$WORK/verify.mut" && FAIL "CDI-13 mutant (path guards removed) did not change the verify script"
+OUT="$(FAKE_OUT="$WORK/out.good.tar" "$WORK/verify.mut" --apply "$WORK/bin/fakedec" --delta "$WORK/dummy.delta" --from "$WORK/fx/hostile-sym.tar" --to "$WORK/fx/core-aarch64-2" 2>&1)"
+ok "CDI-13 MUTANT without the path guards deletes the file outside the work dir (red as intended)" "[ ! -e '$WORK/sentinel' ]" "sentinel still there"
 
 # ── CDI-05: the generator publishes nothing when its own checker refuses ───
 mkdir -p "$WORK/gm/scripts"; cp -r "$DIR" "$WORK/gm/scripts/container-delta"; cp -r "$ROOT/scripts/lib" "$WORK/gm/scripts/lib"
@@ -417,10 +463,11 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   cp "$FXD/apply-from.oci.tar" "$WORK/fx/g127-1"; cp "$FXD/apply-to-go127.oci.tar" "$WORK/fx/g127-2"
   printf 'aarch64\t%s\n' "$(SHA "$GA_CDX_REAL_APPLY")" > "$WORK/pins.apply.real"; printf 'amd64\t%s\n' "$(SHA "$GA_CDX_REAL_CREATE")" > "$WORK/pins.create.real"
   realgen() {  # <script> <outdir> <image-spec> -> $OUT $RC   (root: the apply proof runs the decoder, which refuses non-root)
-    OUT="$($SUDO env -u GA_CDX_VERIFY GA_CDX_TEST=1 TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
+    OUT="$($SUDO env -u GA_CDX_VERIFY GA_CDX_TEST=1 ${REALENV[@]+"${REALENV[@]}"} TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
       "$1" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$2" --create-tool "$GA_CDX_REAL_CREATE" --apply-tool "$GA_CDX_REAL_APPLY" \
-      --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$3" 2>&1)"; RC=$?
+      --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$3" "${@:4}" 2>&1)"; RC=$?
   }
+  REALENV=()
   realgen "$GEN" "$WORK/q1" 'g126|ghcr.io/example/g126|1|2'
   ok "CDI-08 generator, real tools, target packed with go1.26 gzip: delta published (built)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -f '$WORK/q1/$CD/g126-1-2.ocidelta' ] && [ -f '$WORK/q1/$CD/g126-2.config.json' ] && echo \"\$OUT\" | grep -q 'throwaway dockerd up'" "rc=$RC $(echo "$OUT" | tail -9)"
   realgen "$GEN" "$WORK/q2" 'g127|ghcr.io/example/g127|1|2'
@@ -429,6 +476,25 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   ok "CDI-08 MUTANT (verify step removed) publishes the go1.27 delta (red as intended)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -f '$WORK/q3/$CD/g127-1-2.ocidelta' ]" "rc=$RC $(echo "$OUT" | tail -3)"
   VOUT="$($SUDO env TMPDIR="$TMPDIR" "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/q3/$CD/g127-1-2.ocidelta" --from "$WORK/fx/g127-1" --to "$WORK/fx/g127-2" 2>&1)"; rc=$?
   ok "CDI-08 the delta the mutant published really is broken: the apply proof refuses it (rc 4, digest mismatch)" "[ $rc -eq 4 ] && echo \"\$VOUT\" | grep -q 'DIFFERS'" "rc=$rc $(echo "$VOUT" | tail -2)"
+
+  # (a) GREEN: the throwaway dockerd's loaded image ID equals the registry config digest, and the log names both values
+  realgen "$GEN" "$WORK/q5" 'g126|ghcr.io/example/g126|1|2'
+  ok "CDI-08 load proof GREEN: the log names the loaded image ID and the registry config digest, equal" "echo \"\$OUT\" | grep -qE 'load proof classic store \(Docker [^)]*\): loaded image ID (sha256:[0-9a-f]{64}) == registry config digest \\1' && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && echo \"\$OUT\" | grep -q 'config file .*daemon.json'" "rc=$RC $(echo "$OUT" | grep -E 'load proof|dockerd up' | head -3)"
+  # (b) RED: one byte of the registry config changed ("linux" -> "linuw"), the registry's manifest names the changed blob, so
+  # sha256(file) = registry_config_digest and the diff_ids all agree; only the dockerd load can refuse it
+  REALENV=(FAKE_MUTATE_CFG=1); realgen "$GEN" "$WORK/q6" 'g126|ghcr.io/example/g126|1|2'; REALENV=()
+  ok "CDI-08 load proof RED: a one-byte-changed registry config (every hash and diff_id consistent) gets NO delta; refused by the dockerd load, not by an earlier check" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && echo \"\$OUT\" | grep -q 'VERIFY FAILED for g126' && echo \"\$OUT\" | grep -q 'refused the image built from the registry config' && ! echo \"\$OUT\" | grep -qE 'registry config: (the file hashes|rootfs.diff_ids differ)' && [ -z \"\$(find '$WORK/q6' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -5)"
+  echo "        red verdict: $(echo "$OUT" | grep -E 'refused the image|VERIFY FAILED' | cut -c1-240 | tr '\n' '|')"
+  # (c) the containerd image store (Docker's containerd snapshotter, as on the DSGW): a second throwaway daemon
+  if [ -n "${GA_CDX_REAL_CONTAINERD:-}" ]; then
+    realgen "$GEN" "$WORK/q7" 'g126|ghcr.io/example/g126|1|2' --docker-stores classic,containerd
+    ok "CDI-08 containerd store: RootFS.Layers == to.diff_ids and the stored config blob == to.registry_config_digest (the image ID is the manifest digest there); daemon version logged" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && echo \"\$OUT\" | grep -qE 'load proof containerd store \(Docker [0-9][^)]*\): RootFS.Layers == to.diff_ids \([0-9]+ layers\) and config blob sha256:[0-9a-f]{64} == registry config digest' && jq -e '.docker.containerd and .docker.classic' '$WORK/q7/$CD/status.json' >/dev/null" "rc=$RC $(echo "$OUT" | tail -6)"
+    echo "        containerd store: $(echo "$OUT" | grep -E 'load proof|dockerd up' | cut -c1-260)"
+  elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ] && [ -n "${GA_CDX_REQUIRE_CONTAINERD:-}" ]; then FAIL "CDI-08 containerd-store case required but GA_CDX_REAL_CONTAINERD is not set"
+  else echo "  note  containerd-store case not run (GA_CDX_REAL_CONTAINERD)"; fi
+  # cleanup under set -e: dockerd killed before the cleanup -> no leftover mounts, processes or directories
+  REALENV=(GA_CDX_TEST_KILL_DOCKERD=1); realgen "$GEN" "$WORK/q8" 'g126|ghcr.io/example/g126|1|2'; REALENV=()
+  ok "CDI-08 dockerd killed before the EXIT trap: the run fails cleanly and leaves no directory, no mount, no process of its own" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(ls -d '$TMPDIR'/ga-cdx.* 2>/dev/null)\" ] && [ \"\$(awk -v p='$TMPDIR/ga-cdx.' 'index(\$2, p) == 1 { c++ } END { print c + 0 }' /proc/mounts)\" = 0 ] && ! pgrep -f '$TMPDIR/ga-cdx.' >/dev/null" "rc=$RC left=$(ls -d "$TMPDIR"/ga-cdx.* 2>&1 | head -2) $(echo "$OUT" | tail -3)"
   # the qemu --apply-runner path with the REAL pinned aarch64 decoder (no pin override): GA_CDX_REAL_APPLY_AARCH64 + qemu-aarch64-static
   if [ -n "${GA_CDX_REAL_APPLY_AARCH64:-}" ] && command -v qemu-aarch64-static >/dev/null 2>&1; then
     OUT="$($SUDO env -u GA_CDX_VERIFY -u GA_CDX_APPLY_PINS -u GA_CDX_CREATE_PINS GA_CDX_TEST=1 TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" \

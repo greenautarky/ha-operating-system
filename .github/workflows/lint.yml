@@ -2016,10 +2016,12 @@ jobs:
             command -v "qemu-$a-static" >/dev/null 2>&1 || sudo ln -s "$(command -v "qemu-$a")" "/usr/local/bin/qemu-$a-static"
           done
           command -v qemu-aarch64-static
+          dockerd --version
+          containerd --version
 
       - name: amd64 - container_delta_index with the real ga-oci-delta-create
         if: matrix.arch == 'amd64'
         run: |
           set -eu
           export TMPDIR="$RUNNER_TEMP"
-          GA_CDX_REAL_CREATE="$RUNNER_TEMP/gcc.1" GA_CDX_REAL_APPLY="$RUNNER_TEMP/gcd.1" GA_CDX_REAL_APPLY_AARCH64="$RUNNER_TEMP/gcd.aarch64" GA_CDX_REQUIRE_REAL=1 bash tests/ga_tests/container_delta_index/test.sh
+          GA_CDX_REAL_CREATE="$RUNNER_TEMP/gcc.1" GA_CDX_REAL_APPLY="$RUNNER_TEMP/gcd.1" GA_CDX_REAL_APPLY_AARCH64="$RUNNER_TEMP/gcd.aarch64" GA_CDX_REAL_CONTAINERD=1 GA_CDX_REQUIRE_CONTAINERD=1 GA_CDX_REQUIRE_REAL=1 bash tests/ga_tests/container_delta_index/test.sh

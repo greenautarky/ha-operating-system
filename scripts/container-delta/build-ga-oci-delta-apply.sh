@@ -34,10 +34,10 @@ WRAPPER="$HERE/$TOOL"
 USAGE="usage: build-ga-oci-delta-apply.sh <amd64|aarch64|armv7> <out-file> | --verify <amd64|aarch64|armv7> <file>"
 
 # ── pins ────────────────────────────────────────────────────────────────────
-# Toolchain: official golang image (go1.26.12, bookworm), by digest. Measured 2026-12-23.
+# Toolchain: official golang image (go1.26.12, bookworm), by digest (pinned 2026-12-23).
 # The toolchain is part of the RESULT, not only of the build: the decoder recompresses every rebuilt layer with Go's
 # compress/gzip and the digest must equal the registry's. The Core layers of our registry reproduce byte for byte with
-# go1.24.13, go1.25.14 and go1.26.12 and do NOT with go1.27.5 (measured 2026-12-23 on a 373 KB layer of the aarch64
+# go1.24.13, go1.25.14 and go1.26.12 and do NOT with go1.27.5 (seen on a 373 KB layer of the aarch64
 # Core: 134860 bytes in the registry and with go1.24-1.26, 140585 bytes with go1.27.5). So this pin must not move to a
 # Go release whose compress/flate output differs, and the apply proof (verify-container-delta-apply.sh) is run in CI.
 IMG="golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0"
@@ -45,7 +45,7 @@ IMG="golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744ad
 # (git objects are content-addressed; a tarball sha256 is not byte-stable).
 SRC_URL="https://github.com/containers/oci-delta.git"
 COMMIT="15c02d0356635b40687523e20b5dadd34222cc83"
-TREE="8557bd6de3b64d72da8424ff638dda2e9c5f26c1"   # measured 2026-12-23
+TREE="8557bd6de3b64d72da8424ff638dda2e9c5f26c1"   # pinned 2026-12-23
 PATCH_SHA256="1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545"
 # Smoke run: pids limit 64, the limit the 2026-12-11 device runs of this decoder used successfully.
 SMOKE_PIDS=64
