@@ -62,4 +62,4 @@ for m in "$MIR"/*; do
     [ -e "$UP/$(basename "$m")" ] || fail "$m mirrors a HAOS patch dir that no longer exists"
 done
 [ "$n" -gt 0 ] || fail "found zero HAOS patch dirs"
-echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the 29.10.2 floor, same patch as the 29.8.2 rebase)"
+echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the shared rebase, verified on 29.10.2)"
