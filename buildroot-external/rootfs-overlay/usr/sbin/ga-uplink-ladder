@@ -278,6 +278,9 @@ REPAIR_AFTER_S="${GA_LADDER_REPAIR_AFTER_S:-900}"
 REBOOT_AFTER_S="${GA_LADDER_REBOOT_AFTER_S:-600}"
 RECONNECT_AFTER_S="${GA_LADDER_RECONNECT_AFTER_S:-1800}"
 REPAIR_EVERY_S="${GA_LADDER_REPAIR_EVERY_S:-21600}"
+# A radio that hears NO network at all looks the same as a router that is off at night in a house
+# without neighbours. The driver reload is harmless and goes on; the reboot waits for this long.
+SILENT_REBOOT_AFTER_S="${GA_LADDER_SILENT_REBOOT_AFTER_S:-43200}"
 WIFI_IF="${GA_WIFI_IFACE:-wlan0}"
 # per-tick facts published in the status file
 SPARE=""; LAST_RUNG=false; SEARCHING=false
@@ -1250,14 +1253,15 @@ best_wifi_uuid() {
         done | sort -k1,1nr -k2,2nr | sed -n '1s/.* //p'
 }
 
-# stuck | absent (others are heard, ours is not: the router is off) | none (no
-# Wi-Fi profile) | off | unknown (nmcli failed: no verdict, no action)
+# stuck (a known network is heard and does not connect, or the interface is gone) |
+# silent (nothing is heard at all) | absent (others are heard, ours is not: the router
+# is off) | none (no Wi-Fi profile) | off | unknown (nmcli failed: no verdict, no action)
 radio_verdict() {
     [ "$($NMCLI -t -f WIFI radio 2>/dev/null)" = enabled ] || { echo off; return; }
     $NMCLI -t -f TYPE,AUTOCONNECT connection show 2>/dev/null | grep -qx '802-11-wireless:yes' || { echo none; return; }
     [ -d "$SYS_NET/$WIFI_IF" ] || { echo stuck; return; }
     _aps=$($NMCLI -t -f BSSID device wifi list --rescan no 2>/dev/null) || { echo unknown; return; }
-    [ -n "$_aps" ] || { echo stuck; return; }          # hears nothing at all
+    [ -n "$_aps" ] || { echo silent; return; }         # hears nothing at all
     if [ -n "$(best_wifi_uuid)" ]; then echo stuck; else echo absent; fi
 }
 
@@ -1279,6 +1283,7 @@ last_rung() {   # VERDICT
         _dev=$(default_dev); [ -n "$_dev" ] || return 0
         _uuid=$($NMCLI -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$_dev" '$2==d {print $1; exit}')
         [ -n "$_uuid" ] || return 0
+        is_modem_profile "$_uuid" && return 0   # the built-in modem has its own recovery and a metered SIM
         repair reconnect "connected on $_dev, no internet for $(age_of "$NO_NET_SINCE")s, no other uplink" "$_uuid"
         return 0
     fi
@@ -1293,7 +1298,11 @@ last_rung() {   # VERDICT
     rescan_wait
     _radio=$(radio_verdict)
     if [ "$_round" = reboot ]; then
-        [ "$_radio" = stuck ] || return 0
+        case "$_radio" in
+            stuck) ;;
+            silent) [ "$_off" -ge "$SILENT_REBOOT_AFTER_S" ] || return 0 ;;
+            *) return 0 ;;
+        esac
         "$RECOVER" act uplink-ladder reboot "no uplink for ${_off}s, the Wi-Fi driver reload did not help"
         return 0
     fi
@@ -1302,7 +1311,7 @@ last_rung() {   # VERDICT
         repair eth-relink "no uplink for ${_off}s, cable connected" "$_eth"
         ! any_default || return 0
     fi
-    if [ "$_radio" = stuck ]; then
+    if [ "$_radio" = stuck ] || [ "$_radio" = silent ]; then
         repair wifi-driver "no uplink for ${_off}s, Wi-Fi does not connect" "$(best_wifi_uuid)"
     else
         log notice "no uplink for ${_off}s, Wi-Fi verdict '$_radio' - nothing to repair on this device"

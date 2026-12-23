@@ -375,6 +375,13 @@ reset_all; _LIB_SAVE="$GA_SERVICES_CONF_LIB"; export GA_SERVICES_CONF_LIB="$W/no
 run_test "MWD-77" "the shared loader missing: unknown + error-level (blind, but loudly), no action" \
   "[ \"\$(st verdict)\" = unknown ] && [ -z \"\$(actions)\" ] && grep -q '^<3>ga-mesh-watchdog: unknown: cannot load' '$W/out.all'"
 
+# the common watchdog log (Odoo #2112; numbers 94/95: 90-93 belong to #1351, which is expected to land first)
+reset_all; rm -rf "${W:?}/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-94" "the downup is in the common watchdog log" \
+  "[ \"\$(jq -r '.entries[0]|[.watchdog,.action,.medium]|join(\" \")' '$W/share/ga-watchdog-actions.json')\" = 'mesh-watchdog downup mesh' ]"
+reset_all; rm -rf "${W:?}/wdlog"; : > "$W/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-95" "the log cannot be written: the watchdog still acts" "[ \"\$(actions)\" = 'netbird down|netbird up|' ]"
+
 # ═════════════════════════════════════════════ MESH-04 (the device suite's own check)
 # MESH-04 runs ON the device; its command is extracted from the LIVE test.sh
 # (MESH04_CMD) and run against a stub systemctl that answers like systemd does
@@ -408,12 +415,5 @@ run_test "MWD-83" "MESH-04 FAILS when no next elapse is scheduled (monotonic 0)"
 run_test "MWD-84" "MESH-04 FAILS when the property is empty / the unit is unknown" "! m4 '' '' '$M4'"
 run_test "MWD-85" "MESH-04 FAILS on n/a and infinity (nothing will elapse)" "! m4 '' 'n/a' '$M4' && ! m4 '' infinity '$M4'"
 run_test "MWD-86" "MESH-04 does not take a realtime value as proof (realtime set, monotonic empty)" "! m4 'Tue 2026-10-13 10:00:00 CEST' '' '$M4'"
-
-# the common watchdog log (Odoo #2112): the step is recorded, and a log that cannot be written never blocks it
-reset_all; rm -rf "${W:?}/wdlog"; echo dead > "$W/mesh"; ticks 0 480
-run_test "MWD-90" "the downup is in the common watchdog log" \
-  "[ \"\$(jq -r '.entries[0]|[.watchdog,.action,.medium]|join(\" \")' '$W/share/ga-watchdog-actions.json')\" = 'mesh-watchdog downup mesh' ]"
-reset_all; rm -rf "${W:?}/wdlog"; : > "$W/wdlog"; echo dead > "$W/mesh"; ticks 0 480
-run_test "MWD-91" "the log cannot be written: the watchdog still acts" "[ \"\$(actions)\" = 'netbird down|netbird up|' ]"
 
 suite_end

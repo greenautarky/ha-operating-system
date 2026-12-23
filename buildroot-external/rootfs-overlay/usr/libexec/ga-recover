@@ -12,8 +12,14 @@
 #   2. no other recovery running
 #   3. limits: the same action at most every MIN_GAP_S; a reboot at most once per
 #      24 h and REBOOT_MAX in a row, counted over ALL watchdogs (shared ledger)
-#   4. a reboot only if it is not switched off for this device
-#   5. written to ga-watchdog-log BEFORE it happens
+#   4. a reboot only if it is not switched off for this device, and the switch can be read
+#   5. a reboot only if ga-bootloader-guard (Odoo #1277) does not say "unverified bootloader
+#      write", asked before the record and again right before the reboot; no guard on this
+#      system = nothing to ask
+#   6. a reboot only with a clock a time server has set (no RTC: after a boot the date is
+#      the image's, and "24 h ago" would mean nothing), a readable reboot record, and a
+#      record that is on disk before the reboot
+#   7. written to ga-watchdog-log BEFORE it happens
 # exit: 0 done · 1 tried and failed · 3 held (one line on stdout says why)
 #
 # NOT through here: ga-storage-watchdog and the kernel / hardware watchdogs. They
@@ -30,6 +36,8 @@ KEEP="$DATA/ga-recover"                                   # pending results, sur
 LEDGER="$DATA/.ga-wifi-recover-reboots"                   # shared with ga-mesh-watchdog
 LAST_ACTION="${GA_RECOVER_LAST_ACTION:-/run/ga-wifi-watchdog.last_action}"  # ga-mesh-watchdog holds after it
 SYS_NET="${GA_RECOVER_SYS_NET:-/sys/class/net}"
+GUARD=/usr/libexec/ga-bootloader-guard       # no environment override: see its header (#1351)
+CLOCK_SET=/run/systemd/timesync/synchronized # systemd-timesyncd has set the clock
 UPTIME_FILE="${GA_RECOVER_UPTIME:-/proc/uptime}"
 WDLOG="${GA_WDLOG_BIN:-/usr/libexec/ga-watchdog-log}"
 WIFI_IF="${GA_WIFI_IFACE:-wlan0}"
@@ -58,30 +66,52 @@ os_busy() {
     systemctl list-jobs --no-legend 2>/dev/null | grep -qE '(reboot|poweroff|halt|kexec)\.target'
 }
 
-# ROW = reboots on record, DAYCOUNT = those of the last 24 h, NEWEST = age in s.
-# A clock that went backwards (no RTC, no network) counts as recent: wait longer,
-# never reboot more often.
+# ROW = reboots on record, DAYCOUNT = those of the last 24 h (an entry dated in the
+# future counts as recent), NEWEST = age in s of the newest.
+# BAD = 1 when the record cannot be trusted: it exists and is empty, or a line is not
+# a plain number (a cut during a write, another writer). An absent file is no history.
+# FUTURE = entries dated more than an hour ahead of the clock.
 read_ledger() {
-    ROW=0; DAYCOUNT=0; NEWEST=999999999; _t=$(now)
-    [ -f "$LEDGER" ] || return 0
-    while IFS= read -r _l; do
-        case "$_l" in ''|*[!0-9]*) continue ;; esac
+    ROW=0; DAYCOUNT=0; NEWEST=999999999; BAD=0; FUTURE=0; _t=$(now)
+    [ -e "$LEDGER" ] || return 0
+    [ -f "$LEDGER" ] && [ -s "$LEDGER" ] || { BAD=1; return 0; }
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        case "$_l" in ''|*[!0-9]*) BAD=1; continue ;; esac
+        [ "${#_l}" -le 11 ] || { BAD=1; continue; }
+        _l=${_l#"${_l%%[!0]*}"}; _l=${_l:-0}   # "0089" is not octal
         ROW=$((ROW + 1)); _age=$((_t - _l))
         [ "$_age" -lt "$NEWEST" ] && NEWEST=$_age
+        [ "$_age" -ge -3600 ] || FUTURE=$((FUTURE + 1))
         if [ "$_age" -lt "$DAY" ]; then DAYCOUNT=$((DAYCOUNT + 1)); fi
     done < "$LEDGER"
+}
+clock_set() { [ -e "$CLOCK_SET" ]; }
+# 0: a reboot must be refused (reason in GUARD_WHY), 1: go on. An absent guard is a system
+# without it; one that is present and does not answer 0 or 1 is not "fine".
+guard_active() {
+    [ -e "$GUARD" ] || return 1
+    GUARD_WHY=$("$GUARD" active 2>/dev/null); _grc=$?
+    case "$_grc" in 0) [ -n "$GUARD_WHY" ] || GUARD_WHY="bootloader write not verified"; return 0 ;; 1) return 1 ;; esac
+    GUARD_WHY="ga-bootloader-guard did not answer (exit $_grc)"; return 0
 }
 
 # Off for this device: GA_RECOVER_REBOOT=0 in ga-services.conf, or the marker
 # ga_manager keeps in its own data directory (set per device in the fleet-manager;
 # not in /share, which every add-on with share:rw can write).
+# 0 on, 1 off, 2 cannot tell (the add-on data directory is not found: an off switch
+# that cannot be read is not an on switch).
 reboot_enabled() {
     _lib="${GA_SERVICES_CONF_LIB:-/usr/libexec/ga-services-conf.sh}"
     GA_RECOVER_REBOOT=1
     if [ -r "$_lib" ]; then . "$_lib"; ga_load_services_conf "${GA_RECOVER_CONF:-/etc/ga-services.conf}" "$DATA/ga-services.conf" || :; fi
     [ "${GA_RECOVER_REBOOT:-1}" = 1 ] || return 1
     if [ -n "${GA_GM_DATA_DIR:-}" ]; then _gm=$GA_GM_DATA_DIR
-    else . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"; _gm="$(ga_data_root_or_unresolved)/99f1cad4_ga_manager"; fi
+    else
+        . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"
+        _gr="$(ga_data_root_or_unresolved)"
+        [ "$_gr" != "$GA_DATA_ROOT_UNRESOLVED" ] && [ -d "$_gr" ] || return 2
+        _gm="$_gr/99f1cad4_ga_manager"
+    fi
     [ ! -e "$_gm/ga-no-auto-reboot" ]
 }
 
@@ -138,8 +168,18 @@ mkdir -p "$RUN" "$KEEP" 2>/dev/null
 
 if [ "$CMD" = recovered ]; then
     close_pending "$WHO" ok "healthy again"
-    read_ledger
-    if [ "$ROW" -gt 0 ] && [ "$NEWEST" -ge "$RESET_S" ]; then rm -f "$LEDGER"; fi
+    # The record is only judged by a clock a time server has set. A damaged record is
+    # dropped here (healthy again: nothing to protect), a future-dated entry is
+    # re-dated to now, so it ages out instead of blocking for good.
+    if clock_set && [ -e "$LEDGER" ] && [ ! -d "$LEDGER" ]; then
+        read_ledger
+        if [ "$BAD" = 1 ]; then logw "reboot record damaged, dropped"; rm -f "$LEDGER"
+        elif [ "$ROW" -gt 0 ] && [ "$NEWEST" -ge "$RESET_S" ]; then rm -f "$LEDGER"
+        elif [ "$FUTURE" -gt 0 ]; then
+            _n=$(now); awk -v n="$_n" '{ if ($1 > n + 3600) $1 = n; print $1 }' "$LEDGER" > "$LEDGER.tmp" 2>/dev/null \
+                && mv -f "$LEDGER.tmp" "$LEDGER" 2>/dev/null && logw "reboot record dated in the future, re-dated to now"
+        fi
+    fi
     exit 0
 fi
 [ "$CMD" = act ] || { logw "bad call: $*"; exit 2; }
@@ -151,8 +191,12 @@ flock -n 9 || held "another recovery is running"
 os_busy && held "an OS install or a shutdown is under way"
 
 if [ "$ACT" = reboot ]; then
-    reboot_enabled || held "automatic reboot is switched off for this device"
+    reboot_enabled; case $? in 0) ;; 2) held "cannot read the per-device reboot switch (add-on data directory not found)" ;; *) held "automatic reboot is switched off for this device" ;; esac
+    guard_active && held "no automatic reboot: $GUARD_WHY"
+    clock_set || held "the clock is not set by a time server yet: the reboot limits would not mean anything"
     read_ledger
+    [ "$BAD" = 0 ] || held "the reboot record is damaged (dropped when the uplink is healthy again)"
+    [ "$FUTURE" = 0 ] || held "the reboot record is dated in the future (re-dated when the uplink is healthy again)"
     [ "$DAYCOUNT" -eq 0 ] || held "already rebooted within 24 h"
     [ "$ROW" -lt "$REBOOT_MAX" ] || held "$ROW reboots in a row did not help"
 else
@@ -180,9 +224,25 @@ rm -f "$RUN/held.$WHO"
 up_s > "$RUN/$ACT"; echo "$ACT $(now)" > "$LAST_ACTION" 2>/dev/null
 logw "$WHO: $ACT — $WHY"
 
+# a reboot that was recorded and then not done: take the record back (it must not count
+# against the next real one) and close the log entry
+_undo_reboot() {
+    _f=$(pending "$WHO"); [ -f "$_f" ] && "$WDLOG" result "$(head -n 1 "$_f" 2>/dev/null)" failed "held at the last moment: $1"; rm -f "$_f"
+    # only a complete copy replaces the record (grep: 0 lines left, 1 none left, 2 error)
+    grep -vx "$_t" "$LEDGER" > "$LEDGER.tmp" 2>/dev/null; [ $? -le 1 ] && mv -f "$LEDGER.tmp" "$LEDGER" 2>/dev/null
+    rm -f "$LEDGER.tmp"; [ -s "$LEDGER" ] || rm -f "$LEDGER"
+    logw "$WHO: reboot held at the last moment: $1"
+    echo "reboot: $1" > "$RUN/held.$WHO" 2>/dev/null; echo "held: $1"
+}
+
 DETAIL=""; rc=0
 case "$ACT" in
-    reboot) timeout 20 sync; systemctl reboot; exit 0 ;;
+    reboot)
+        # no durable record, no reboot; and the last look, after the sync that may take a while
+        timeout 20 sync || { _undo_reboot "the reboot record could not be made durable"; exit 3; }
+        os_busy && { _undo_reboot "an OS install or a shutdown started in the meantime"; exit 3; }
+        guard_active && { _undo_reboot "$GUARD_WHY"; exit 3; }
+        systemctl reboot; exit 0 ;;
     reconnect) timeout $((CONNECT_S + 5)) nmcli -w "$CONNECT_S" connection up uuid "$ID" >/dev/null 2>&1 || rc=1; DETAIL="reconnect" ;;
     wifi-driver) wifi_driver || rc=1; [ $rc -ne 0 ] || connect "$ID" || rc=1 ;;
     eth-relink) eth_relink "$ID" || rc=1; [ $rc -ne 0 ] || connect "$ID" || rc=1 ;;
