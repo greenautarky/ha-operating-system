@@ -137,10 +137,10 @@ if [ "$ARCH" = amd64 ] && [ "$TOOL" = ga-oci-delta-apply ]; then
   echo "smoke: root without arguments prints usage (exit 2), non-root refuses (exit 1)"
 elif [ "$ARCH" = amd64 ]; then   # ga-oci-delta-create: no root rule; usage, and a refusal on missing inputs
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create 2>&1)" || rc=$?
-  { [ "$rc" -eq 2 ] && echo "$msg" | grep -q '^usage: ga-oci-delta-create'; } \
+  { [ "$rc" -eq 2 ] && grep -q '^usage: ga-oci-delta-create' <<<"$msg"; } \
     || { echo "smoke test failed: with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" --tmpfs /t -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create /nonexistent.old /nonexistent.new /t/out.ocidelta /t 2>&1)" || rc=$?
-  { [ "$rc" -eq 1 ] && echo "$msg" | grep -q 'ga-oci-delta-create: old image'; } \
+  { [ "$rc" -eq 1 ] && grep -q 'ga-oci-delta-create: old image' <<<"$msg"; } \
     || { echo "smoke test failed: with a missing input expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
   echo "smoke: no arguments prints usage (exit 2), a missing input is refused (exit 1)"
 fi
