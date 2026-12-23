@@ -56,16 +56,6 @@ for d in "$UP"/*/; do
     if [ "$p" = linux ]; then
         KV=$(sed -nE 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="([0-9.]+)"/\1/p' "$REPO/buildroot-dsgw210/configs/dsgw210_defconfig" | head -1)
         [ -n "$KV" ] || fail "no kernel version in dsgw210_defconfig"
-        # The tarball hash is not enforced by this Buildroot (BR2_DOWNLOAD_FORCE_CHECK_HASHES is off): a hash
-        # file of another kernel version is silently ignored and the tarball is used unchecked. So the pins
-        # that name the kernel must agree with the defconfig here (measured 2026-12-23, real `make linux-patch`).
-        PINS="$REPO/buildroot-dsgw210/board/dusun/dsgw210/patches"
-        grep -qE "^sha256  [0-9a-f]{64}  linux-$KV\.tar\.xz\$" "$PINS/linux/linux.hash" \
-            || fail "$PINS/linux/linux.hash has no sha256 line for linux-$KV.tar.xz (the kernel tarball would be used unchecked)"
-        grep -qE "^sha256  [0-9a-f]{64}  linux-$KV\.tar\.xz\$" "$PINS/linux-headers/$KV/linux-headers.hash" 2>/dev/null \
-            || fail "$PINS/linux-headers/$KV/linux-headers.hash missing or without a sha256 line for linux-$KV.tar.xz"
-        grep -qF "patches/linux-headers/$KV/linux-headers.hash" "$REPO/buildroot-dsgw210/external.mk" \
-            || fail "buildroot-dsgw210/external.mk does not point LINUX_HEADERS_HASH_FILES at linux-headers/$KV/"
         [ -d "$MIR/linux" ] && [ ! -L "$MIR/linux" ] || fail "linux/ must be a real dir in $MIR (kernel $KV is not the kernel HAOS patches are written for)"
         up=$(cd "$UP/linux" && ls | tr '\n' ' ')
         [ "$up" = "$LINUX_UP_PATCH 0002-vlan-restore-HW-VLAN-tag-insertion-with-reorder_hdr-.patch 6.18.58 " ] \
@@ -78,6 +68,16 @@ for d in "$UP"/*/; do
             || fail "$MIR/linux/$KV must hold exactly $LINUX_UP_PATCH as a regular file"
         cmp -s "$MIR/linux/$KV/$LINUX_UP_PATCH" "$UP/linux/$LINUX_UP_PATCH" \
             || fail "$MIR/linux/$KV/$LINUX_UP_PATCH is not byte-identical to HAOS's"
+        # The tarball hash is not enforced by this Buildroot (BR2_DOWNLOAD_FORCE_CHECK_HASHES is off): a hash
+        # file of another kernel version is silently ignored and the tarball is used unchecked. So the pins
+        # that name the kernel must agree with the defconfig here (measured 2026-12-23, real `make linux-patch`).
+        PINS="$REPO/buildroot-dsgw210/board/dusun/dsgw210/patches"
+        grep -qE "^sha256  [0-9a-f]{64}  linux-$KV\.tar\.xz\$" "$PINS/linux/linux.hash" \
+            || fail "$PINS/linux/linux.hash has no sha256 line for linux-$KV.tar.xz (the kernel tarball would be used unchecked)"
+        grep -qE "^sha256  [0-9a-f]{64}  linux-$KV\.tar\.xz\$" "$PINS/linux-headers/$KV/linux-headers.hash" 2>/dev/null \
+            || fail "$PINS/linux-headers/$KV/linux-headers.hash missing or without a sha256 line for linux-$KV.tar.xz"
+        grep -qF "patches/linux-headers/$KV/linux-headers.hash" "$REPO/buildroot-dsgw210/external.mk" \
+            || fail "buildroot-dsgw210/external.mk does not point LINUX_HEADERS_HASH_FILES at linux-headers/$KV/"
         continue
     fi
     [ -L "$MIR/$p" ] || fail "HAOS patch dir '$p' is not mirrored in $MIR"
