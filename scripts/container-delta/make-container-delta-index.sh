@@ -176,7 +176,7 @@ for spec in "${IMAGES[@]}"; do
     rm -f "$WORK/stage/$F"
     jq -nc --arg n "$NAME" --argjson rc "$vrc" '{name: $n, status: "failed", reason: "verify_failed", verify_rc: $rc}' >> "$STATUS"; continue
   fi
-  echo "$NAME: apply proof ok ($(grep -c . "$WORK/$NAME.verify.log") log lines, $(grep '^layers:' "$WORK/$NAME.verify.log"))"
+  echo "$NAME: apply proof ok: $(grep '^layers:' "$WORK/$NAME.verify.log"); $(grep -E '^(VmHWM|apply took)' "$WORK/$NAME.verify.log" | tr '\t\n' '  ')"
   ga_write_sha_sidecar "$WORK/stage/$F"
   jq -nc --arg n "$NAME" --arg img "$IMAGE" --arg ft "$FROM" --arg tt "$TO" --argjson f "$FI" --argjson t "$TI" \
      --arg rfd "$RFD" --arg rtd "$RTD" --arg file "$F" --arg sha "$(sha "$WORK/stage/$F")" --argjson size "$DELTA" --argjson repl "$REPL" --arg commit "$COMMIT" '
