@@ -143,7 +143,7 @@
 #     the device (verdict full) nothing is released: the normal park window still brings the rung back. The release is a trial: if it
 #     fails there is no further early release for that profile for $GA_LADDER_CARRIER_BLOCK_S (60 min); a trial that succeeds clears
 #     it. At most one early release per $GA_LADDER_CARRIER_GAP_S (10 min). With the shipped GA_UPLINK_FAILOVER=1 this is reached when
-#     the metric failover hands over to the rung logic (no clean alternative, a single uplink, a spare that does not work).
+#     the metric failover hands over to the rung logic (no clean alternative, e.g. a spare that does not work).
 #
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
@@ -272,6 +272,13 @@ SPARE=""; LAST_RUNG=false; SEARCHING=false
 LAST_RESCAN=$(cat "$RESCAN_REC" 2>/dev/null || true)
 LOG_TAG=ga-uplink-ladder
 
+# A number read from a state file: a plain decimal of at most 10 digits, leading zeros stripped ("0089" would abort $(( )) as a bad octal);
+# anything else is absent (0). The writers rewrite the file with the next real value, so a bad file heals itself.
+dec() {
+    case "$1" in ''|*[!0-9]*) echo 0; return ;; esac
+    [ "${#1}" -le 10 ] || { echo 0; return; }
+    _dv=${1#"${1%%[!0]*}"}; echo "${_dv:-0}"
+}
 log() { logger -t "$LOG_TAG" -p "daemon.$1" "$2" 2>/dev/null || echo "$LOG_TAG: $2" >&2; }
 
 # --- what NM says, without spending traffic ---------------------------------
@@ -417,8 +424,8 @@ sim_missing_recover() {
     [ -r "$_rec" ] && read -r _first _last _count < "$_rec"
     _gave_up=0; [ "$_last" = giveup ] && _gave_up=1
     case "$_first" in ''|*[!0-9]*) _first=$NOW; _last=0; _count=0 ;; esac
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    case "$_count" in ''|*[!0-9]*) _count=0 ;; esac
+    _last=$(dec "$_last")
+    _count=$(dec "$_count")
     if [ $((NOW - _first)) -lt "$SIM_GRACE_S" ]; then
         printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
     fi
@@ -451,8 +458,8 @@ modem_gone_recover() {
     [ -r "$_rec" ] && read -r _first _last _count < "$_rec"
     _gave_up=0; [ "$_last" = giveup ] && _gave_up=1
     case "$_first" in ''|*[!0-9]*) _first=$NOW; _last=0; _count=0 ;; esac
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    case "$_count" in ''|*[!0-9]*) _count=0 ;; esac
+    _last=$(dec "$_last")
+    _count=$(dec "$_count")
     if [ $((NOW - _first)) -lt "$MODEM_GONE_GRACE_S" ]; then
         printf '%s %s %s\n' "$_first" "$_last" "$_count" > "$_rec"; return 0
     fi
@@ -534,7 +541,7 @@ iso_now() { date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m
 # The cache is not the world: ask the radio, give it a bounded moment.
 rescan_wait() {
     $NMCLI device wifi rescan >/dev/null 2>&1
-    sleep "$RESCAN_WAIT_S"
+    wait_s "$RESCAN_WAIT_S"
     LAST_RESCAN=$(iso_now)
     echo "$LAST_RESCAN" > "$RESCAN_REC" 2>/dev/null
 }
@@ -672,14 +679,14 @@ carrier_edges() {
     _cp=$(cat "$CARRIER_REC" 2>/dev/null)
     mkdir -p "$(dirname "$CARRIER_REC")" 2>/dev/null; echo "$_cc" > "$CARRIER_REC" 2>/dev/null
     [ "$_cp" = 0 ] && [ "$_cc" = 1 ] || return 0
-    _clr=$(cat "$CARRIER_REL" 2>/dev/null); case "$_clr" in ''|*[!0-9]*) _clr=0 ;; esac
+    _clr=$(cat "$CARRIER_REL" 2>/dev/null); _clr=$(dec "$_clr")
     if [ $((NOW - _clr)) -lt "$CARRIER_GAP_S" ]; then
         log notice "$ETH_IF carrier is back, but the last early release was $((NOW - _clr))s ago (min ${CARRIER_GAP_S}s) - the scores stay"
         return 0
     fi
     # Only where it helps: something is held back AND the device is offline right now. With a working uplink under it the held rung
     # is not worth a trial (a failed one would cost a verified switch); the normal park window still brings it back.
-    [ -n "$(ls "$PARK_DIR" "$TRIED_DIR" "$SCORE_D" 2>/dev/null | head -1)" ] || return 0
+    [ -n "$(find "$PARK_DIR" "$TRIED_DIR" "$SCORE_D" -type f 2>/dev/null | head -n 1)" ] || return 0
     if [ "$(forced_verdict)" = full ]; then
         log notice "$ETH_IF carrier is back, the device is online on '$(active_connection)' - nothing is released early"
         return 0
@@ -689,7 +696,7 @@ carrier_edges() {
         [ "$_t" = 802-3-ethernet ] || continue
         _k=$(park_key "$_n")
         if [ -f "$BLOCK_D/$_k" ]; then
-            _bu=$(cat "$BLOCK_D/$_k" 2>/dev/null); case "$_bu" in ''|*[!0-9]*) _bu=0 ;; esac
+            _bu=$(cat "$BLOCK_D/$_k" 2>/dev/null); _bu=$(dec "$_bu")
             if [ "$NOW" -lt "$_bu" ]; then
                 log notice "$ETH_IF carrier is back, but the last early release of '$_n' failed - no early release for another $((_bu - NOW))s"
                 continue
@@ -711,7 +718,7 @@ carrier_edges() {
 trial_failed() {
     [ -d "$TRIAL_D" ] || return 0
     _tk=$(park_key "$1"); [ -f "$TRIAL_D/$_tk" ] || return 0
-    _tt=$(cat "$TRIAL_D/$_tk" 2>/dev/null); case "$_tt" in ''|*[!0-9]*) _tt=0 ;; esac
+    _tt=$(cat "$TRIAL_D/$_tk" 2>/dev/null); _tt=$(dec "$_tt")
     rm -f "$TRIAL_D/$_tk"
     [ $((NOW - _tt)) -le 1800 ] || return 0
     mkdir -p "$BLOCK_D" 2>/dev/null; echo $((NOW + CARRIER_BLOCK_S)) > "$BLOCK_D/$_tk"
@@ -779,7 +786,7 @@ path_probe_tick() {
         _every="$PATHS_EVERY_S"
         printf '%s' "$_conn" | grep -Eq "$METERED_RE" && _every="$PATHS_METERED_S"
         _last=$(cat "$PATHS_DIR/$_if.ts" 2>/dev/null || echo 0)
-        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+        _last=$(dec "$_last")
         [ $((NOW - _last)) -ge "$_every" ] || continue
         _res=$("$PATH_PROBE" "$_if" 2>/dev/null | head -1)
         [ -n "$_res" ] || _res="{\"iface\":\"$_if\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
@@ -806,7 +813,7 @@ has_default() { $IP_BIN -4 route show default dev "$1" 2>/dev/null | grep -q .; 
 other_default_dev() { $IP_BIN -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | grep -vx "$ETH_IF" | head -1; }
 record_switch() {   # FROM TO REASON PROBES_TEXT  - EVERY switch goes through here
     mkdir -p "$HIST_DIR" 2>/dev/null
-    _seq=$(cat "$HIST_DIR/seq" 2>/dev/null); case "$_seq" in ''|*[!0-9]*) _seq=0 ;; esac
+    _seq=$(cat "$HIST_DIR/seq" 2>/dev/null); _seq=$(dec "$_seq")
     _seq=$((_seq + 1)); echo "$_seq" > "$HIST_DIR/seq.tmp" && mv -f "$HIST_DIR/seq.tmp" "$HIST_DIR/seq"
     log warning "SWITCH seq=$_seq from=$1 to=$2 reason=$3 probes=$4"
     _ev=$(printf '{"seq":%s,"from":"%s","to":"%s","reason":"%s","at":"%s","probes":"%s"}' \
@@ -839,7 +846,7 @@ failover_tick() {
         # the fallback now CARRIES the device: re-probe it at least every
         # $GA_UPLINK_ACTIVE_ALT_S (one attempt; it may be the metered SIM path)
         if [ -n "$_alt" ]; then
-            _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
+            _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); _at=$(dec "$_at")
             # a metered SIM carrying the device keeps its own (longer) cadence: a dead Ethernet that is
             # demoted for hours must not turn the dongle into a probe every 5 min (Odoo #2385 F-D/F-F)
             _ai="${GA_UPLINK_ACTIVE_ALT_S:-300}"
@@ -868,7 +875,7 @@ failover_tick() {
     _ve=$(probe_now "$ETH_IF" 1)
     [ "$_ve" = clean ] && return 0
     log warning "$ETH_IF probe '$_ve' (strike 1/2) - probing again in ${STRIKE_GAP_S}s"
-    sleep "$STRIKE_GAP_S"
+    wait_s "$STRIKE_GAP_S"
     _ve=$(probe_now "$ETH_IF" 3)
     if [ "$_ve" = clean ]; then log notice "$ETH_IF clean again on the second probe - no switch"; return 0; fi
     if [ -z "$_alt" ]; then
@@ -944,12 +951,12 @@ score_file() { echo "$SCORE_D/$(park_key "$1")"; }
 # AND measured with the same attempt count as the stored score (like for like, F6);
 # FRESH=1 always probes. rc 1 = a metered SIM with no usable cached score (never probed).
 cur_score() {   # $1 = rung we are on, $2 = interface, $3 = 1 to force a fresh probe
-    _cts=$(cat "$PATHS_DIR/$2.ts" 2>/dev/null || echo 0); case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
+    _cts=$(cat "$PATHS_DIR/$2.ts" 2>/dev/null || echo 0); _cts=$(dec "$_cts")
     if [ "${3:-0}" = 1 ] || [ $((NOW - _cts)) -gt "$SCORE_MAX_AGE_S" ] || [ "$(path_of "$2")" != "$SCORE_N" ]; then
         printf '%s' "$1" | grep -Eq "$METERED_RE" && return 1
         probe_now "$2" "$SCORE_N" >/dev/null
     fi
-    _cok=$(path_ok "$2"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+    _cok=$(path_ok "$2"); _cok=$(dec "$_cok")
     _cof=$(path_of "$2"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
     return 0
 }
@@ -961,7 +968,7 @@ rung_stay() {   # $1 = rung we are on, $2 = rung we would go to, $3 = mode
     if ! read -r _ti _tok _tof _tat < "$(score_file "$2")" 2>/dev/null; then
         _have=0; _skip="no last score for '$2'"
     else
-        case "$_tat" in ''|*[!0-9]*) _tat=0 ;; esac
+        _tat=$(dec "$_tat")
         [ $((NOW - _tat)) -le "$SCORE_MAX_AGE_S" ] || { _have=0; _skip="last score of '$2' is $((NOW - _tat))s old (> ${SCORE_MAX_AGE_S}s)"; }
     fi
     _ci=$(default_dev)
@@ -1039,7 +1046,7 @@ check_switch() {
         # per switch (a switch is rare; this runs once, the record is removed after).
         # Never a periodic one - path_probe_tick keeps its metered cadence.
         probe_now "$_cif" "$SCORE_N" >/dev/null
-        _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+        _cok=$(path_ok "$_cif"); _cok=$(dec "$_cok")
         _cof=$(path_of "$_cif"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
         if [ $((_cok * _pof)) -gt $((_pok * _cof)) ]; then
             log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) only $_pok/$_pof - staying on the candidate, not falling back (Odoo #2358)"
@@ -1167,8 +1174,8 @@ mesh_after_switch() {
     _ms=0; _mst=0; _mat=0
     read -r _ms _mst _mat < "$MESH_MARK" 2>/dev/null || true
     case "$_ms" in ''|*[!0-9]*) rm -f "$MESH_MARK"; return 0 ;; esac
-    case "$_mst" in ''|*[!0-9]*) _mst=0 ;; esac
-    case "$_mat" in ''|*[!0-9]*) _mat=0 ;; esac
+    _mst=$(dec "$_mst")
+    _mat=$(dec "$_mat")
     _age=$((NOW - _ms))
     if [ "$_age" -gt "$MESH_WINDOW_S" ]; then
         log warning "mesh still not connected ${_age}s after the uplink switch (stage $_mst) - giving up, ga-mesh-watchdog continues"
@@ -1261,7 +1268,7 @@ main_body() {
 
     _active=$(active_connection)
     _strikes=$(cat "$STATE" 2>/dev/null || echo 0)
-    case "$_strikes" in ''|*[!0-9]*) _strikes=0 ;; esac
+    _strikes=$(dec "$_strikes")
 
     _verdict=$(cached_verdict)
     # NM's cached verdict can still describe the rung we just left, so the tick
@@ -1288,7 +1295,7 @@ main_body() {
             # verified (and undone) if the next tick turns out bad. The anti-flap
             # guards of return_check (ticks / dwell / gap) are untouched.
             IFS='|' read -r _rp _rc _rat < "$SWITCH_REC"
-            case "$_rat" in ''|*[!0-9]*) _rat=0 ;; esac
+            _rat=$(dec "$_rat")
             if [ $((NOW - _rat)) -ge "$SETTLE_S" ]; then
                 log notice "switch to '${_rc:-?}' is ${SETTLE_S}s old and '$_active' is full - verified, switch record cleared"
                 rm -f "$SWITCH_REC"

@@ -204,9 +204,6 @@ ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|all-dead-heal|P=eth|
 ihx-ecd:eth=full,inst=full,prim=nocarrier,spare=full|nocust|router-dead-heal|P=eth|120t  I7a  F-F
 
 
-# MATRIX_RECHECK=1 (the whole matrix with the device default, run once per change on the builder, 521 scenarios, compared with the base ladder):
-# 517 scenarios keep exactly their violation set; three exact-name I7a entries above (dsgw prim=dead,spare=lim1 - plain, lazyNM, ethiffix) stop
-# reproducing because the failover decision is now reached inside one run and the standby modem is no longer probed on the way (F-C itself is
-# unchanged: the modem is still probed like a path, see the other I7a/I7b entries). They stay listed: the CI matrix pins GA_LADDER_RECHECK=0 where
-# they still reproduce. One scenario got a violation it did not have (ihost prim=nodhcp,spare=lim3 with a reboot at tick 50: I6a), the F-B trial
-# loop landing on the reboot, see the PR text.
+# MATRIX_RECHECK=1 (the whole matrix with the shipped default, compared with the base ladder, 521 scenarios). Expected result: 517 scenarios keep
+# their violation set; the three I7a entries for dsgw prim=dead,spare=lim1 (plain, lazyNM, ethiffix) do not reproduce; the scenario
+# `ihost prim=nodhcp,spare=lim3|reboot@50` additionally reports I6a. The CI matrix pins GA_LADDER_RECHECK=0 for these entries.

@@ -80,7 +80,7 @@ chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
 # GA_LADDER_RECHECK is pinned to 0 here (shipped default: 1). This suite drives ONE strike per run with fixed stub verdicts, and a stub
 # verdict cannot change inside a run, so with the re-check on every failing run would count three strikes at once. The ~28 checks that
-# need that (the strike/park/cooldown/score/modem decisions: PP-03, RET-STATE-*, SW-2358-01..20, the K31 stale-cache replay, "iHost
+# need that (the strike/park/cooldown/score/modem decisions: PP-03, RET-STATE-*, SW-2358-01..20, the stale scan-cache replay, "iHost
 # unchanged", ...) therefore run with ONE strike per tick; their behaviour with the re-check ON is covered by matrix/timing.py
 # (T1..T7), the matrix scenarios with GA_LADDER_RECHECK=1 and by uplink_handover (HO-C1a..c, in-run healing). The SPEED/CARRIER
 # checks below switch it on explicitly.
@@ -1155,6 +1155,10 @@ rm -f "$WORK/trigger.stamp"
 [ "$(dsp eth0 down 0 GA_BOARD_CONF="$WORK/dsgw-board.conf")" = 0 ] && PASS "SPEED-03g must-not-flag: on that board eth0 is not the wired interface" || FAIL "SPEED-03g" "eth0 started on the DSGW"
 printf 'GARBAGE\n' > "$WORK/trigger.stamp"
 [ "$(dsp eth0 down 0)" = 1 ] && PASS "SPEED-03h a corrupt debounce stamp counts as no stamp: the ladder is started" || FAIL "SPEED-03h" "corrupt stamp stopped the start"
+for _bad in 0089 99999999999999999999; do
+    printf '%s\n' "$_bad" > "$WORK/trigger.stamp"
+    [ "$(dsp eth0 down 0)" = 1 ] && PASS "SPEED-03j debounce stamp '$_bad' (bad octal / overflow): no abort, treated as old, the ladder is started" || FAIL "SPEED-03j '$_bad'" "no start"
+done
 rm -f "$WORK/trigger.stamp"
 [ "$(dsp eth0 down missing)" = 0 ] && PASS "SPEED-03i must-not-flag: an UNREADABLE carrier is not a lost carrier" || FAIL "SPEED-03i" "started on an unreadable carrier"
 reset_state
@@ -1246,6 +1250,44 @@ GA_LADDER_RECHECK=0 GA_NMCLI_OVERRIDE="$WORK/nmcli-flip" NMCLI_REAL="$WORK/nmcli
 sc_reset; printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"
 _t0=$(date +%s); RUN_NOW="" GA_LADDER_RECHECK=1 GA_LADDER_RECHECK_S=1 NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000; _t1=$(date +%s)
 [ $((_t1 - _t0)) -ge 2 ] && PASS "CARRIER-07 the re-check really waits on a real clock (2 x 1 s: $((_t1 - _t0)) s)" || FAIL "CARRIER-07" "took $((_t1 - _t0)) s, expected >= 2"
+# ... and the clock moves with the wait: the park cooldown written after the waits counts from the NEW time (real clock here)
+_pk=$(cat "$WORK/parked/home-wifi" 2>/dev/null || echo 0)
+[ "$_pk" -ge $((_t0 + 2 + 900)) ] && PASS "CARRIER-07b a park written after two real 1 s waits counts from the clock after them" || FAIL "CARRIER-07b" "park until $_pk, started $_t0"
+# the same on the pinned clock: two waits of 60 s move NOW by 120 s
+sc_reset; printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"
+GA_LADDER_RECHECK=1 NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
+[ "$(cat "$WORK/parked/home-wifi" 2>/dev/null || echo 0)" -ge 1001020 ] && PASS "CARRIER-07c pinned clock: the park after two 60 s waits runs until 1001020 (NOW moved by 120 s)" || FAIL "CARRIER-07c" "park until $(cat "$WORK/parked/home-wifi" 2>/dev/null)"
+
+# --- the held-guard: empty directories hold nothing (an `ls` of several directories prints a header for each one that exists) ---
+cr_empty() { reset_state; rm -rf "$WORK/hist" "$WORK/state.carrier" "$WORK/state.carrier-rel" "$WORK/state.trial.d" "$WORK/state.block.d" "$WORK/state.scores.d" "$WORK/state.unscoredstay"
+    mkdir -p "$WORK/hist" "$WORK/parked" "$WORK/tried" "$WORK/state.scores.d" "$WORK/sys/eth0"; : > "$WORK/booted"
+    printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"; printf '0\n' > "$WORK/state.carrier"; }
+cr_empty; NM_SCAN="$WORK/cr-scan" tick full "$WORK/cr-profiles" 1000000
+[ "$(probed)" = 0 ] && PASS "CARRIER-01h empty directories, healthy device, cable returns: no probe at all" || FAIL "CARRIER-01h" "forced checks: $(probed)"
+cr_empty; printf '1 x\n' > "$WORK/state.unscoredstay"; NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
+{ [ ! -f "$WORK/state.carrier-rel" ] && [ -f "$WORK/state.unscoredstay" ]; } && PASS "CARRIER-01i offline, nothing held: no release, the 10 min gap is not armed, the unscored-stay record is kept" || FAIL "CARRIER-01i" "gap=$(cat "$WORK/state.carrier-rel" 2>/dev/null) unscored=$([ -f "$WORK/state.unscoredstay" ] && echo kept || echo deleted)"
+cr_reset; cr_tick
+[ "$(cat "$WORK/state.carrier-rel" 2>/dev/null)" = 1000000 ] && PASS "CARRIER-01j a real release arms the 10 min gap (time of the release)" || FAIL "CARRIER-01j" "gap record '$(cat "$WORK/state.carrier-rel" 2>/dev/null)'"
+cr_reset; NM_SCAN="$WORK/cr-scan" run full limited "$WORK/cr-profiles" 1000000
+cr_held && FAIL "CARRIER-01k the online test is a FORCED check: cached 'full' but forced 'limited' releases" "still held" || PASS "CARRIER-01k the online test is a FORCED check: cached 'full' but forced 'limited' releases"
+# numbers read from files: "0089" (bad octal) and an overflow abort $(( )); they are absent / stripped, and the file is rewritten
+for _bad in 0089 99999999999999999999 junk; do
+    cr_reset; echo "$_bad" > "$WORK/state.carrier-rel"; cr_tick
+    { ! cr_held && [ "$(cat "$WORK/state.carrier-rel" 2>/dev/null)" = 1000000 ]; } && PASS "CARRIER-08 gap record '$_bad': no abort, treated as old/absent, the file heals" || FAIL "CARRIER-08 '$_bad'" "held=$(cr_held && echo yes || echo no) rec=$(cat "$WORK/state.carrier-rel" 2>/dev/null)"
+done
+cr_reset; mkdir -p "$WORK/state.block.d"; echo 0089 > "$WORK/state.block.d/$ETHK"; cr_tick
+cr_held && FAIL "CARRIER-08 block record '0089'" "released nothing" || PASS "CARRIER-08 block record '0089' (= 89, long past): no abort, the release goes ahead"
+# a shortcut needs a WIRED profile
+sc_reset; printf 'home-wifi\n' > "$WORK/hist/active"; NM_SCAN="$WORK/cr-scan" tick none "$WORK/cr-profiles" 1000000
+[ "$(sc_strikes)" = 1 ] && ! grep -q "connection up" "$WORK/nm.all" && PASS "CARRIER-04g must-not-flag: the last active rung was a Wi-Fi profile: no shortcut, even with the wired carrier at 0" || FAIL "CARRIER-04g" "strikes=$(sc_strikes)"
+# a failed trial is recorded where it fails: (a) the profile is parked again (rung logic; failover off so the strike path runs) ...
+tr_reset() { reset_state; rm -rf "$WORK/hist" "$WORK/state.trial.d" "$WORK/state.block.d" "$WORK/state.scores.d"; mkdir -p "$WORK/hist" "$WORK/state.trial.d" "$WORK/sys/eth0"; : > "$WORK/booted"
+    printf '%s:eth0\n' "$ETHN" > "$WORK/active"; printf 'default dev eth0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"; echo 999900 > "$WORK/state.trial.d/$ETHK"; }
+tr_reset; printf '2\n' > "$WORK/state"; GA_UPLINK_FAILOVER=0 NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
+[ -f "$WORK/state.block.d/$ETHK" ] && PASS "CARRIER-09a a trial that ends in a park of the profile (failover off, rung logic) blocks its early release" || FAIL "CARRIER-09a" "no block record"
+# ... (b) the candidate of a verified switch is not full and is barred
+tr_reset; echo "home-wifi|$ETHN|999800" > "$WORK/state.switch"; GA_UPLINK_FAILOVER=0 NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
+[ -f "$WORK/state.block.d/$ETHK" ] && PASS "CARRIER-09b a trial that ends in a failed verification (fall-back to the previous rung) blocks its early release" || FAIL "CARRIER-09b" "no block record"
 reset_state
 
 echo ""

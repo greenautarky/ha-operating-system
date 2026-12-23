@@ -36,6 +36,23 @@ MUT += [
     ("the early release also runs while the device is online", 'if [ "$(forced_verdict)" = full ]; then', 'if false; then', "CARRIER-01f"),
 ]
 
+MUT += [
+    ("the held-guard prints a header for every existing directory (ls instead of find)", 'find "$PARK_DIR" "$TRIED_DIR" "$SCORE_D" -type f 2>/dev/null | head -n 1', 'ls "$PARK_DIR" "$TRIED_DIR" "$SCORE_D" 2>/dev/null | head -1', "CARRIER-01h"),
+    ("the 10 min gap is never armed", 'echo "$NOW" > "$CARRIER_REL" 2>/dev/null', ':', "CARRIER-01j"),
+    ("the online test uses the cached verdict", 'if [ "$(forced_verdict)" = full ]; then', 'if [ "$(cached_verdict)" = full ]; then', "CARRIER-01k"),
+    ("a state-file number keeps its leading zeros", 'echo "${_dv:-0}"', 'echo "$1"', "CARRIER-08"),
+    ("a state-file number may be any length", '[ "${#1}" -le 10 ] || { echo 0; return; }', ':', "CARRIER-08"),
+    ("trial_failed is not called when a profile is parked", '    trial_failed "$_c"\n', '', "CARRIER-09a"),
+    ("trial_failed is not called when a verified switch falls back", '    trial_failed "$_cand"\n', '', "CARRIER-09b"),
+    ("the clock does not move after a wait (pinned)", 'NOW=$((NOW + $1))', ':', "CARRIER-07c"),
+    ("the clock is not re-read after a wait (real)", 'else NOW=$(date -u +%s); fi\n}', 'else :; fi\n}', "CARRIER-07b"),
+    ("the shortcut also fires for a profile that is not wired", '    [ "$(profile_type "$_cs")" = 802-3-ethernet ] || return 0\n', '', "CARRIER-04g"),
+]
+DMUT += [
+    ("dispatcher: a stamp keeps its leading zeros", 'LAST=${LAST#"${LAST%%[!0]*}"}; LAST=${LAST:-0}', ':', "SPEED-03j"),
+    ("dispatcher: a stamp may be any length", '[ "${#LAST}" -le 10 ] || LAST=0', ':', "SPEED-03j"),
+]
+
 
 def run(ladder, dispatcher=None):
     env = dict(os.environ, LADDER=ladder, GA_T_ONLY="1")

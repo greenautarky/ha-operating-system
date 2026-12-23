@@ -101,6 +101,8 @@ class TWorld(M.World):
     def env(self, now):
         e = super().env(now)
         e.pop("GA_LADDER_RECHECK", None)      # the device default: the re-check is ON here
+        e.pop("GA_UPLINK_STRIKE_GAP_S", None)  # the shipped values: 30 s between the two Ethernet strike probes ...
+        e.pop("GA_LADDER_RESCAN_WAIT_S", None)  # ... and 8 s for a Wi-Fi rescan (both go through the sleep seam)
         e.update({
             "SIM_TIMING_PY": os.path.abspath(__file__), "SIM_SLEEP_BIN": os.path.join(M.FX, "sleep"), "SIM_UP_S": str(UP_S),
             "SIM_NMCLI": self.nmcli, "SIM_DISPATCH": "1" if self.dispatch else "0",
@@ -238,7 +240,7 @@ def scenarios(ladder, shell="sh", jobs=0, only=None):
         return pool.map(_job, [(kind, ladder, shell, board, init, events, ph, until, kw(ph) if callable(kw) else kw, arg) for ph in (phases or PHASES)], chunksize=1)
     try:
         # --- T1 / T2: the customer Wi-Fi loses its internet while the dongle works (iHost)
-        for tid, nm_i, bound, label in (("T1", 1, B_T1, "NetworkManager verdict fresh on every tick"), ("T2", 600, B_T2, "NetworkManager verdict as shipped (periodic check every 600 s)")):
+        for tid, nm_i, bound, label in (("T1", 1, B_T1, "NetworkManager verdict fresh on every tick"), ("T2", 600, B_T2, "NetworkManager verdict as shipped (periodic check every 600 s); a REGRESSION BOUND only, the base ladder passes it too")):
             if not want(tid): continue
             vals = per_phase("rec", "ihost", {"spare": "full"}, [(1000, "prim", "dead")], 1500 if nm_i == 1 else 2400,
                              (lambda ph, nm_i=nm_i: dict(nm_interval=nm_i, nm_phase=(ph * 3) % 600 if nm_i > 1 else 0)), 1000)
