@@ -30,15 +30,19 @@ mdig() { tarx "$1" index.json | jq -r '.manifests[0].digest'; }
 manifest() { local d; d="$(mdig "$1")"; tarx "$1" "blobs/sha256/${d#sha256:}"; }
 config() { local c; c="$(manifest "$1" | jq -r .config.digest)"; tarx "$1" "blobs/sha256/${c#sha256:}"; }
 mkdir "$W/src" "$W/t"
+# layers are gzip or zstd (GNU tar detects the compression of a file by itself; zstd needs the zstd binary)
+if manifest "$SRC" | jq -e '[.layers[].mediaType] | any(test("zstd"))' >/dev/null; then
+  command -v zstd >/dev/null 2>&1 || { echo "verify-container-delta-apply: the base image has zstd layers and zstd is not installed" >&2; exit 2; }
+fi
 for l in $(manifest "$SRC" | jq -r '.layers[].digest'); do
   tarx "$SRC" "blobs/sha256/${l#sha256:}" > "$W/layer.tgz"
-  tar -tzf "$W/layer.tgz" | grep -E '(^|/)\.wh\.' > "$W/wh.list" || true
+  tar -tf "$W/layer.tgz" | grep -E '(^|/)\.wh\.' > "$W/wh.list" || true
   while IFS= read -r e; do
     d="$(dirname "$e")"; n="$(basename "$e")"
     if [ "$n" = ".wh..wh..opq" ]; then find "$W/src/$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
     else rm -rf "${W:?}/src/$d/${n#.wh.}"; fi
   done < "$W/wh.list"
-  tar -xzpf "$W/layer.tgz" -C "$W/src" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*'
+  tar -xpf "$W/layer.tgz" -C "$W/src" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*'
 done
 rm -f "$W/layer.tgz"
 if [ -n "$MUT" ]; then   # negative test: a base root with ONE file changed (the first byte overwritten)
