@@ -222,7 +222,7 @@ outcome_after() {  # outcome_after EPOCH NAME -> PASS / FAIL / SKIP line for an 
 echo "=== TEST 6: eth0 link up, internet dead (Odoo #2201 D8, red case) ==="
 [ "$(default_dev)" = eth0 ] || echo "  WARNING: default route is not on eth0 before the test ($(default_dev)) - FC-21/23 prove less"
 T_INJECT=$(date +%s)
-serial_cmd "$DROP_ON; echo DROP-ON" 5 | grep -q DROP-ON || echo "  WARNING: could not confirm the drop rules"
+grep <<<"$(serial_cmd "$DROP_ON; echo DROP-ON" 5)" -q DROP-ON || echo "  WARNING: could not confirm the drop rules"
 CARRIER=$(serial_cmd "cat /sys/class/net/eth0/carrier" 3 | tr -cd '01')
 echo "  eth0 carrier during the test: ${CARRIER:-?} (must stay 1: link up, internet dead)"
 J=$(probe_now)

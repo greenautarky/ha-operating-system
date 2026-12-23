@@ -193,7 +193,7 @@ if RAUC_BUNDLE_MOUNT_POINT="$b" GA_RAUC_FLOOR_ROOT="$r" GA_ALLOW_OLDER=1 RAUC_AL
      sh "$HANDLER" "$r" >"$W/h.out" 2>&1; then bad "environment variables lifted the floor"
 else ok "environment variables do not lift the floor"; fi
 # The handler must not read /share or an environment override at all.
-if grep -nE '/share|/mnt/data|GA_RAUC_FLOOR_ROOT|ALLOW_OLDER' "$HANDLER" | grep -v '^[0-9]*:#' | grep -q .; then
+if grep <<<"$(grep -nE '/share|/mnt/data|GA_RAUC_FLOOR_ROOT|ALLOW_OLDER' "$HANDLER" | grep -v '^[0-9]*:#')" -q .; then
   bad "handler code references /share, /mnt/data or an override variable"
 else ok "handler code reads neither /share nor an override variable"; fi
 

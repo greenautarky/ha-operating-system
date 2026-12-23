@@ -111,7 +111,7 @@ grep -q 'serial_read()' "$GATE"; check_true $? \
   "the console reader handling BOTH login states is present" \
   "serial_read() is gone — reads would assume a logged-in console again"
 
-grep -nE 'python3 .*BENCH_SERIAL_HELPER' "$GATE" | grep -q -- '--shell'
+grep <<<"$(grep -nE 'python3 .*BENCH_SERIAL_HELPER' "$GATE")" -q -- '--shell'
 [[ $? -ne 0 ]]; check_true $? \
   "no serial read hard-codes --shell" \
   "a serial read passes --shell directly; on a fresh boot it reads nothing"

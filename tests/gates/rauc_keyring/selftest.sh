@@ -187,7 +187,7 @@ echo
 
 echo "pin value — must agree with the fingerprint recorded when the root was minted:"
 ran=$((ran + 1))
-if [[ -f "$DOC" ]] && grep -F "$LIVE_PIN" "$DOC" | grep -qi 'root'; then
+if [[ -f "$DOC" ]] && grep <<<"$(grep -F "$LIVE_PIN" "$DOC")" -qi 'root'; then
   ok "docs/RAUC-KEYRING.md records the same root fingerprint as the live pin"
 else
   bad "docs/RAUC-KEYRING.md does not record the live pin on a root line — two sources disagree"
