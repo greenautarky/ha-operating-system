@@ -15,7 +15,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-LADDER="$ROOT/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder"
+LADDER="${LADDER:-$ROOT/buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder}"
 WORK="$(mktemp -d -t uplink-ladder-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -38,7 +38,9 @@ case "$*" in
       for _a in "$@"; do :; done
       awk -F: -v n="$_a" '$1==n {print "connection.type:" $2; exit}' "$NM_PROFILES" ;;
   *"-g gsm.apn connection show "*)         cat "${NM_APN:-/dev/null}" ;;
-  *"-g GENERAL.IP-IFACE device show "*)    echo "${NM_IPIFACE:-ppp0}" ;;
+  *"-g GENERAL.IP-IFACE device show "*)    # a gsm profile's DEVICE is the control port, the IP lives on ppp0 (real DSGW)
+      for _a in "$@"; do :; done
+      case "$_a" in ttyUSB2|cdc-wdm0) echo "${NM_IPIFACE:-ppp0}" ;; *) echo "$_a" ;; esac ;;
   *"-f NAME,TYPE,AUTOCONNECT connection show") cat "$NM_PROFILES" ;;
   *"-f connection.interface-name connection show "*) echo "connection.interface-name:${NM_IFACE:-eth0}" ;;
   *"-f 802-11-wireless.ssid connection show "*)
@@ -47,6 +49,7 @@ case "$*" in
   *"-f connection.autoconnect-priority connection show "*)
       for _a in "$@"; do :; done
       awk -F: -v n="$_a" '$1==n {print "connection.autoconnect-priority:" $2; f=1} END{if(!f) print "connection.autoconnect-priority:0"}' "${NM_PRIO:-/dev/null}" ;;
+  *"connection down "*)  [ -n "${NM_DOWN_DROPS_ROUTE:-}" ] && : > "$IP_ROUTE" ;;   # a real downed rung loses its default route (Odoo #2358 review)
   *"-f SSID device wifi list")          cat "${NM_SCAN:-/dev/null}" ;;
   *"-f GENERAL.CONNECTION device show "*) echo "GENERAL.CONNECTION:${NM_CONN:-home-wifi}" ;;
   "device wifi rescan")                 # a rescan refreshes the scan cache
@@ -71,7 +74,7 @@ STUB
 # (tests/ga_tests/uplink_path_probe); here it is a stub that records the call
 cat > "$WORK/path-probe" <<'STUB'
 #!/bin/sh
-for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); printf '{"iface":"%s","verdict":"%s","ok":0,"of":3,"ms_median":null,"reason":"stub"}\n' "$i" "$v"; done
+for i; do echo "$i" >> "$PROBE_LOG"; v=$(cat "$PROBE_DIR/pv.$i" 2>/dev/null || echo "$PROBE_VERDICT"); n=${GA_UPLINK_PROBE_ATTEMPTS:-3}; o=0; [ "$v" = clean ] && o=$n; [ "$v" = unclean ] && o=1; printf '{"iface":"%s","verdict":"%s","ok":%s,"of":'"$n"',"ms_median":null,"reason":"stub"}\n' "$i" "$v" "$o"; done
 STUB
 chmod +x "$WORK/nmcli" "$WORK/ip" "$WORK/mmcli" "$WORK/path-probe"
 
@@ -288,6 +291,46 @@ grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "the previous rung was 
 grep -q "connection modify home-wifi connection.autoconnect yes" "$WORK/nm.all" && PASS "and it is un-parked, so NM may keep it" || FAIL "previous unparked" "missing"
 printf 'home-wifi:wlan0\n' > "$WORK/active"
 
+# ── Odoo #2358: judge a not-full candidate against the rung it replaced ──────
+# NM's verdict is one flag for the device. Observed on DUT2 (2026-12-17): eth with
+# zero internet was kept, LTE with working HTTPS (only NetBird blocked) was barred.
+# The existing scenario above (both probes clean -> fall back) stays correct: a tie
+# is not "better". Only the cases below are new.
+swtest() {   # <prev-probe-verdict> <candidate-probe-verdict>; leaves the ladder after the settle time
+    reset_state; rm -f "$WORK"/pv.*
+    printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+    printf '%s\n' "$1" > "$WORK/pv.wlan0"; printf '%s\n' "$2" > "$WORK/pv.ppp0"
+    : > "$WORK/logger.out"
+    for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" $t; done
+    printf 'openstick-auto:ppp0\n' > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+    : > "$WORK/nm.all"
+    PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-two" tick limited "$WORK/two-rungs" 1000480
+}
+echo "--- SW-2358-01 previous rung dead, candidate partly working: stay on the candidate ---"
+swtest dead unclean
+{ ! grep -q "connection up home-wifi" "$WORK/nm.all" && [ ! -e "$WORK/tried/openstick-auto" ] && [ ! -f "$WORK/state.switch" ]; } \
+    && PASS "SW-2358-01 candidate (1/3 probes) kept over a dead previous rung, not barred" || FAIL "SW-2358-01" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
+grep -q "daemon.warning.*passes 1/3 probes, previous 'home-wifi' (wlan0) only 0/3.*Odoo #2358" "$WORK/logger.out" \
+    && PASS "SW-2358-02 the decision is logged at warning with both scores" || FAIL "SW-2358-02" "$(tail -3 "$WORK/logger.out")"
+echo "--- SW-2358-03 must-not-flag: candidate really worse (dead) still falls back ---"
+swtest unclean dead
+{ grep -q "connection up home-wifi" "$WORK/nm.all" && [ -e "$WORK/tried/openstick-auto" ]; } \
+    && PASS "SW-2358-03 dead candidate refused, previous restored, candidate barred" || FAIL "SW-2358-03" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-04 must-not-flag: both dead -> old behaviour (fall back), nothing better to stay for ---"
+swtest dead dead
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-04 equal (0 vs 0) falls back as before" || FAIL "SW-2358-04" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-05 must-not-flag: previous clearly better than a partly working candidate -> fall back ---"
+swtest clean unclean
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-05 previous (3/3) beats candidate (1/3): fell back" || FAIL "SW-2358-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-06 must-not-flag: both perfectly clean (same attempt count) is a tie -> fall back ---"
+swtest clean clean
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-06 3/3 vs 3/3 falls back (no attempt-count asymmetry)" || FAIL "SW-2358-06" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-07 must-not-flag: a metered previous rung is not scored (no probe, unknown -> fall back) ---"
+GA_UPLINK_METERED_RE='^home-wifi$' swtest dead unclean
+grep -q "connection up home-wifi" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358 comparison skipped: no score for the previous rung" "$WORK/logger.out" && PASS "SW-2358-07 metered previous: old behaviour, and the skip is logged at warning" || FAIL "SW-2358-07" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*
+printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+
 # ── Odoo #2176: the built-in modem rung (DSGW-210) ───────────────────────────
 #
 # The ladder already listed any `gsm` profile as a rung with no check that a
@@ -346,7 +389,7 @@ MM_OUT="$WORK/mm-nosim" dead3 "$WORK/dev-no-sim"
 
 echo "--- DSGW: back to Ethernet when its park window ends, verified, modem restored if it is still dead ---"
 reset_state; dsgw_env
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
 mkdir -p "$WORK/parked"; echo 1000500 > "$WORK/parked/Wired connection 1"; : > "$WORK/booted"
 mtick full 1000400
 { [ -f "$WORK/parked/Wired connection 1" ] && ! grep -q "connection up Wired connection 1" "$WORK/nm.all"; } && PASS "before the window ends Ethernet stays parked (no flapping)" || FAIL "park holds" "released early"
@@ -359,9 +402,106 @@ grep -q "connection up $LTE" "$WORK/nm.all" && PASS "Ethernet came back but is n
 [ -f "$WORK/parked/Wired connection 1" ] && PASS "and the dead Ethernet is parked again, so it cannot hold the default route" || FAIL "eth re-parked" "not parked"
 printf 'Wired connection 1:end0\n' > "$WORK/active"
 
+echo "--- SW-2358-09 DSGW (real two-path failure 2026-12-17): eth has no internet, the built-in LTE candidate partly works -> stay on the modem ---"
+reset_state; dsgw_env; rm -f "$WORK"/pv.*
+printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+echo dead > "$WORK/pv.end0"; echo unclean > "$WORK/pv.ppp0"
+for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
+{ ! grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ ! -e "$WORK/tried/$LTE" ]; } \
+    && PASS "SW-2358-09 the modem candidate (1/3 probes) is kept over the dead Ethernet, not barred" || FAIL "SW-2358-09" "$(tr '\n' ';' < "$WORK/nm.all") tried=$(ls "$WORK/tried" 2>/dev/null)"
+echo "--- SW-2358-10 must-not-flag: modem candidate dead -> Ethernet restored as before ---"
+reset_state; rm -f "$WORK"/pv.*
+printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+echo unclean > "$WORK/pv.end0"; echo dead > "$WORK/pv.ppp0"
+for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1000480
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-10 dead modem refused, Ethernet restored" || FAIL "SW-2358-10" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+
+# DUT2 third run (2026-12-17): switch end0 -> LTE, LTE strikes, eth parked, cooldown over,
+# "modem fallback in use - trying end0 again" -> back on the dead Ethernet, every cooldown.
+dsgw_prep() {   # <eth probe verdict> ; switch eth -> LTE, LTE strikes, up to one tick before the park window ends
+    reset_state; dsgw_env; rm -f "$WORK"/pv.* "$WORK/logger.out"; : > "$WORK/logger.out"
+    printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+    echo "$1" > "$WORK/pv.end0"; echo unclean > "$WORK/pv.ppp0"
+    for t in 1000120 1000240 1000360; do NM_DOWN_DROPS_ROUTE=1 PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-ok" tick limited "$WORK/dsgw-profiles" $t; done
+    printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+    for t in 1000480 1000600 1000720 1000840; do PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" $t; done
+    : > "$WORK/nm.all"
+}
+mtk() { PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick "$1" "$WORK/dsgw-profiles" "$2"; }
+dsgw_replay() { dsgw_prep "$1"; mtk limited 1001100; }   # park window (600 s) is over
+setscore() { for _sf in "$WORK"/state.scores.d/*; do echo "end0 $1 $2 $3" > "$_sf"; done; }
+echo "--- SW-2358-11 replay of the DUT2 loop: dead Ethernet is NOT tried again while the modem passes probes ---"
+dsgw_replay dead
+{ ! grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ -f "$WORK/parked/Wired connection 1" ]; } \
+    && PASS "SW-2358-11 cooldown over: Ethernet stays parked, the modem keeps the route" || FAIL "SW-2358-11" "$(tr '\n' ';' < "$WORK/nm.all")"
+grep -q "daemon.warning Odoo #2358: staying on 'DSGW-210 LTE' (ppp0) - it passes 1/3 probes, 'Wired connection 1' (end0) scored only 0/3" "$WORK/logger.out" \
+    && PASS "SW-2358-12 the keep-the-modem decision is logged at warning with both scores" || FAIL "SW-2358-12" "$(grep 2358 "$WORK/logger.out" | tail -3)"
+echo "--- SW-2358-13 must-not-flag: the Ethernet last scored clean -> it is tried again as before ---"
+dsgw_replay dead; for _sf in "$WORK"/state.scores.d/*; do echo "end0 3 3 1000360" > "$_sf"; done
+echo 1000700 > "$WORK/parked/Wired connection 1"; : > "$WORK/nm.all"
+PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1001200
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-13 Ethernet (3/3) vs modem (1/3): returned to Ethernet" || FAIL "SW-2358-13" "$(tr '\n' ';' < "$WORK/nm.all")"
+echo "--- SW-2358-14 must-not-flag: no score for the Ethernet (e.g. after a reboot) -> tried again, skip logged ---"
+dsgw_replay dead; rm -rf "$WORK/state.scores.d"; rm -f "$WORK/parked/Wired connection 1"; mkdir -p "$WORK/parked"; echo 1000700 > "$WORK/parked/Wired connection 1"
+: > "$WORK/logger.out"; : > "$WORK/nm.all"
+PATH="$WORK:$PATH" MM_OUT="$WORK/mm-reg" NM_DEVICES="$WORK/dev-modem-up" tick limited "$WORK/dsgw-profiles" 1001200
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358 comparison skipped: no last score for 'Wired connection 1'" "$WORK/logger.out" \
+    && PASS "SW-2358-14 unknown score: old behaviour and a warning that says why" || FAIL "SW-2358-14" "$(tr '\n' ';' < "$WORK/nm.all") $(grep 2358 "$WORK/logger.out" | tail -2)"
+rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
+
+# ── DUT2 final review (2026-12-18): F1..F6 ──────────────────────────────────
+echo "--- SW-2358-15 F1: a fresh probe inside the park-window decision must not clobber the loop variable ---"
+dsgw_prep dead; setscore 3 3 1000360; rm -f "$WORK/paths/ppp0.ts" "$WORK/state.paths.d/ppp0.ts"; : > "$WORK/nm.all"
+mtk limited 1001100
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-15 the Ethernet that scored 3/3 is brought back by its own name" || FAIL "SW-2358-15" "$(tr '\n' ';' < "$WORK/nm.all" | cut -c1-300)"
+echo "--- SW-2358-16 F2: the tick that switches back must not run the strike path and park the modem ---"
+dsgw_prep dead; setscore 3 3 1000360; echo 2 > "$WORK/state"; : > "$WORK/nm.all"
+mtk limited 1001100
+{ grep -q "connection up Wired connection 1" "$WORK/nm.all" && [ ! -f "$WORK/parked/$LTE" ]; } && PASS "SW-2358-16 switched back, the modem is NOT parked in the same tick" || FAIL "SW-2358-16" "parked=$(ls "$WORK/parked" 2>/dev/null) $(tr '\n' ';' < "$WORK/nm.all" | cut -c1-300)"
+echo "--- SW-2358-17 F3: a working modem is not parked for an unscored spare (Ethernet with carrier, no score) ---"
+reset_state; dsgw_env; rm -rf "$WORK/paths"; rm -f "$WORK"/pv.* ; : > "$WORK/logger.out"; echo unclean > "$WORK/pv.ppp0"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+for t in 1000120 1000240 1000360; do mtk limited $t; done
+{ [ ! -f "$WORK/parked/$LTE" ] && ! grep -q "connection down $LTE" "$WORK/nm.all" && grep -q "daemon.warning Odoo #2358: staying on '$LTE' (ppp0) - it passes 1/3 probes and 'Wired connection 1' has no usable score" "$WORK/logger.out"; } \
+    && PASS "SW-2358-17 modem kept, decision logged with the reason" || FAIL "SW-2358-17" "parked=$(ls "$WORK/parked" 2>/dev/null) $(grep 2358 "$WORK/logger.out" | tail -2)"
+echo "--- SW-2358-22 N1 must-flag: the stay for an unscored spare is bounded (a healthy Ethernet is not ignored for ever) ---"
+reset_state; dsgw_env; rm -rf "$WORK/paths"; rm -f "$WORK"/pv.*; echo unclean > "$WORK/pv.ppp0"; : > "$WORK/logger.out"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"; : > "$WORK/nm.all"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720 1000840 1000960 1001080 1001200 1001320 1001440 1001560 1001680 1001800 1001920 1002040 1002160 1002280; do PATH="$WORK:$PATH" mtk limited $t; done
+{ grep -q "connection up Wired connection 1" "$WORK/nm.all" && grep -q "stay limit reached, trying 'Wired connection 1'" "$WORK/logger.out"; } \
+    && PASS "SW-2358-22 after 1800 s of stays the spare gets one verified switch, logged" || FAIL "SW-2358-22" "stays=$(grep -c 'staying on' "$WORK/logger.out") $(tr '\n' ';' < "$WORK/nm.all" | cut -c1-160)"
+echo "--- SW-2358-18 must-not-flag: a DEAD modem is still left for the unscored spare ---"
+reset_state; rm -rf "$WORK/paths"; rm -f "$WORK"/pv.*; echo dead > "$WORK/pv.ppp0"; : > "$WORK/nm.all"
+for t in 1000120 1000240 1000360; do mtk limited $t; done
+{ [ -f "$WORK/parked/$LTE" ] && grep -q "connection up Wired connection 1" "$WORK/nm.all"; } && PASS "SW-2358-18 dead modem (0/3) parked, Ethernet tried" || FAIL "SW-2358-18" "parked=$(ls "$WORK/parked" 2>/dev/null) $(tr '\n' ';' < "$WORK/nm.all" | cut -c1-200)"
+echo "--- SW-2358-19 F4: at the park-window end the modem is probed fresh, not read from a 600 s old cache ---"
+dsgw_prep dead; echo dead > "$WORK/pv.ppp0"; : > "$WORK/nm.all"
+mtk limited 1001100
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-19 the modem died since the cache: fresh probe 0/3 is not better than 0/3, Ethernet tried" || FAIL "SW-2358-19" "$(tr '\n' ';' < "$WORK/nm.all" | cut -c1-200)"
+echo "--- SW-2358-20 F5: a healed Ethernet is not kept waiting ---"
+dsgw_prep dead; mtk limited 1001100; : > "$WORK/nm.all"
+mtk limited 1001700
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-20a held once (stale-score cap 900 s, extension = one 600 s window), tried again at 1001700" || FAIL "SW-2358-20a" "$(tr '\n' ';' < "$WORK/nm.all" | cut -c1-200)"
+dsgw_prep dead; : > "$WORK/nm.all"
+mtk full 1001100
+grep -q "connection up Wired connection 1" "$WORK/nm.all" && PASS "SW-2358-20b the modem is NM-full: the Ethernet gets its base window only" || FAIL "SW-2358-20b" "$(tr '\n' ';' < "$WORK/nm.all" | cut -c1-200)"
+echo "--- SW-2358-21 F6: a 1-attempt cached score of the current rung is not compared with a 3-attempt stored score ---"
+printf 'home-wifi\n' > "$WORK/scan-home"
+swtest dead unclean; rm -f "$WORK/parked/home-wifi"; echo 2 > "$WORK/state"; : > "$WORK/nm.all"
+mkdir -p "$WORK/paths"; printf '{"iface":"ppp0","verdict":"clean","ok":1,"of":1,"ms_median":9,"reason":"failover 1-attempt","at":1000600}\n' > "$WORK/paths/ppp0.json"; echo 1000600 > "$WORK/paths/ppp0.ts"
+echo dead > "$WORK/pv.ppp0"
+PATH="$WORK:$PATH" NM_SCAN="$WORK/scan-home" tick limited "$WORK/two-rungs" 1000600
+grep -q "connection up home-wifi" "$WORK/nm.all" && PASS "SW-2358-21 like-for-like: fresh 3-attempt probe (0/3) is not better than 0/3, previous rung tried" || FAIL "SW-2358-21" "$(tr '\n' ';' < "$WORK/nm.all" | cut -c1-200)"
+rm -f "$WORK"/pv.*; printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"; rm -rf "$WORK/paths"
+
 echo "--- DSGW: Ethernet back and full -> stays, nothing is switched back and forth ---"
 reset_state; dsgw_env
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"; printf 'default dev ppp0 scope link\n' > "$WORK/route"
 mkdir -p "$WORK/parked"; echo 1000500 > "$WORK/parked/Wired connection 1"; : > "$WORK/booted"
 mtick full 1000600
 printf 'Wired connection 1:end0\n' > "$WORK/active"; printf 'default dev end0 scope link\n' > "$WORK/route"
@@ -383,6 +523,37 @@ MM_OUT="$WORK/mm-nosim" NM_DEVICES="$WORK/dev-no-sim" tick full "$WORK/dsgw-prof
 jq -e '.modem.present==true and .modem.registered==false and .modem.state=="failed" and .modem.failed_reason=="sim-missing"' "$WORK/status.json" >/dev/null 2>&1 && PASS "SIM missing: present, not registered, reason carried" || FAIL "sim-missing block" "$(cat "$WORK/status.json")"
 MM_OUT="$WORK/mm-none" NM_DEVICES="$WORK/dev-no-modem" tick full "$WORK/dsgw-profiles" 1000480
 jq -e '.modem.present==false and .modem.registered==false and .modem.bearer_up==false' "$WORK/status.json" >/dev/null 2>&1 && PASS "no modem at all: present=false" || FAIL "absent modem block" "$(cat "$WORK/status.json")"
+# 2026-12-13, DUT2 in Germany: ModemManager said "gsm" for a Cat-M1 link and the SIM
+# roamed on every network. The real radio comes from the extended signal values.
+cat > "$WORK/mm-roam" <<'MM'
+modem.generic.state                      : connected
+modem.generic.state-failed-reason        : --
+modem.3gpp.operator-name                 : Vodafone.de
+modem.3gpp.operator-code                 : 26202
+modem.3gpp.registration-state            : roaming
+modem.generic.access-technologies.value[1] : gsm
+modem.generic.signal-quality.value       : 40
+modem.signal.refresh.rate                : 30
+modem.signal.lte.rsrq                    : -14.00
+modem.signal.lte.rsrp                    : -113.00
+MM
+MM_OUT="$WORK/mm-roam" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000600
+jq -e '.modem.roaming==true and .modem.operator_code=="26202" and .modem.rat=="lte" and .modem.lte_rsrp==-113 and .modem.lte_rsrq==-14 and .modem.tech=="gsm"' "$WORK/status.json" >/dev/null 2>&1 \
+  && PASS "roaming, network code and the real radio (lte from the signal values, ModemManager's 'gsm' kept as reported)" || FAIL "roaming/rat block" "$(cat "$WORK/status.json")"
+! grep -q -- "--signal-setup" "$WORK/nm.log" && PASS "signal polling already on: not set up again" || FAIL "signal setup repeated" "$(grep -- --signal-setup "$WORK/nm.log")"
+sed 's/^modem.signal.refresh.rate .*/modem.signal.refresh.rate                : 0/; /^modem.signal.lte/d; s/^modem.3gpp.registration-state .*/modem.3gpp.registration-state            : home/' "$WORK/mm-roam" > "$WORK/mm-home"
+printf 'modem.signal.gsm.rssi                    : -71.00\n' >> "$WORK/mm-home"; : > "$WORK/nm.log"
+rm -f "$WORK/state.sigsetup"   # a new boot: the once-per-boot record lives under /run
+MM_OUT="$WORK/mm-home" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000720
+jq -e '.modem.roaming==false and .modem.rat=="gsm" and .modem.lte_rsrp==null' "$WORK/status.json" >/dev/null 2>&1 && PASS "home network on 2G: roaming false, rat gsm, no LTE values" || FAIL "home/gsm block" "$(cat "$WORK/status.json")"
+grep -q -- "--signal-setup=60" "$WORK/nm.log" && PASS "signal polling off: switched on (a ModemManager setting, nothing written to the modem)" || FAIL "signal setup missing" "$(tr '\n' ';' < "$WORK/nm.log")"
+: > "$WORK/nm.log"; MM_OUT="$WORK/mm-home" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000840
+! grep -q -- "--signal-setup" "$WORK/nm.log" && PASS "signal setup at most once per boot (no call, no warning on every tick)" || FAIL "signal setup repeated" "$(grep -- --signal-setup "$WORK/nm.log")"
+# A malformed value from mmcli must never make the hand-built JSON invalid (review 2026-12-13).
+sed 's/^modem.signal.lte.rsrp .*/modem.signal.lte.rsrp : -113 dBm/; s/^modem.signal.lte.rsrq .*/modem.signal.lte.rsrq : 0123/' "$WORK/mm-roam" > "$WORK/mm-bad"
+MM_OUT="$WORK/mm-bad" NM_DEVICES="$WORK/dev-modem-up" tick full "$WORK/dsgw-profiles" 1000960
+jq -e '.modem.lte_rsrp==null and .modem.lte_rsrq==null and .modem.roaming==true' "$WORK/status.json" >/dev/null 2>&1 \
+  && PASS "malformed signal values become null, the status file stays valid JSON" || FAIL "malformed values" "$(cat "$WORK/status.json")"
 
 echo "--- DSGW: the APN is configuration (file > board default > auto) ---"
 reset_state; dsgw_env
@@ -398,7 +569,7 @@ grep -q "gsm.auto-config yes" "$WORK/nm.log" && ! grep -q "rm -rf" "$WORK/nm.log
 rm -f "$WORK/apn-file"; : > "$WORK/apn-have"
 GA_LTE_APN_DEFAULT=iot.board.invalid NM_APN="$WORK/apn-have" mtick full 1000480 "$WORK/dev-modem-ok"
 grep -q "gsm.apn iot.board.invalid" "$WORK/nm.log" && PASS "no file: the board default (GA_LTE_APN_DEFAULT) is used" || FAIL "board default apn" "$(tr '\n' ';' < "$WORK/nm.log")"
-printf '%s:ppp0\n' "$LTE" > "$WORK/active"
+printf '%s:ttyUSB2\n' "$LTE" > "$WORK/active"
 printf 'apn.test.invalid\n' > "$WORK/apn-file"; : > "$WORK/apn-have"
 GA_LTE_APN_FILE="$WORK/apn-file" NM_APN="$WORK/apn-have" mtick full 1000600
 grep -q "connection up $LTE" "$WORK/nm.log" && PASS "a profile that is up is re-dialled so the new APN takes effect" || FAIL "re-dial on apn change" "$(tr '\n' ';' < "$WORK/nm.log")"
@@ -482,6 +653,23 @@ NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001200
 NM_CONN=GA-4392 run full full "$WORK/two-rungs" 2001800
 [ "$(grep -c . "$WORK/probe.log")" = 2 ] && PASS "D2: ...and again after 1800 s" || FAIL "D2 metered re-probe" "$(grep -c . "$WORK/probe.log") probes"
 grep -q '"connection":"GA-4392"' "$WORK/status.json" && PASS "D2: each path names its connection" || FAIL "D2 connection name" "$(cat "$WORK/status.json")"
+# Odoo #2385 F-F: the dongle profile the image REALLY creates is `openstick-auto` (ga-openstick-autoconnect), not GA-<digits>.
+# The expectation is read from the live producer (working-method rules 7/51), never typed in here.
+_cn=$(sed -n 's/^CONN_NAME="\(.*\)"$/\1/p' "$ROOT/buildroot-ihost/rootfs-overlay/usr/sbin/ga-openstick-autoconnect" | head -1)
+if [ -z "$_cn" ]; then FAIL "F-F the dongle profile name could not be read from ga-openstick-autoconnect" "CONN_NAME= not found (the extraction must not skip)"; else
+rm -rf "$WORK/paths"; : > "$WORK/probe.log"
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2000000
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2000600
+NM_CONN="$_cn" run full full "$WORK/two-rungs" 2001200
+[ "$(grep -c . "$WORK/probe.log")" = 1 ] && PASS "D2 F-F: the REAL dongle profile '$_cn' is probed once in 1200 s (metered cadence)" || FAIL "D2 F-F the real dongle profile is probed on the 600 s cadence" "$(grep -c . "$WORK/probe.log") probes"
+fi
+# must-not-flag: a customer Wi-Fi, the install Wi-Fi and a look-alike name keep the normal cadence (the metered test is by NAME). "DSGW-210 LTE"
+# is pinned only to show F-F did not touch the modem rung; its own cadence is finding F-C (matrix/known-findings.txt) and may change with that fix.
+for _nm in home-wifi GreenAutarky-Install "DSGW-210 LTE" "GA-Guest" openstick-auto-2; do
+  rm -rf "$WORK/paths"; : > "$WORK/probe.log"
+  NM_CONN="$_nm" run full full "$WORK/two-rungs" 2000000; NM_CONN="$_nm" run full full "$WORK/two-rungs" 2000600
+  [ "$(grep -c . "$WORK/probe.log")" = 2 ] && PASS "D2 F-F must-not-flag: '$_nm' is not metered (probed every 600 s)" || FAIL "D2 F-F '$_nm' wrongly metered" "$(grep -c . "$WORK/probe.log") probes in 600 s"
+done
 
 
 # ── D1+D3 failover eth0 > Wi-Fi by path probe, route metric only (Odoo #2201) ─
@@ -509,6 +697,56 @@ fo_reset; pv eth0 dead; pv wlan0 dead; fotick 1000000
 ! demoted && PASS "FO-04 eth0 dead and Wi-Fi dead too: stay on eth0 (never switch to a path that is not clean)" || FAIL "FO-04" "$(tr '\n' ';' < "$WORK/nm.all")"
 fo_reset; pv eth0 unclean; pv wlan0 clean; fotick 1000000
 demoted && PASS "FO-05 'unclean' (loss/slow/portal) counts like dead: switch to the clean path" || FAIL "FO-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+
+# Odoo #2385 F-D (regression against 1.6.1): Ethernet AND the Wi-Fi dead behind one router, the dongle healthy. The old
+# "no clean alternative" branch of failover_tick said "decided" (return 0), so the rung logic - the only code that can bring the
+# dongle up - never ran and the device stayed on the dead cable for ever.
+fo_reset
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+pv eth0 dead; pv wlan0 dead
+for t in 1000000 1000120 1000240; do tick limited "$WORK/fo3-profiles" $t; done
+grep -q "connection up openstick-auto" "$WORK/nm.all" && ! demoted && PASS "FO-04b F-D: eth0 AND Wi-Fi dead, dongle spare: the rung logic runs and brings the dongle up (no metric demotion)" \
+  || FAIL "FO-04b F-D (the device stays on the dead cable)" "$(tr '\n' ';' < "$WORK/nm.all")"
+# must-not-flag: a clean alternative is still handled by the metric alone - no rung logic, nothing parked or taken down
+fo_reset; pv eth0 dead; pv wlan0 clean; for t in 1000000 1000120 1000240; do fotick $t; done
+demoted && nodown && [ "$(parked_count)" = 0 ] && PASS "FO-04c F-D must-not-flag: eth0 dead + clean Wi-Fi is still a pure metric demotion (nothing parked, nothing down)" || FAIL "FO-04c" "$(tr '\n' ';' < "$WORK/nm.all")"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"
+
+# F-D, second route: Ethernet already DEMOTED (clean Wi-Fi), then the router behind both dies
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+pv wlan0 dead; printf '{"iface":"wlan0","verdict":"dead"}\n' > "$WORK/paths/wlan0.json"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720 1000840 1000960; do tick limited "$WORK/fo3-profiles" $t; done   # the dead cable is itself a candidate first: it is tried, fails verification, is barred
+grep -q "connection up openstick-auto" "$WORK/nm.all" && PASS "FO-04g F-D demoted branch: eth0 demoted, then the Wi-Fi dies too: the dongle is brought up" || FAIL "FO-04g F-D (demoted branch stays for ever)" "$(grep -c . "$WORK/nm.all") nm lines"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; rm -rf "$WORK/tried"
+
+# must-not-flag for the demoted branch: the fallback IS clean (Ethernet dead, Wi-Fi fine) - no hand-over, the rung logic must not run
+# (kills the mutant "the demoted branch always hands over": NM says limited, so a rung logic that ran would strike, park and switch)
+fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
+printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+printf 'Wired connection 1:802-3-ethernet:yes\nhome-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fo3-profiles"
+printf 'Wired connection 1:eth0\nhome-wifi:wlan0\n' > "$WORK/active"
+for t in 1000120 1000240 1000360 1000480 1000600 1000720; do tick limited "$WORK/fo3-profiles" $t; done
+nodown && [ "$(parked_count)" = 0 ] && ! grep -q "connection up" "$WORK/nm.all" && grep -q '"strikes":0' "$WORK/status.json" \
+  && PASS "FO-04h F-D must-not-flag (demoted branch): eth0 demoted, Wi-Fi CLEAN: no hand-over in 6 ticks (nothing parked, down or brought up)" \
+  || FAIL "FO-04h" "$(grep -v '^-t -f\|^-g' "$WORK/nm.all" | tr '\n' ';' | cut -c1-300)"
+printf 'Wired connection 1:eth0\nGA-4392:wlan0\n' > "$WORK/active"; rm -rf "$WORK/tried"
+
+# the fallback that carries the device is re-probed every 300 s - but a METERED SIM path keeps its 1800 s cadence (a dead cable that stays
+# demoted for hours must not turn the dongle into a probe every 5 minutes; found by the matrix once F-D could reach this branch)
+for _c in home-wifi openstick-auto; do
+  fo_reset; pv eth0 dead; pv wlan0 clean; NM_CONN=$_c fotick 1000000; : > "$WORK/probe.log"
+  printf 'default via 192.0.2.65 dev wlan0 proto dhcp metric 600\ndefault via 192.0.2.1 dev eth0 proto dhcp metric 20000\n' > "$WORK/route"
+  for t in 1000300 1000600 1000900 1001200 1001500; do NM_CONN=$_c fotick $t; done
+  _n=$(grep -c '^wlan0$' "$WORK/probe.log")
+  if [ "$_c" = home-wifi ]; then [ "$_n" -ge 4 ] && PASS "FO-04d the demoted-Ethernet fallback '$_c' is re-probed every 300 s ($_n probes in 1500 s)" || FAIL "FO-04d" "$_n probes"
+  else [ "$_n" = 0 ] && PASS "FO-04e F-F the metered dongle '$_c' carrying the device is NOT probed inside 1800 s (0 probes in 1500 s)" || FAIL "FO-04e metered fallback probed on the 300 s cadence" "$_n probes"
+  fi
+done
+NM_CONN=openstick-auto fotick 1001800; [ "$(grep -c '^wlan0$' "$WORK/probe.log")" = 1 ] && PASS "FO-04f ...and once after 1800 s" || FAIL "FO-04f" "$(grep -c '^wlan0$' "$WORK/probe.log")"
 
 echo "--- failover: return to eth0 with hysteresis, no ping-pong ---"
 fo_reset; pv eth0 dead; pv wlan0 clean; fotick 1000000
@@ -627,6 +865,16 @@ for k in 0 1 2 3 4 5; do rtick $((T+k*200)); done
 ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"
 for k in 0 1 2 3 4 5; do rtick $((T+k*400)); done
 [ "$(ret_ups)" = 0 ] && ! grep -q "wifi rescan" "$WORK/nm.all" && PASS "RET-06 on the highest-ranked Wi-Fi: nothing probed, nothing switched" || FAIL "RET-06" "acted on the best rung"
+echo "--- SW-2358-08 must-not-flag: a RETURN switch (previous rung was NM-full) still falls back ---"
+ret_reset; rm -f "$WORK"/pv.*; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+echo dead > "$WORK/pv.wlan0"
+rtick 2000000; rtick 2000120; rtick 2000240; rtick 2000600     # return switch openstick-auto -> site-wifi
+echo unclean > "$WORK/pv.wlan0"; : > "$WORK/nm.all"
+printf 'site-wifi:wlan0\n' > "$WORK/active"
+tick limited "$WORK/ret-rungs" 2000800
+grep -q "connection up openstick-auto" "$WORK/nm.all" && PASS "SW-2358-08 after a return the limited candidate is judged as before: fell back" || FAIL "SW-2358-08" "$(tr '\n' ';' < "$WORK/nm.all")"
+rm -f "$WORK"/pv.*; printf 'openstick-auto:wlan0\n' > "$WORK/active"
+
 printf 'openstick-auto:wlan0\n' > "$WORK/active"
 
 # a failed return is undone and not repeated inside the gap
@@ -671,6 +919,37 @@ ret_reset; for k in 0 1 2 3 4 5 6 7; do
   printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"; etick $((T+k*400)); done
 [ "$(eth_ups)" = 0 ] && PASS "RET-ETH a flapping cable is not returned to" || FAIL "RET-ETH flap" "switched"
 printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'home-wifi:wlan0\n' > "$WORK/active"
+
+# Odoo #2385 F-E / F-G: the medium is part of the CANDIDATE test. return_check used to rank first and check only the winner:
+# an Ethernet profile armed by the fm (autoconnect yes) with no cable, or an out-of-range customer Wi-Fi, won the ranking, failed its
+# medium check, and shadowed a healed lower-ranked Wi-Fi for ever (the device stayed on the SIM dongle).
+echo "--- RET-MEDIUM: an unusable top candidate must not shadow a usable lower one (F-E, F-G) ---"
+printf 'wired:802-3-ethernet:yes\nsite-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/eth-rungs"
+printf 'wired:0\nsite-wifi:0\nopenstick-auto:-20\n' > "$WORK/ret-prio"
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; printf '0\n' > "$WORK/sys/eth0/carrier"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
+for k in 0 1 2 3; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/eth-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(ret_ups)" = 1 ] && PASS "RET-MEDIUM-01 F-E: Ethernet armed but NO cable, healed Wi-Fi in range: the device returns to the Wi-Fi" || FAIL "RET-MEDIUM-01 F-E (stays on the dongle)" "$(tr '\n' ';' < "$WORK/nm.all")"
+ret_reset; printf '1\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/eth-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(eth_ups)" = 1 ] && [ "$(ret_ups)" = 0 ] && PASS "RET-MEDIUM-02 must-not-flag: Ethernet armed WITH a cable still wins over the Wi-Fi" || FAIL "RET-MEDIUM-02" "eth=$(eth_ups) wifi=$(ret_ups)"
+ret_reset; printf '0\n' > "$WORK/sys/eth0/carrier"
+for k in 0 1 2 3 4; do NM_IFACE=eth0 NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-nosite" run full full "$WORK/eth-rungs" $((T+k*400)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(eth_ups)" = 0 ] && [ "$(ret_ups)" = 0 ] && PASS "RET-MEDIUM-03 must-not-flag: no cable and no Wi-Fi in range: nothing is switched to" || FAIL "RET-MEDIUM-03" "eth=$(eth_ups) wifi=$(ret_ups)"
+# F-G: customer Wi-Fi (priority 10) out of range, install Wi-Fi (priority -10) in range and healthy, on the dongle (-20)
+printf 'cust-wifi:802-11-wireless:yes\ninst-wifi:802-11-wireless:yes\nopenstick-auto:802-11-wireless:yes\n' > "$WORK/fg-rungs"
+printf 'cust-wifi:10\ninst-wifi:-10\nopenstick-auto:-20\n' > "$WORK/fg-prio"; printf 'inst-wifi\n' > "$WORK/scan-inst"
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"
+for k in 0 1 2 3; do NM_PRIO="$WORK/fg-prio" NM_SCAN="$WORK/scan-inst" run full full "$WORK/fg-rungs" $((T+k*200)); cat "$WORK/nm.log" >> "$WORK/nm.all"; done
+[ "$(grep -c 'connection up inst-wifi' "$WORK/nm.all")" = 1 ] && PASS "RET-MEDIUM-04 F-G: customer Wi-Fi out of range, install Wi-Fi in range: the lower one is returned to" || FAIL "RET-MEDIUM-04 F-G" "$(tr '\n' ';' < "$WORK/nm.all")"
+[ "$(grep -c 'connection up cust-wifi' "$WORK/nm.all")" = 0 ] && PASS "RET-MEDIUM-05 must-not-flag: the out-of-range customer Wi-Fi is never brought up" || FAIL "RET-MEDIUM-05" "$(tr '\n' ';' < "$WORK/nm.all")"
+# exactly ONE radio rescan per tick, however many Wi-Fi candidates outrank the active rung (kills "rescan per candidate" and "no rescan")
+ret_reset; printf 'openstick-auto:wlan0\n' > "$WORK/active"; : > "$WORK/nm.log"
+NM_PRIO="$WORK/fg-prio" NM_SCAN="$WORK/scan-inst" run full full "$WORK/fg-rungs" $((T+5000)); cat "$WORK/nm.log" >> "$WORK/nm.all"
+[ "$(rescans)" = 1 ] && PASS "RET-MEDIUM-06 two Wi-Fi candidates outrank the dongle: exactly one rescan in the tick" || FAIL "RET-MEDIUM-06 rescans per tick" "$(rescans)"
+ret_reset; printf 'site-wifi:wlan0\n' > "$WORK/active"; : > "$WORK/nm.log"
+NM_PRIO="$WORK/ret-prio" NM_SCAN="$WORK/scan-site" run full full "$WORK/ret-rungs" $((T+5000))
+[ "$(rescans)" = 0 ] && PASS "RET-MEDIUM-07 on the best Wi-Fi: no rescan at all" || FAIL "RET-MEDIUM-07" "$(rescans)"
+printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"
 
 # ── RET-STATE: the device sequence (Odoo #2228, K10 2026-12-09) ─────────────────
 # RET-01..10 start every case from a CLEAN state dir. On a device the return

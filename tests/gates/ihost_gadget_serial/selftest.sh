@@ -75,9 +75,12 @@ check "mutation: wrong parameter name" "$W/m3" flag
 # The flasher keys on 0525:a4a7, product "Gadget Serial v2.4", the manufacturer
 # string (kernel version) and /dev/ttyGS0. Those come from g_serial's own
 # defaults, so they stay unchanged iff nothing overrides them.
-only_serial() {  # <file> -> 0 when no g_serial./usb-id override other than iSerialNumber
-  ! grep -E 'g_serial\.(idVendor|idProduct|bcdDevice|iManufacturer|iProduct|use_acm|use_obex|n_ports|[A-Za-z_]+)=' "$1" \
-      | grep -vE 'g_serial\.iSerialNumber=' | grep -q .
+only_serial() {  # <file> -> 0 no override besides iSerialNumber, 1 override present, 2 could not read
+  local m
+  [[ -r "$1" ]] || return 2
+  m=$(grep -E 'g_serial\.(idVendor|idProduct|bcdDevice|iManufacturer|iProduct|use_acm|use_obex|n_ports|[A-Za-z_]+)=' "$1"); (( $? <= 1 )) || return 2
+  m=$(grep -vE 'g_serial\.iSerialNumber=' <<<"$m")
+  ! grep -q . <<<"$m"
 }
 BOARD="$ROOT/buildroot-ihost/board/sonoff/ihost"
 for f in "$USH" "$BOARD/cmdline.txt" "$BOARD/boot-env.txt"; do
@@ -85,8 +88,12 @@ for f in "$USH" "$BOARD/cmdline.txt" "$BOARD/boot-env.txt"; do
   only_serial "$f" && ok "$(basename "$f"): no g_serial parameter besides iSerialNumber" || bad "$(basename "$f"): other g_serial parameter present"
 done
 { cat "$USH"; echo 'setenv x "g_serial.idProduct=0x1"'; } > "$W/m4"
-only_serial "$W/m4" && bad "mutation: idProduct override NOT flagged" || ok "mutation: idProduct override flagged"
-if grep -rlE 'gadget/legacy/(serial|g_serial)' "$ROOT/buildroot-ihost" "$ROOT/buildroot-external" 2>/dev/null | grep -q .; then
+only_serial "$W/m4"; [[ $? -eq 1 ]] && ok "mutation: idProduct override flagged" || bad "mutation: idProduct override NOT flagged"
+only_serial "$W/does-not-exist"; [[ $? -eq 2 ]] && ok "red: an unreadable input is 'cannot tell' (rc 2), not 'only serial'" \
+  || bad "an unreadable input read as 'only serial'"
+for _d in "$ROOT/buildroot-ihost" "$ROOT/buildroot-external"; do [[ -d "$_d" ]] || bad "cannot look: $_d missing"; done
+_gl="$(grep -rlE 'gadget/legacy/(serial|g_serial)' "$ROOT/buildroot-ihost" "$ROOT/buildroot-external")"; (( $? <= 1 )) || bad "cannot look: grep over the repo failed"
+if grep -q . <<<"$_gl"; then
   bad "a repo patch/config touches drivers/usb/gadget/legacy/serial.c (VID:PID/strings would change)"
 else ok "no repo patch touches gadget/legacy/serial.c"; fi
 # Constants read from the kernel source when a tree is given (KSRC=<linux dir>);

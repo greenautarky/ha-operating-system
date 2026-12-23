@@ -13,5 +13,5 @@ GO="${1:?go binary}" SRC="${2:?package source dir}" MODFILE="${3:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 cp -a "$SRC/." "$W/"
-GA_GO_MODBUMP_DISCOVER=1 "$HERE/go-modbump.sh" "$GO" "$W" "$HERE/../buildroot-external/go-modfloor.mk" "$HERE/../buildroot-external/go-modfloor.sum" ${MODFILE:+"$MODFILE"} \
+GA_GO_MODBUMP_DISCOVER=1 "$HERE/go-modbump.sh" "$GO" "$W" "$HERE/../buildroot-external/go-modfloor.mk${GA_MODFLOOR_EXTRA:+:$GA_MODFLOOR_EXTRA}" "$HERE/../buildroot-external/go-modfloor.sum" ${MODFILE:+"$MODFILE"} \
   | sed -n 's/^go-modbump: PIN //p' | sort -u

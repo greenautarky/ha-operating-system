@@ -142,7 +142,12 @@ jobs:
           #                    double-dashed literal is neutralised, so a real
           #                    sentence ("the finding is unfixed") still fires.
           #                    Fixture: tests/gates/disclosure/must-pass/trivy-ignore-unfixed.txt
-          ALLOW='s#10\.0\.2\.2#<emulator-gateway>#g; s#172\.30\.(32|232)\.[0-9]{1,3}#<supervisor-bridge>#g; s#172\.30\.0\.0#<supervisor-bridge>#g; s#192\.168\.1\.100#<doc-placeholder>#g; s#--ignore-unfixed#--ignore-<trivy-flag>#g'
+          #   100.64.0.0/10    the CGNAT range itself (RFC 6598) as a CIDR, e.g. a
+          #                    firewall rule for the mesh. Only the exact network
+          #                    literal WITH /10 is neutralised; any host address in
+          #                    the range still fires (must-fail/addr-cgnat.txt).
+          #                    Fixture: tests/gates/disclosure/must-pass/const-cgnat-range.txt
+          ALLOW='s#100\.64\.0\.0/10#<cgnat-range>#g; s#10\.0\.2\.2#<emulator-gateway>#g; s#172\.30\.(32|232)\.[0-9]{1,3}#<supervisor-bridge>#g; s#172\.30\.0\.0#<supervisor-bridge>#g; s#192\.168\.1\.100#<doc-placeholder>#g; s#--ignore-unfixed#--ignore-<trivy-flag>#g'
           for f in /tmp/s_diff.txt /tmp/s_commits.txt /tmp/s_title.txt; do
             sed -E "$ALLOW" "$f" > "${f}.clean" && mv "${f}.clean" "$f"
           done
@@ -246,7 +251,7 @@ jobs:
           # step fails the job whatever runs after it, so an override in a
           # separate step would look like a control and be decoration - the exact
           # class of defect this repo spent 2026-07-30 removing.
-          if printf '%s' "${PR_BODY:-}" | grep -q 'DISCLOSURE-REVIEWED'; then
+          if grep <<<"${PR_BODY:-}" -q 'DISCLOSURE-REVIEWED'; then
             echo "::warning::Overridden by DISCLOSURE-REVIEWED in the PR body:"
             printf '%s' "$PR_BODY" | grep -A3 'DISCLOSURE-REVIEWED'
             exit 0

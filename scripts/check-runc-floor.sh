@@ -5,7 +5,7 @@
 # Exit 0 ok, 1 finding, 2 could not judge. Self-test: tests/gates/runc_floor/selftest.sh.
 set -uo pipefail
 
-MIN_RUNC=1.4.4
+MIN_RUNC=1.4.5
 # sha256 of the submodule's package/runc/*.patch that runc-floor/ was rebased from. PINNED: change only
 # after re-checking the rebase.
 UPSTREAM_PATCHES="0001-Separate-Device-handling-for-default-AllowDevices.patch=8459c76f65312493 0002-Implement-common-function-to-create-DeviceCgroup-rul.patch=e4ce38af656b522d 0003-Implement-Device-Resources-updates.patch=9af8d2fed1bd9f84 0004-Add-integration-tests-for-device-updates.patch=963d025d570c78db 0005-Incremental-update-device-permission.patch=275dc301163dbb8d 0006-Add-IsDefault-flag-for-dev-net-tun-entry.patch=96d1a8ffd6eb4761"

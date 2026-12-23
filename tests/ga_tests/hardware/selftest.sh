@@ -51,6 +51,27 @@ hw_board_expect aarch64; is "dsgw pins"   "$HW_WIFI_MOD $HW_ETH [$HW_OOT]" "rtw8
 hw_board_expect riscv64; is "unknown board is refused" "$?" 1
 is "unknown board expects nothing" "$HW_WIFI_MOD$HW_ETH$HW_OOT" ""
 grep -q 'hw_board_expect "' "$HERE/test.sh" && grep -q 'hw_taint_oot_verdict "' "$HERE/test.sh"; is "the suite uses board_expect.sh" "$?" 0
+# HW-09 / HW-10b per board (LIVE board_expect.sh functions on fake trees; /dev/null is a real
+# character device, so no root is needed). Measured shape on DUT2 2026-12-15: root /dev/mmcblk1p4,
+# /sys/block/mmcblk1/device/type = MMC; Zigbee by-path link -> ../../ttyUSB4.
+printf 'ID=haos\nVARIANT_ID=dsgw210\n' > "$W/osr-dsgw"; printf 'ID=haos\nVARIANT_ID="ihost"\n' > "$W/osr-ihost"; printf 'ID=haos\n' > "$W/osr-none"
+is "board: VARIANT_ID dsgw210"                  "$(hw_board_id "$W/osr-dsgw" aarch64)" dsgw210
+is "board: quoted VARIANT_ID ihost"             "$(hw_board_id "$W/osr-ihost" armv7l)" ihost
+is "board: no VARIANT_ID on armv7l -> ihost"    "$(hw_board_id "$W/osr-none" armv7l)" ihost
+is "board: no VARIANT_ID on aarch64 -> unknown" "$(hw_board_id "$W/osr-none" aarch64)" ""
+is "board: unreadable os-release on aarch64"    "$(hw_board_id "$W/missing" aarch64)" ""
+mkdir -p "$W/bp"; ln -sf /dev/null "$W/bp/zig-ok"; ln -sf "$W/nowhere" "$W/bp/zig-dangling"; : > "$W/bp/regular"; ln -sf "$W/bp/regular" "$W/bp/zig-file"
+hw_dsgw_zigbee_ok "$W/bp/zig-ok";       is "zigbee: link to a char device"  "$?" 0
+hw_dsgw_zigbee_ok "$W/bp/zig-dangling"; is "zigbee: dangling link FAILS"    "$?" 1
+hw_dsgw_zigbee_ok "$W/bp/zig-file";     is "zigbee: link to a file FAILS"   "$?" 1
+hw_dsgw_zigbee_ok "$W/bp/missing";      is "zigbee: no link FAILS"          "$?" 1
+for d in mmcblk1:MMC mmcblk0:SD; do mkdir -p "$W/sb/${d%%:*}/device"; echo "${d#*:}" > "$W/sb/${d%%:*}/device/type"; done
+hw_dsgw_root_ok /dev/mmcblk1p4 "$W/sb"; is "root: eMMC partition (DUT2 shape)"   "$?" 0
+hw_dsgw_root_ok /dev/mmcblk0p4 "$W/sb"; is "root: SD card partition FAILS"      "$?" 1
+hw_dsgw_root_ok /dev/mmcblk1   "$W/sb"; is "root: whole disk, no partition FAILS" "$?" 1
+hw_dsgw_root_ok /dev/sda2      "$W/sb"; is "root: not mmcblk FAILS"             "$?" 1
+hw_dsgw_root_ok /dev/mmcblk5p1 "$W/sb"; is "root: disk without a type FAILS"    "$?" 1
+grep -q 'hw_dsgw_zigbee_ok ' "$HERE/test.sh" && grep -q 'hw_dsgw_root_ok ' "$HERE/test.sh" && grep -q 'hw_board_id' "$HERE/test.sh"; is "the suite uses the per-board functions" "$?" 0
 [ "$n" -gt 0 ] || { echo "FATAL: nothing inspected"; exit 2; }
 echo "--- hardware (HW-12) selftest: $((n - bad))/$n as expected ---"
 [ "$bad" -eq 0 ]

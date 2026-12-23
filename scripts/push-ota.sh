@@ -316,7 +316,7 @@ push_to_device() {
   install_rc=$?
   echo "$install_output" | tail -5
   if [[ $install_rc -ne 0 ]] \
-     || echo "$install_output" | grep -qE "LastError:|Installing .* failed|signature verification failed|Verify error"; then
+     || grep <<<"$install_output" -qE "LastError:|Installing .* failed|signature verification failed|Verify error"; then
     echo "  INSTALL FAILED (exit=$install_rc)"
     return 1
   fi

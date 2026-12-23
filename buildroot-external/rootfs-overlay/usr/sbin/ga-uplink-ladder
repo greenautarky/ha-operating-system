@@ -83,8 +83,12 @@
 # keeps its address and its route, and can be probed while it is demoted.
 #   leave eth0   2 strikes: the active eth0 probe is not clean, and again after
 #                $GA_UPLINK_STRIKE_GAP_S (30 s) - AND the Wi-Fi path probes
-#                clean. No clean alternative = stay (never leave the last
-#                working path), loudly.
+#                clean. Never SWITCH BY METRIC to a path that is not clean
+#                (the last working path stays up) - but then the decision is
+#                handed to the rung logic below (Odoo #2385 F-D): Ethernet and
+#                Wi-Fi dead behind one router must still bring a spare (the
+#                dongle, the modem) up. Same for an already demoted Ethernet
+#                whose fallback has died too.
 #   back to eth0 hysteresis: $GA_UPLINK_RETURN_CLEAN clean eth0 probes in a row
 #                AND $GA_UPLINK_MIN_DWELL_S on the fallback (no ping-pong); at
 #                once if the fallback itself stops being clean while eth0 is.
@@ -179,6 +183,7 @@ UP_TIMEOUT_S="${GA_LADDER_UP_TIMEOUT_S:-25}"
 SETTLE_S="${GA_LADDER_SETTLE_S:-90}"
 TRIED_COOLDOWN_S="${GA_LADDER_TRIED_COOLDOWN_S:-600}"
 SWITCH_REC="$STATE.switch"
+PREVPATH="$STATE.prevpath"
 RETURN="${GA_LADDER_RETURN:-1}"
 RETURN_TICKS="${GA_LADDER_RETURN_TICKS:-3}"
 RETURN_DWELL_S="${GA_LADDER_RETURN_DWELL_S:-600}"
@@ -190,11 +195,18 @@ RET_PENDING="$STATE.ret-pending" # a return switch awaits its verification tick
 PATH_PROBE="${GA_UPLINK_PATH_PROBE:-/usr/libexec/ga-uplink-path-probe}"
 PATHS_EVERY_S="${GA_UPLINK_PATHS_EVERY_S:-600}"
 PATHS_METERED_S="${GA_UPLINK_PATHS_METERED_S:-1800}"
-METERED_RE="${GA_UPLINK_METERED_RE:-^GA-[0-9]+$}"
+# A metered (SIM) rung is identified by its PROFILE NAME - the only handle that tells the dongle from the
+# customer Wi-Fi on the one shared radio (wlan0). `openstick-auto` is what ga-openstick-autoconnect creates
+# (its CONN_NAME; pinned by a test that reads it from that script); `GA-<n>` is the older profile named after
+# the stick's SSID. Before Odoo #2385 F-F only `GA-<n>` matched, so the real dongle was probed every 600 s.
+METERED_RE="${GA_UPLINK_METERED_RE:-^(GA-[0-9]+|openstick-auto)$}"
 PATHS_DIR="${GA_UPLINK_PATHS_DIR:-$STATE.paths.d}"
 PATHS_JSON="[]"
 FAILOVER="${GA_UPLINK_FAILOVER:-1}"
-ETH_IF="${GA_UPLINK_ETH_IF:-eth0}"
+# The wired interface is board data (GA_ETH_IFACE in ga-board.conf, sourced above: end0 on the DSGW-210);
+# before F-A (review 2026-12-18) the ladder ignored it and watched eth0, so on the DSGW the metric failover
+# (D1/D3) never ran. GA_UPLINK_ETH_IF still wins for tests; eth0 stays the fallback of a board without the key.
+ETH_IF="${GA_UPLINK_ETH_IF:-${GA_ETH_IFACE:-eth0}}"
 DEMOTE_METRIC="${GA_UPLINK_DEMOTE_METRIC:-20000}"
 STRIKE_GAP_S="${GA_UPLINK_STRIKE_GAP_S:-30}"
 RETURN_CLEAN="${GA_UPLINK_RETURN_CLEAN:-2}"
@@ -235,8 +247,18 @@ forced_verdict() { $NMCLI networking connectivity check 2>/dev/null | head -1; }
 active_connection() {
     _dev=$($IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
     [ -n "$_dev" ] || return 0
-    $NMCLI -t -f NAME,DEVICE connection show --active 2>/dev/null \
-        | awk -F: -v d="$_dev" '$2==d {print $1; exit}'
+    _list=$($NMCLI -t -f NAME,DEVICE connection show --active 2>/dev/null)
+    _hit=$(printf '%s\n' "$_list" | awk -F: -v d="$_dev" '$2==d {print $1; exit}')
+    if [ -z "$_hit" ]; then
+        # A gsm profile's DEVICE is the control port (ttyUSB2 / cdc-wdm0); the default
+        # route sits on its IP interface (ppp0 / wwan0). Match that too (Odoo #2358,
+        # DUT2 2026-12-17: the modem was invisible here, so the DSGW decisions skipped it).
+        _hit=$(printf '%s\n' "$_list" | while IFS=: read -r _n _d; do
+            [ -n "$_d" ] && [ "$_d" != "$_dev" ] || continue
+            [ "$($NMCLI -g GENERAL.IP-IFACE device show "$_d" 2>/dev/null | head -1)" = "$_dev" ] && { echo "$_n"; break; }
+        done)
+    fi
+    printf '%s\n' "$_hit"
 }
 
 # Can this profile actually carry traffic if we fall to it?
@@ -281,6 +303,15 @@ modem_usable() {
 profile_type() { $NMCLI -t -f connection.type connection show "$1" 2>/dev/null | cut -d: -f2-; }
 is_modem_profile() { [ "$BUILTIN_MODEM" = 1 ] && [ -n "$1" ] && [ "$(profile_type "$1")" = gsm ]; }
 
+# A decimal number from mmcli ("-113.00") as a JSON integer; anything else is null.
+# The status file is hand-built JSON: one bad token would make the whole file invalid.
+mm_int() {
+    _n=${1%%.*}; _s=""; case "$_n" in -*) _s=-; _n=${_n#-} ;; esac
+    case "$_n" in ''|*[!0-9]*|0?*) printf null; return ;; esac
+    case "${1#*.}" in "$1"|''|*[!0-9]*) [ "${1#*.}" = "$1" ] || { printf null; return; } ;; esac
+    printf '%s%s' "$_s" "$_n"
+}
+
 # value of a `mmcli -m any -K` line ("key : value"); empty when absent
 mm_get() { printf '%s\n' "$_mm" | sed -n "s/^$1[[:space:]]*:[[:space:]]*//p" | head -1; }
 json_str() { printf '%s' "$1" | tr -d '"\\' | tr -d '\000-\037'; }
@@ -299,13 +330,38 @@ modem_status() {
     _tech=$(mm_get 'modem\.generic\.access-technologies\.value\[1\]')
     _q=$(mm_get 'modem\.generic\.signal-quality\.value')
     case "$_q" in ''|*[!0-9]*) _sig=null ;; *) _sig=$_q ;; esac
+    # Roaming and the network code: the SIM in use roams on every network it uses
+    # (2026-12 field test), and a home/roaming split is what a support person asks first.
+    _roam=false; [ "$(mm_get 'modem\.3gpp\.registration-state')" = roaming ] && _roam=true
+    _opc=$(mm_get 'modem\.3gpp\.operator-code'); case "$_opc" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) _opc="" ;; esac
+    # The radio actually in use. ModemManager names a Quectel BG96 LTE-M link "gsm"
+    # (2026-12-13: access tech gsm while the modem said CAT-M1, band 20). Its extended
+    # signal values tell the truth: lte.* present = LTE family, gsm.* = 2G. Polling them
+    # needs --signal-setup once per ModemManager start (a setting of ModemManager,
+    # nothing is written into the modem).
+    _rat=""; _rsrp=null; _rsrq=null
+    if [ -n "$_mm" ]; then
+        _sg=$($MMCLI -m any --signal-get -K 2>/dev/null) || _sg=""
+        # At most once per boot (record under /run): a ModemManager that reports the rate
+        # in an unexpected form must not get a setup call, and a warning, on every tick.
+        if ! printf '%s\n' "$_sg" | grep -Eq 'modem\.signal\.refresh\.rate[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*$' \
+           && [ ! -e "$STATE.sigsetup" ]; then
+            : > "$STATE.sigsetup" 2>/dev/null || true
+            $MMCLI -m any --signal-setup=60 >/dev/null 2>&1 || log warning "mmcli --signal-setup failed: no radio type and no LTE signal values (not retried before the next boot)"
+        fi
+        _rsrp=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.lte\.rsrp[[:space:]]*:[[:space:]]*//p' | head -1)
+        _rsrq=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.lte\.rsrq[[:space:]]*:[[:space:]]*//p' | head -1)
+        _gsm=$(printf '%s\n' "$_sg" | sed -n 's/^modem\.signal\.gsm\.rssi[[:space:]]*:[[:space:]]*//p' | head -1)
+        _rsrp=$(mm_int "$_rsrp"); _rsrq=$(mm_int "$_rsrq"); _gsm=$(mm_int "$_gsm")
+        if [ "$_rsrp" != null ]; then _rat=lte; elif [ "$_gsm" != null ]; then _rat=gsm; fi
+    fi
     [ "$_st" = connected ] && _bearer=true
     case "$_mst" in registered|connected|connecting|disconnecting) _reg=true ;; esac
     [ "$_bearer" = true ] && _reg=true
     [ -n "$_dev" ] && _iface=$($NMCLI -g GENERAL.IP-IFACE device show "$_dev" 2>/dev/null | head -1)
-    printf '{"present":%s,"registered":%s,"bearer_up":%s,"iface":"%s","state":"%s","failed_reason":"%s","operator":"%s","tech":"%s","signal":%s}' \
+    printf '{"present":%s,"registered":%s,"bearer_up":%s,"iface":"%s","state":"%s","failed_reason":"%s","operator":"%s","tech":"%s","signal":%s,"roaming":%s,"operator_code":"%s","rat":"%s","lte_rsrp":%s,"lte_rsrq":%s}' \
         "$_present" "$_reg" "$_bearer" "$(json_str "$_iface")" "$(json_str "$_mst")" "$(json_str "$_why")" \
-        "$(json_str "$_op")" "$(json_str "$_tech")" "$_sig"
+        "$(json_str "$_op")" "$(json_str "$_tech")" "$_sig" "$_roam" "$_opc" "$_rat" "$_rsrp" "$_rsrq"
 }
 
 # A modem that reports `failed / sim-missing` for longer than SIM_GRACE_S gets a
@@ -560,7 +616,7 @@ unpark() {
 # could come up with a rung disabled by a decision taken before the reboot.
 unpark_all_on_boot() {
     [ -f "$BOOT_MARK" ] && return 0
-    rm -rf "$TRIED_DIR" "$SWITCH_REC"
+    rm -rf "$TRIED_DIR" "$SWITCH_REC" "$PREVPATH" "$SCORE_D" "$UNSCORED_REC"
     [ -d "$PARK_DIR" ] && for _f in "$PARK_DIR"/*; do
         [ -e "$_f" ] || continue
         unpark "$(basename "$_f")"
@@ -576,6 +632,18 @@ release_expired() {
         _until=$(cat "$_f" 2>/dev/null || echo 0)
         if [ "$NOW" -ge "$_until" ] 2>/dev/null; then
             _r=$(basename "$_f")
+            # Standing on the modem and the parked rung last scored worse than the modem
+            # does now: do not hand the default route back to it (Odoo #2358).
+            if [ "$BUILTIN_MODEM" = 1 ] && [ -n "${_ACTIVE_NOW:-}" ] && ! is_modem_profile "$_r" \
+               && is_modem_profile "$_ACTIVE_NOW" && [ ! -f "$SWITCH_REC" ]; then
+                # While the modem is NM-full there is no reason to keep a healed Ethernet
+                # waiting: the base window is all it gets. Only a NOT-full modem is held
+                # on the score (that is the dead-Ethernet loop of DUT2).
+                if [ "$(cached_verdict)" != full ] && rung_stay "$_ACTIVE_NOW" "$_r" expiry; then
+                    echo $((NOW + MODEM_BACK_S)) > "$_f"
+                    continue
+                fi
+            fi
             unpark "$_r"
             # Built-in modem board, standing on the modem: go BACK through the same
             # verified switch every candidate gets, instead of leaving it to NM
@@ -615,11 +683,11 @@ path_probe_tick() {
 # --- D1+D3: eth0 failover by path probe, route metric only ------------------
 # probe_now IFACE [ATTEMPTS] -> verdict; also refreshes that path in PATHS_DIR
 probe_now() {
-    _r=$(GA_UPLINK_PROBE_ATTEMPTS="${2:-3}" "$PATH_PROBE" "$1" 2>/dev/null | head -1)
-    [ -n "$_r" ] || _r="{\"iface\":\"$1\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
+    _pnr=$(GA_UPLINK_PROBE_ATTEMPTS="${2:-3}" "$PATH_PROBE" "$1" 2>/dev/null | head -1)
+    [ -n "$_pnr" ] || _pnr="{\"iface\":\"$1\",\"verdict\":\"dead\",\"ok\":0,\"of\":0,\"ms_median\":null,\"reason\":\"probe helper gave no answer\"}"
     mkdir -p "$PATHS_DIR" 2>/dev/null
-    printf '%s\n' "$_r" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
-    printf '%s' "$_r" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
+    printf '%s\n' "$_pnr" | sed "s/}\$/,\"at\":$NOW}/" > "$PATHS_DIR/$1.json"; echo "$NOW" > "$PATHS_DIR/$1.ts"
+    printf '%s' "$_pnr" | sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p'
 }
 default_dev() { $IP_BIN -4 route show default 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
 has_default() { $IP_BIN -4 route show default dev "$1" 2>/dev/null | grep -q .; }
@@ -660,7 +728,12 @@ failover_tick() {
         # $GA_UPLINK_ACTIVE_ALT_S (one attempt; it may be the metered SIM path)
         if [ -n "$_alt" ]; then
             _at=$(cat "$PATHS_DIR/$_alt.ts" 2>/dev/null || echo 0); case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
-            [ $((NOW - _at)) -ge "${GA_UPLINK_ACTIVE_ALT_S:-300}" ] && probe_now "$_alt" 1 >/dev/null
+            # a metered SIM carrying the device keeps its own (longer) cadence: a dead Ethernet that is
+            # demoted for hours must not turn the dongle into a probe every 5 min (Odoo #2385 F-D/F-F)
+            _ai="${GA_UPLINK_ACTIVE_ALT_S:-300}"
+            _ac=$($NMCLI -t -f GENERAL.CONNECTION device show "$_alt" 2>/dev/null | cut -d: -f2-)
+            if printf '%s' "$_ac" | grep -Eq "$METERED_RE" && [ "$_ai" -lt "$PATHS_METERED_S" ]; then _ai="$PATHS_METERED_S"; fi
+            [ $((NOW - _at)) -ge "$_ai" ] && probe_now "$_alt" 1 >/dev/null
         fi
         _va=dead; [ -n "$_alt" ] && _va=$(sed -n 's/.*"verdict":"\([a-z_]*\)".*/\1/p' "$PATHS_DIR/$_alt.json" 2>/dev/null)
         if [ "$_ve" = clean ]; then _good=$((_good + 1)); else _good=0; fi
@@ -669,6 +742,11 @@ failover_tick() {
             eth_restore "fallback ${_alt:-none} is ${_va:-unmeasured}, $ETH_IF clean - never stay on the worse path" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
         elif [ "$_good" -ge "$RETURN_CLEAN" ] && [ $((NOW - _since)) -ge "$MIN_DWELL_S" ]; then
             eth_restore "$ETH_IF clean on $_good probes in a row after $((NOW - _since))s on ${_alt:-none}" "$ETH_IF=$_ve ${_alt:-none}=${_va:-?}"
+        elif [ "$_ve" != clean ] && [ "${_va:-dead}" != clean ]; then
+            # Ethernet demoted earlier, now the fallback is not clean either (one router behind both): the
+            # metric has nothing left to offer - let the rung logic bring a spare up (Odoo #2385 F-D, demoted branch)
+            log warning "$ETH_IF demoted since $((NOW - _since))s and the fallback ${_alt:-none} is '${_va:-?}' too ($ETH_IF=$_ve) - handing over to the rung logic"
+            return 1
         else
             log notice "$ETH_IF demoted since $((NOW - _since))s: $ETH_IF=$_ve ($_good/$RETURN_CLEAN clean), ${_alt:-none}=${_va:-?}"
         fi
@@ -690,8 +768,11 @@ failover_tick() {
     fi
     _va=$(probe_now "$_alt" 3)
     if [ "$_va" != clean ]; then
-        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - keeping $ETH_IF (no clean path to switch to)"
-        return 0
+        # Not a decision: no clean path by METRIC. The rung logic below may still bring a spare
+        # UP (dongle Wi-Fi, modem) - Ethernet and the Wi-Fi dead behind one router must not pin
+        # the device to the dead cable for ever (Odoo #2385 F-D, a regression against 1.6.1).
+        log warning "$ETH_IF is '$_ve' on 2 strikes, but the alternative $_alt is '$_va' - no clean path to switch to by metric, handing over to the rung logic"
+        return 1
     fi
     if ! $NMCLI device modify "$ETH_IF" ipv4.route-metric "$DEMOTE_METRIC" >/dev/null 2>&1; then
         log warning "could not demote $ETH_IF (nmcli device modify failed) - staying"
@@ -714,8 +795,102 @@ write_status() {
 }
 
 # Take a candidate up explicitly (bounded), and remember to verify it next tick.
+# Odoo #2358: NM's verdict is one yes/no for the whole device. When both rungs are
+# "not full" the candidate must still be judged against the rung we left, with the
+# per-path probe (ok of N answers), or a working-but-limited candidate is dropped
+# for a previous rung that has no internet at all.
+path_ok() { sed -n 's/.*"ok":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null | head -1; }
+path_of() { sed -n 's/.*"of":\([0-9]*\).*/\1/p' "$PATHS_DIR/$1.json" 2>/dev/null | head -1; }
+# Strike path ONLY (the previous rung was not full): score it while it is still up,
+# before park() drops its route. Same attempt count as the candidate probe, and
+# ok/of is compared. A metered SIM or a built-in modem rung is never probed here and
+# its cached score is not used: unknown -> old behaviour (no PREVPATH). A SIM
+# CANDIDATE is probed once per switch in check_switch (that is the case #2358 is about).
+SCORE_N=3
+SCORE_D="$STATE.scores.d"
+UNSCORED_REC="$STATE.unscoredstay"
+UNSCORED_STAY_S="${GA_UPLINK_UNSCORED_STAY_S:-1800}"
+SCORE_MAX_AGE_S="${GA_UPLINK_SCORE_MAX_AGE_S:-900}"
+no_extra_probe() { printf '%s' "$1" | grep -Eq "$METERED_RE" || is_modem_profile "$1"; }
+save_prev_score() {   # $1 = previous profile, $2 = its interface
+    rm -f "$PREVPATH"
+    [ -n "$1" ] && [ -n "$2" ] || return 0
+    no_extra_probe "$1" && return 0
+    probe_now "$2" "$SCORE_N" >/dev/null
+    _po=$(path_ok "$2"); _pf=$(path_of "$2")
+    case "$_po" in ''|*[!0-9]*) return 0 ;; esac; case "$_pf" in ''|*[!0-9]*|0) return 0 ;; esac
+    echo "$2 $_po $_pf" > "$PREVPATH"
+    # keep it: the modem-return and the strike path decide on it later, long after
+    # this switch record is gone (Odoo #2358, DUT2 third run)
+    mkdir -p "$SCORE_D" 2>/dev/null && echo "$2 $_po $_pf $NOW" > "$(score_file "$1")"
+}
+
+# Last measured score of a rung we LEFT (profile -> "iface ok of at"), and the
+# decision "stay on the rung we are on rather than go to that one".
+score_file() { echo "$SCORE_D/$(park_key "$1")"; }
+# The current rung's score into _cok/_cof. A cached path score is used only while fresh
+# AND measured with the same attempt count as the stored score (like for like, F6);
+# FRESH=1 always probes. rc 1 = a metered SIM with no usable cached score (never probed).
+cur_score() {   # $1 = rung we are on, $2 = interface, $3 = 1 to force a fresh probe
+    _cts=$(cat "$PATHS_DIR/$2.ts" 2>/dev/null || echo 0); case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
+    if [ "${3:-0}" = 1 ] || [ $((NOW - _cts)) -gt "$SCORE_MAX_AGE_S" ] || [ "$(path_of "$2")" != "$SCORE_N" ]; then
+        printf '%s' "$1" | grep -Eq "$METERED_RE" && return 1
+        probe_now "$2" "$SCORE_N" >/dev/null
+    fi
+    _cok=$(path_ok "$2"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+    _cof=$(path_of "$2"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+    return 0
+}
+# rc 0 = STAY on $1, rc 1 = go to $2. Always logs at warning with both scores or the
+# reason it could not compare. MODE: expiry = a park window ended (fresh probe of the
+# rung we are on); strike = the rung we are on failed 3 checks.
+rung_stay() {   # $1 = rung we are on, $2 = rung we would go to, $3 = mode
+    _mode="${3:-strike}"; _have=1; _skip=""
+    if ! read -r _ti _tok _tof _tat < "$(score_file "$2")" 2>/dev/null; then
+        _have=0; _skip="no last score for '$2'"
+    else
+        case "$_tat" in ''|*[!0-9]*) _tat=0 ;; esac
+        [ $((NOW - _tat)) -le "$SCORE_MAX_AGE_S" ] || { _have=0; _skip="last score of '$2' is $((NOW - _tat))s old (> ${SCORE_MAX_AGE_S}s)"; }
+    fi
+    _ci=$(default_dev)
+    [ -n "$_ci" ] || { log warning "Odoo #2358 comparison skipped: no default-route interface for '$1'"; return 1; }
+    if [ "$_have" = 0 ]; then
+        # An unscored spare is no reason to park a MODEM that still passes probes
+        # (a Ethernet with carrier but no DHCP looks like a spare, DUT2 review F3).
+        if [ "$_mode" = strike ] && is_modem_profile "$1" && cur_score "$1" "$_ci" 0 && [ "$_cok" -gt 0 ]; then
+            # bounded: after UNSCORED_STAY_S the spare gets ONE verified switch (a bad spare
+            # falls back and is barred; a healthy one, e.g. after a reboot wiped the scores,
+            # is no longer ignored for ever - DUT2 review N1)
+            _usince=""; _uname=""
+            read -r _usince _uname < "$UNSCORED_REC" 2>/dev/null || true
+            case "$_usince" in ''|*[!0-9]*) _usince="" ;; esac
+            if [ -z "$_usince" ] || [ "$_uname" != "$2" ]; then _usince=$NOW; echo "$NOW $2" > "$UNSCORED_REC"; fi
+            if [ $((NOW - _usince)) -ge "$UNSCORED_STAY_S" ]; then
+                rm -f "$UNSCORED_REC"
+                log warning "Odoo #2358: '$1' ($_ci) has passed only $_cok/$_cof probes for $((NOW - _usince))s and '$2' never got a score ($_skip) - stay limit reached, trying '$2' through the verified switch"
+                return 1
+            fi
+            log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes and '$2' has no usable score ($_skip); not parking a working modem for an unprobed spare (stay ends in $((UNSCORED_STAY_S - NOW + _usince))s)"
+            return 0
+        fi
+        log warning "Odoo #2358 comparison skipped: $_skip - judging by NM alone"; return 1
+    fi
+    FRESH=0; [ "$_mode" = expiry ] && FRESH=1
+    cur_score "$1" "$_ci" "$FRESH" || { log warning "Odoo #2358 comparison skipped: '$1' is metered and has no usable path score"; return 1; }
+    if [ $((_cok * _tof)) -gt $((_tok * _cof)) ]; then
+        log warning "Odoo #2358: staying on '$1' ($_ci) - it passes $_cok/$_cof probes, '$2' ($_ti) scored only $_tok/$_tof when it was left $((NOW - _tat))s ago; not going back to it"
+        return 0
+    fi
+    log warning "Odoo #2358: '$1' ($_ci) passes $_cok/$_cof probes, '$2' ($_ti) scored $_tok/$_tof - not better, going to '$2'"
+    return 1
+}
+
 switch_to() {
     _prev="$1"; _cand="$2"
+    # the score is taken only on the strike path (PREV_SAVED); any other switch
+    # (return, modem return) left a rung that was NM-full: no stale score survives
+    [ "${PREV_SAVED:-0}" = 1 ] || rm -f "$PREVPATH"
+    PREV_SAVED=0
     $NMCLI -w "$UP_TIMEOUT_S" connection up "$_cand" >/dev/null 2>&1 \
         || log warning "'connection up $_cand' did not complete within ${UP_TIMEOUT_S}s — NM may still bring it up"
     echo "$_prev|$_cand|$NOW" > "$SWITCH_REC"
@@ -725,7 +900,8 @@ switch_to() {
 
 # Previous tick moved us to a candidate. Full -> done. Not full after the settle
 # time -> restore the previous rung and bar the candidate for a while.
-# Returns 0 only when it fell back.
+# Returns 0 when it fell back, 2 when it deliberately stays on a not-full candidate
+# that is better than the previous rung (Odoo #2358), 1 otherwise.
 check_switch() {
     [ -f "$SWITCH_REC" ] || return 1
     IFS='|' read -r _p _cand _at < "$SWITCH_REC"
@@ -734,6 +910,31 @@ check_switch() {
         rm -f "$SWITCH_REC"; return 1
     fi
     [ $((NOW - _at)) -ge "$SETTLE_S" ] || return 1
+    # Odoo #2358: "not full" on both sides is not a reason to go back to a rung that
+    # answers fewer probes (typically none). Fall back only if the previous rung
+    # is not strictly worse; unknown scores keep the old behaviour.
+    _why=""
+    if [ -z "$_p" ]; then _why="no previous rung"
+    elif ! read -r _pif _pok _pof < "$PREVPATH" 2>/dev/null; then _why="no score for the previous rung '$_p' (metered/modem, probe gave no answer, or not a strike-path switch)"
+    elif [ "$(active_connection)" != "$_cand" ]; then _why="candidate '$_cand' is not the connection on the default route ('$(active_connection)')"
+    elif [ -z "$(default_dev)" ]; then _why="no default-route interface for the candidate"
+    fi
+    if [ -n "$_why" ]; then
+        log warning "Odoo #2358 comparison skipped: $_why - judging by NM alone ('$1')"
+    else
+        _cif=$(default_dev)
+        # The candidate IS often the SIM (DSGW modem, iHost dongle): it gets ONE probe
+        # per switch (a switch is rare; this runs once, the record is removed after).
+        # Never a periodic one - path_probe_tick keeps its metered cadence.
+        probe_now "$_cif" "$SCORE_N" >/dev/null
+        _cok=$(path_ok "$_cif"); case "$_cok" in ''|*[!0-9]*) _cok=0 ;; esac
+        _cof=$(path_of "$_cif"); case "$_cof" in ''|*[!0-9]*|0) _cof=$SCORE_N ;; esac
+        if [ $((_cok * _pof)) -gt $((_pok * _cof)) ]; then
+            log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) only $_pok/$_pof - staying on the candidate, not falling back (Odoo #2358)"
+            rm -f "$SWITCH_REC" "$PREVPATH"; return 2
+        fi
+        log warning "candidate '$_cand' ($_cif, NM '$1') passes $_cok/$_cof probes, previous '$_p' ($_pif) $_pok/$_pof - not better, falling back (Odoo #2358)"
+    fi
     mkdir -p "$TRIED_DIR"; echo $((NOW + TRIED_COOLDOWN_S)) > "$TRIED_DIR/$_cand"
     rm -f "$SWITCH_REC"
     if [ -n "$_p" ]; then
@@ -763,9 +964,12 @@ return_check() {
     read -r _sn _ss < "$RET_SINCE" 2>/dev/null || { _sn=""; _ss=$NOW; }
     if [ "$_sn" != "$_act" ]; then _ss=$NOW; echo "$_act $_ss" > "$RET_SINCE"; fi
     _ap=$(profile_prio "$_act"); [ "$_at" = 802-11-wireless ] || _ap=-1000   # a modem ranks below every Wi-Fi
-    # candidates: another Wi-Fi profile ranked above the active one, allowed to
-    # autoconnect, neither parked nor recently tried. Highest priority first.
-    _best=""; _bp=""
+    # candidates: another Wi-Fi or Ethernet profile ranked above the active one, allowed to
+    # autoconnect, neither parked nor recently tried, AND whose medium is there (a cable with
+    # carrier / an SSID in a fresh scan). The medium is part of the candidate test: ranking
+    # first and checking only the winner let an armed Ethernet profile with no cable shadow a
+    # healed Wi-Fi for ever (Odoo #2385, F-E). Highest priority first.
+    _best=""; _bp=""; _rs=0; _skipped=""
     $NMCLI -t -f NAME,TYPE,AUTOCONNECT connection show 2>/dev/null > "$STATE.ret-list"
     while IFS=: read -r _n _t _a; do
         [ "$_n" = "$_act" ] && continue
@@ -778,14 +982,19 @@ return_check() {
         fi
         if [ "$_t" = 802-3-ethernet ]; then _pp=1000000; else _pp=$(profile_prio "$_n"); fi   # Ethernet > any Wi-Fi
         [ "$_pp" -gt "$_ap" ] || continue
-        if [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ]; then _best="$_n"; _bp="$_pp"; fi
+        [ -z "$_best" ] || [ "$_pp" -gt "$_bp" ] || continue
+        if [ "$_t" = 802-3-ethernet ]; then
+            eth_has_carrier "$_n" || { _skipped="$_skipped '$_n' (no carrier)"; continue; }
+        else
+            # the scan cache goes stale: ask the radio once (no data cost), then require the SSID
+            [ "$_rs" = 1 ] || { rescan_wait; _rs=1; }
+            wifi_in_range "$_n" || { _skipped="$_skipped '$_n' (not in range)"; continue; }
+        fi
+        _best="$_n"; _bp="$_pp"
     done < "$STATE.ret-list"
     rm -f "$STATE.ret-list"
-    [ -n "$_best" ] || { rm -f "$RET_SEEN"; return 1; }
-    # the scan cache goes stale: ask the radio (no data cost), then require the SSID
-    if [ "$_bp" = 1000000 ]; then _have=eth_has_carrier; else rescan_wait; _have=wifi_in_range; fi
-    if ! $_have "$_best"; then
-        [ -f "$RET_SEEN" ] && log notice "return: '$_best' (priority $_bp > $_ap of '$_act') has no carrier / is not in range - stability count reset"
+    if [ -z "$_best" ]; then
+        [ -f "$RET_SEEN" ] && log notice "return: no higher-ranked rung is usable any more${_skipped:+ -$_skipped} - stability count reset"
         rm -f "$RET_SEEN"; return 1
     fi
     read -r _sc _sk < "$RET_SEEN" 2>/dev/null || { _sc=""; _sk=0; }
@@ -892,7 +1101,16 @@ main_body() {
     # a return switch (F5) is verified the same way, on every board
     [ -f "$RET_PENDING" ] && [ -f "$SWITCH_REC" ] && _had_switch=1
     [ -f "$SWITCH_REC" ] || rm -f "$RET_PENDING"
+    _rec_before=0; [ -f "$SWITCH_REC" ] && _rec_before=1
     release_expired
+    # a switch that release_expired just made (modem -> healed rung) is verified on the
+    # NEXT tick; running the strike path on the same tick would park the modem that
+    # still carries the device (DUT2 review F2)
+    if [ -f "$SWITCH_REC" ] && [ "$_rec_before" = 0 ]; then
+        path_probe_tick
+        write_status "switching" "$(cached_verdict)" 0
+        return 0
+    fi
     path_probe_tick
     if [ "$BUILTIN_MODEM" = 1 ]; then
         apply_apn
@@ -943,7 +1161,8 @@ main_body() {
                 rm -f "$SWITCH_REC"
             fi
         fi
-        [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
+        [ -n "$_active" ] && rm -f "$(score_file "$_active")"; rm -f "$UNSCORED_REC"   # a rung that works again has no stale "dead" score
+                [ "$_strikes" -gt 0 ] && log notice "uplink '$_active' is healthy again after $_strikes strike(s)"
         echo 0 > "$STATE"
         rm -f "$RET_PENDING"
         if [ "$_had_switch" = 0 ] && return_check "$_active"; then
@@ -959,7 +1178,14 @@ main_body() {
     log warning "uplink '${_active:-none}' reports '$_verdict' (strike $_strikes/$FAIL_THRESHOLD)"
     write_status "${_active:-none}" "$_verdict" "$_strikes"
 
-    if check_switch "$_verdict"; then
+    check_switch "$_verdict"; _csrc=$?
+    if [ "$_csrc" = 2 ]; then
+        # staying on the better-but-limited candidate: no park/search this tick
+        echo 0 > "$STATE"
+        write_status "${_active:-none}" "$_verdict" 0
+        return 0
+    fi
+    if [ "$_csrc" = 0 ]; then
         # fell back: stay one strike short of the threshold so the search
         # resumes on the very next tick
         echo $((FAIL_THRESHOLD - 1)) > "$STATE"
@@ -979,6 +1205,11 @@ main_body() {
         write_status "${_active:-none}" "$_verdict" "$_strikes"
         return 0
     fi
+    if [ -n "$_active" ] && rung_stay "$_active" "$SPARE" strike; then
+        echo 0 > "$STATE"
+        write_status "$_active" "$_verdict" 0
+        return 0
+    fi
     SW_VERDICT="$_verdict"; SW_REASON="'${_active:-none}' not full after $_strikes checks ($_verdict)"
     if [ -z "$_active" ]; then
         SW_REASON="no default route; bringing up '$SPARE'"
@@ -987,6 +1218,7 @@ main_body() {
         write_status "switching" "$_verdict" 0
         return 0
     fi
+    save_prev_score "$_active" "$(default_dev)"; PREV_SAVED=1   # before park() drops its route (Odoo #2358)
     if is_modem_profile "$SPARE"; then
         park "$_active" "no internet after $_strikes checks ($_verdict); modem fallback" "$MODEM_BACK_S"
     else

@@ -25,6 +25,10 @@
 #           kernel slot-install never do
 #   OTD-12  hook: the read-back must come from the medium - a page cache that
 #           cannot be dropped refuses (no_cache_drop), before the write if known
+#   OTD-14  hook: install-check refuses a wrong base (rootfs or kernel), a missing
+#           decoder or cache drop, a corrupted patch or a too small memory cap
+#           (dry run of the decode), a decoder of the wrong architecture or not the
+#           signed one, before anything is written; a good base passes
 #   OTD-13  nothing in this repo builds deltas for publishing until the hook
 #           refuses a wrong base in install-check (slots still untouched)
 #   OTD-10  generator: refuses a decoder that is not an ARM binary; refuses an
@@ -32,6 +36,20 @@
 #   OTD-11  armv7 (qemu-user, Debian armhf xdelta3, like Phase A): apply is
 #           byte-exact; peak RSS reported (needs GA_OTD_ARM_ROOT, else SKIPPED
 #           loudly and counted)
+#   OTD-18  generator: the decoder's architecture is the BOARD's, from a pinned
+#           table keyed on the RAUC compatible: dsgw210 + aarch64 builds, dsgw210
+#           + armv7 is refused, ihost + aarch64 is refused (iHost unchanged),
+#           an unlisted board is refused; a decoder with the board's machine but
+#           the wrong ELF class, big-endian, or a program interpreter (dynamic)
+#           is refused
+#   OTD-15  aarch64 (qemu-user, the static decoder of build-xdelta3.sh aarch64):
+#           apply is byte-exact; corrupted patch refused; peak RSS reported
+#           (needs GA_OTD_AARCH64_STATIC, else SKIPPED loudly and counted;
+#           GA_OTD_REQUIRE_AARCH64 makes the skip a failure)
+#   OTD-16  generator: only the PINNED decoder (decoder-pins.tsv) is signed; decoder_arch +
+#           decoder_sha256 are in the signed [meta.ga-delta]; the self-check runs the
+#           SHIPPED decoder (emulator) and a decoder that decodes wrong is never signed
+#   OTD-17  the generator's xdelta3 window equals the hook's (pinned together)
 #   OTD-R*  red proofs: each guard is mutated out of a COPY of the hook and the
 #           named case must go red (and only that case)
 set -u
@@ -92,13 +110,13 @@ cat > "$WORK/hook-target" <<'EOF'
 echo "$1 class=${RAUC_SLOT_CLASS:-}" >> "${GA_OTD_LOG:-/dev/null}"
 exit 0
 EOF
-mkfull() {  # <N|N1> <release> <outfile>
+mkfull() {  # <N|N1> <release> <outfile> [compatible, default haos-ihost]
   b="$WORK/full-$1"; rm -rf "$b"; mkdir -p "$b"
   cp "$WORK/img/rootfs.$1" "$b/rootfs.img"; cp "$WORK/img/kernel.$1" "$b/kernel.img"
   cp "$WORK/img/boot.N1" "$b/boot.vfat"; cp "$WORK/hook-target" "$b/hook"
   cat > "$b/manifest.raucm" <<EOM
 [update]
-compatible=haos-ihost
+compatible=${4:-haos-ihost}
 version=18.4.1.$([ "$1" = N ] && echo 5 || echo 6)
 
 [meta.ga]
@@ -131,6 +149,19 @@ mkfull N1 BOSv1.6.4 "$WORK/in/haos_ihost-18.4.1.6.raucb"
 # a stand-in decoder that is an ARM ELF header (the generator checks the
 # machine; the host tests run the hook with the host's xdelta3 instead)
 printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\050\000' > "$WORK/arm-fake"; chmod +x "$WORK/arm-fake"
+head -c 32 /dev/zero >> "$WORK/arm-fake"     # to the full 52-byte ELF32 header, no program headers
+# the same for aarch64: ELFCLASS64, e_machine 0xb7 (EM_AARCH64)
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000' > "$WORK/arm64-fake"; chmod +x "$WORK/arm64-fake"
+head -c 44 /dev/zero >> "$WORK/arm64-fake"   # to the full 64-byte ELF64 header, no program headers
+# Stand-in stubs cannot run: the generator's self-check runs "the shipped decoder" through
+# the board's emulator, so the stub runs use an "emulator" that ignores the stub and runs the
+# host xdelta3, and a test pin file naming the stubs. OTD-11/OTD-15 use the REAL pin file
+# (scripts/ota-delta/decoder-pins.tsv), the real static decoders and qemu-user.
+printf '#!/bin/sh\nshift\nexec xdelta3 "$@"\n' > "$WORK/emu-host"; chmod +x "$WORK/emu-host"
+mkpins() { printf 'armv7\t%s\naarch64\t%s\n' "$(sha "$1")" "$(sha "$2")" > "$WORK/pins"; }
+mkpins "$WORK/arm-fake" "$WORK/arm64-fake"
+export GA_DELTA_DECODER_PINS="$WORK/pins" GA_DELTA_EMU_armv7="$WORK/emu-host" GA_DELTA_EMU_aarch64="$WORK/emu-host"
+REAL_PINS="$ROOT/scripts/ota-delta/decoder-pins.tsv"
 
 echo "== generator"
 OUT="$WORK/out"
@@ -145,6 +176,7 @@ mkdir -p "$WORK/x"; unsquashfs -no-progress -f -d "$WORK/x" "$DB" >/dev/null 2>&
 M="$WORK/x/manifest.raucm"
 ok "OTD-01 manifest: rootfs+kernel are patches with the install hook" "grep -q 'filename=rootfs.xdelta3' '$M' && grep -q 'filename=kernel.xdelta3' '$M' && [ \$(grep -c 'hooks=install;' '$M') = 3 ]" "$(grep -n 'filename\|hooks' "$M" | tr '\n' ' ')"
 ok "OTD-01 manifest: pinned from/to hashes (rootfs)" "grep -q '^rootfs_from_sha256=$(sha "$WORK/img/rootfs.N")' '$M' && grep -q '^rootfs_to_sha256=$(sha "$WORK/img/rootfs.N1")' '$M' && grep -q '^rootfs_from_size=$(stat -c %s "$WORK/img/rootfs.N")' '$M'"
+ok "OTD-01 manifest: the bundle hook runs install-check (#2285 B1)" "awk '/^\\[hooks\\]/{h=1;next} /^\\[/{h=0} h && /^hooks=/' '$M' | grep -q install-check"
 ok "OTD-01 manifest: release is the target's, from_release the source's" "grep -q '^release=BOSv1.6.4' '$M' && grep -q '^from_release=BOSv1.6.3' '$M'"
 ok "OTD-01 boot carried in full, hook-full is the target's hook, decoder shipped" "cmp -s '$WORK/x/boot.vfat' '$WORK/img/boot.N1' && cmp -s '$WORK/x/hook-full' '$WORK/hook-target' && [ -x '$WORK/x/xdelta3' ]"
 ok "OTD-01 full bundle copied, basename sidecar" "cmp -s '$OUT/haos_ihost-18.4.1.6.raucb' '$WORK/in/haos_ihost-18.4.1.6.raucb' && [ \"\$(awk '{print \$2}' '$OUT/haos_ihost-18.4.1.6.raucb.sha256')\" = haos_ihost-18.4.1.6.raucb ] && [ \"\$(awk '{print \$2}' '$DB.sha256')\" = '$(basename "$DB")' ]"
@@ -180,6 +212,20 @@ parent=kernel.1
 EOC
   echo "console=ttyS2 root=/dev/x rauc.slot=A quiet" > "$D/cmdline"; : > "$D/drop_caches"
   cp -a "$WORK/x" "$D/bundle"
+  # the hook tests decode with the HOST xdelta3: the bundle names that decoder (the generator signs the pinned one)
+  grep -v '^decoder_sha256=\|^decoder_arch=' "$D/bundle/manifest.raucm" > "$D/m"
+  printf 'decoder_sha256=%s\n' "$(sha256sum "$(readlink -f "$(command -v xdelta3)")" | cut -d' ' -f1)" >> "$D/m"; mv "$D/m" "$D/bundle/manifest.raucm"
+}
+setsha() { sed -i "s/^decoder_sha256=.*/decoder_sha256=$1/" "$D/bundle/manifest.raucm"; }
+# the host decoder's e_machine: the tests decode with the host xdelta3
+HOSTMACH="$(od -An -tx1 -j18 -N2 "$(readlink -f "$(command -v xdelta3)")" | tr -d ' \n')"
+# checkhook <hook> [extra env...] — as rauc runs the bundle's install-check
+checkhook() {
+  _h="$1"; shift
+  env -i PATH="$PATH" GA_DELTA_REASON_FILE="$D/reason" GA_DELTA_SYSTEM_CONF="$D/system.conf" GA_DELTA_CMDLINE="$D/cmdline" GA_DELTA_DROP_CACHES="$D/drop_caches" \
+    GA_DELTA_DECODER="${DEC:-$(command -v xdelta3)}" GA_OTD_LOG="$D/hooklog" TMPDIR="$D" RAUC_SYSTEM_COMPATIBLE=haos-ihost \
+    GA_DELTA_WANT_MACHINE="$HOSTMACH" "$@" /bin/sh "$_h" install-check > "$D/out" 2>&1
+  echo $? > "$D/rc"
 }
 # runhook <hook> <class> [extra env...] — as rauc runs a slot hook
 runhook() {
@@ -231,10 +277,62 @@ run_cases() {  # <hook> <prefix>
   ok "$P-12a cache cannot be dropped: refused (no_cache_drop) with the target untouched" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && cmp -s '$D/before' '$D/rootfs.B'" "rc=$(rc) reason=$(reason)"
   newdev; runhook "$H" rootfs GA_DELTA_DROP_CACHES=/dev/full
   ok "$P-12b dropping the cache FAILS after the write: refused, target not left looking valid" "[ \$(rc) = 12 ] && [ \"\$(reason)\" = no_cache_drop ] && [ \"\$(head -c 4096 '$D/rootfs.B' | tr -d '\\000' | wc -c)\" = 0 ]" "rc=$(rc) reason=$(reason)"
+  # 14: install-check refuses what it can know before any write (#2285 B1)
+  newdev; cp "$H" "$D/bundle/hook"; : > "$D/hooklog"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"
+  checkhook "$D/bundle/hook"
+  ok "$P-14 install-check with the right bases: exit 0, reaches the target's own install-check" "[ \$(rc) = 0 ] && grep -q '^install-check' '$D/hooklog' && [ -z \"\$(reason)\" ]" "rc=$(rc) $(tail -n 2 "$D/out" | tr '\n' ' ')"
+  newdev; cp "$H" "$D/bundle/hook"; : > "$D/hooklog"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"
+  printf '\377' | dd of="$D/rootfs.A" bs=1 seek=1000000 conv=notrunc 2>/dev/null
+  checkhook "$D/bundle/hook"
+  ok "$P-14a install-check, wrong rootfs base: refused (>= 10 = rauc rejects), base_mismatch, nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = base_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog' && tail -n 1 '$D/out' | grep -q 'GA delta refused (base_mismatch)'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; printf '\377' | dd of="$D/kernel.A" bs=1 seek=1000 conv=notrunc 2>/dev/null
+  checkhook "$D/bundle/hook"
+  ok "$P-14b install-check, wrong KERNEL base: refused as well (both classes are checked)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = base_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  # a PATH with the shell tools but no xdelta3 - like the device, whose rootfs has none
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; mkdir -p "$D/nox"
+  for t in sh awk sha256sum head tr sed grep dirname mkdir rm cat dd mktemp; do ln -sf "$(command -v $t)" "$D/nox/$t"; done
+  checkhook "$D/bundle/hook" GA_DELTA_DECODER="$D/bundle/none" PATH="$D/nox"
+  ok "$P-14c install-check without a decoder: refused (no_decoder)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_decoder ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_DROP_CACHES="$D/nodir/x"
+  ok "$P-14d install-check, page cache cannot be dropped: refused (no_cache_drop)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = no_cache_drop ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; corrupt "$D/bundle/rootfs.xdelta3"; checkhook "$D/bundle/hook"
+  ok "$P-14e install-check, corrupted patch: refused by the dry run (decode_failed|target_mismatch), nothing written" "[ \$(rc) -ge 10 ] && case \"\$(reason)\" in decode_failed|target_mismatch) true;; *) false;; esac && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_MEM_KB=20000
+  ok "$P-14f install-check, memory cap below the decoder's need: refused by the dry run (decode_failed), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decode_failed ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"
+  sed -i "s/^kernel_to_sha256=.*/kernel_to_sha256=$(printf 'x' | sha256sum | cut -d' ' -f1)/" "$D/bundle/manifest.raucm"
+  checkhook "$D/bundle/hook"
+  ok "$P-14i install-check, the decode works but does not give the signed target: refused (target_mismatch), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = target_mismatch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; rm "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
+  ok "$P-14g install-check without a manifest: refused (manifest_invalid)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; echo stale > "$D/reason"; checkhook "$D/bundle/hook"
+  ok "$P-14h a passed install-check removes a stale reason code" "[ \$(rc) = 0 ] && [ ! -e '$D/reason' ]" "rc=$(rc)"
+  newdev; cp "$H" "$D/bundle/hook"; cp "$D/rootfs.B" "$D/before.r"; cp "$D/kernel.B" "$D/before.k"; : > "$D/hooklog"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE=b700
+  ok "$P-14j install-check, decoder of another architecture: refused (decoder_arch), nothing written" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && cmp -s '$D/before.r' '$D/rootfs.B' && cmp -s '$D/before.k' '$D/kernel.B' && ! grep -q . '$D/hooklog'" "rc=$(rc) reason=$(reason)"
+  # an unknown board AND a decoder too short to have an ELF header: both sides of the compare are
+  # empty, so only the unknown-board refusal catches it
+  newdev; cp "$H" "$D/bundle/hook"; printf '#!/bin/sh\n' > "$D/tiny"; chmod +x "$D/tiny"
+  checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-other GA_DELTA_DECODER="$D/tiny"
+  ok "$P-14k install-check on a board with no known decoder architecture (and a decoder without an ELF header): refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; setsha "$(printf x | sha256sum | cut -d' ' -f1)"; checkhook "$D/bundle/hook"
+  ok "$P-14l install-check, decoder differs from the signed decoder_sha256: refused (decoder_hash)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_hash ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook"
+  ok "$P-14m install-check, decoder matches the signed decoder_sha256: passes" "[ \$(rc) = 0 ]" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  newdev; cp "$H" "$D/bundle/hook"; printf 'decoder_arch=aarch64\n' >> "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-ihost GA_DELTA_DECODER="$WORK/arm-fake"
+  ok "$P-14n install-check on an iHost, the signed manifest names decoder_arch aarch64: refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && grep -q \"names decoder_arch 'aarch64'\" '$D/out'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  newdev; cp "$H" "$D/bundle/hook"; setsha ""; checkhook "$D/bundle/hook"
+  ok "$P-14o install-check, decoder_sha256 present but empty: refused (manifest_invalid), not skipped" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = manifest_invalid ]" "rc=$(rc) reason=$(reason)"
+  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-dsgw210 GA_DELTA_DECODER="$WORK/arm-fake"
+  ok "$P-14p the real board table: an armv7 decoder on a DSGW-210 (haos-dsgw210) is refused (decoder_arch)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = decoder_arch ] && grep -q 'needs b700' '$D/out'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000' > "$WORK/arm64-hdr"; chmod +x "$WORK/arm64-hdr"
+  newdev; cp "$H" "$D/bundle/hook"; checkhook "$D/bundle/hook" GA_DELTA_WANT_MACHINE= RAUC_SYSTEM_COMPATIBLE=haos-dsgw210 GA_DELTA_DECODER="$WORK/arm64-hdr"
+  ok "$P-14q the real board table: an aarch64 decoder on a DSGW-210 passes the architecture check" "! grep -q 'decoder_arch' '$D/reason' 2>/dev/null && ! grep -q 'e_machine' '$D/out'" "rc=$(rc) reason=$(reason) $(tail -n 1 "$D/out")"
+  newdev; cp "$H" "$D/bundle/hook"; grep -v '^decoder_sha256=' "$D/bundle/manifest.raucm" > "$D/m"; mv "$D/m" "$D/bundle/manifest.raucm"; checkhook "$D/bundle/hook"
+  ok "$P-14r install-check, the signed manifest has no decoder_sha256: refused (manifest_invalid)" "[ \$(rc) -ge 10 ] && [ \"\$(reason)\" = manifest_invalid ] && grep -q 'no decoder_sha256' '$D/out'" "rc=$(rc) reason=$(reason)"
   # 09: the bundle's own `hook` file is the hook under test; hook-full is the target's recorder
   newdev; : > "$D/hooklog"; cp "$H" "$D/bundle/hook"
   env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" RAUC_SLOT_CLASS=boot /bin/sh "$D/bundle/hook" slot-install >/dev/null 2>&1
-  env -i PATH="$PATH" GA_OTD_LOG="$D/hooklog" GA_DELTA_REASON_FILE="$D/reason" /bin/sh "$D/bundle/hook" install-check >/dev/null 2>&1
+  checkhook "$D/bundle/hook" >/dev/null 2>&1
   ok "$P-09 install-check and boot slot-install reach hook-full" "grep -q '^slot-install class=boot' '$D/hooklog' && grep -q '^install-check' '$D/hooklog'"
   : > "$D/hooklog"; runhook "$D/bundle/hook" rootfs; runhook "$D/bundle/hook" kernel
   ok "$P-09 rootfs and kernel slot-install do NOT reach hook-full" "! grep -q 'class=rootfs\|class=kernel' '$D/hooklog' && [ \$(rc) = 0 ]" "log: $(tr '\n' ' ' < "$D/hooklog")"
@@ -249,6 +347,67 @@ ok "OTD-10 a host (x86) decoder is refused" "[ $g2 != 0 ] && grep -q 'not an ARM
 "$GEN" --from "$WORK/in/haos_ihost-18.4.1.5.raucb" --to "$WORK/in/haos_ihost-18.4.1.6.raucb" --decoder "$WORK/arm-fake" \
   --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/evil/ca.pem" --out "$WORK/out3" > "$WORK/g3.log" 2>&1; g3=$?
 ok "OTD-10 inputs that do not verify against the keyring are refused" "[ $g3 != 0 ] && grep -q 'does not verify' '$WORK/g3.log'" "rc=$g3"
+
+echo "== decoder architecture per board (OTD-18)"
+mkfull N BOSv1.6.3 "$WORK/in/haos_dsgw210-18.4.1.5.raucb" haos-dsgw210
+mkfull N1 BOSv1.6.4 "$WORK/in/haos_dsgw210-18.4.1.6.raucb" haos-dsgw210
+mkfull N BOSv1.6.3 "$WORK/in/haos_other-18.4.1.5.raucb" haos-otherboard
+mkfull N1 BOSv1.6.4 "$WORK/in/haos_other-18.4.1.6.raucb" haos-otherboard
+gen() {  # <board file prefix> <decoder> <out> <log>
+  "$GEN" --from "$WORK/in/$1-18.4.1.5.raucb" --to "$WORK/in/$1-18.4.1.6.raucb" --decoder "$2" \
+    --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" --out "$3" > "$4" 2>&1
+}
+gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o14a" "$WORK/g14a.log"; g=$?
+DB14="$WORK/o14a/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb"
+ok "OTD-18 dsgw210 + aarch64 decoder: a delta bundle that verifies" "[ $g = 0 ] && '$GA_RAUC' info --keyring '$WORK/ca/ca.pem' '$DB14' >/dev/null 2>&1" "rc=$g $(tail -n 2 "$WORK/g14a.log" | tr '\n' ' ')"
+rm -rf "$WORK/x14"; unsquashfs -no-progress -f -d "$WORK/x14" "$DB14" >/dev/null 2>&1
+ok "OTD-18 dsgw210: the shipped decoder is the aarch64 one, byte for byte" "cmp -s '$WORK/x14/xdelta3' '$WORK/arm64-fake'"
+gen haos_dsgw210 "$WORK/arm-fake" "$WORK/o14b" "$WORK/g14b.log"; g=$?
+ok "OTD-18 dsgw210 + armv7 decoder refused, nothing written" "[ $g != 0 ] && grep -q 'not an ARM64 (EM_AARCH64, aarch64) binary for haos-dsgw210' '$WORK/g14b.log' && [ ! -e '$WORK/o14b' ]" "rc=$g $(tail -n 1 "$WORK/g14b.log")"
+gen haos_ihost "$WORK/arm64-fake" "$WORK/o14c" "$WORK/g14c.log"; g=$?
+ok "OTD-18 ihost + aarch64 decoder refused, nothing written (iHost unchanged)" "[ $g != 0 ] && grep -q 'not an ARM (EM_ARM, armv7) binary for haos-ihost' '$WORK/g14c.log' && [ ! -e '$WORK/o14c' ]" "rc=$g $(tail -n 1 "$WORK/g14c.log")"
+# stubs with the dsgw210 machine (0xb7) but a defect each: class 32, big-endian,
+# and an ELF64 with one program header of type PT_INTERP (a dynamic binary)
+python3 -I - "$WORK" <<'PYSTUB'
+import struct, sys
+w = sys.argv[1]
+def ehdr64(ident_class=2, data=1, phoff=0, phnum=0):
+    ident = b"\x7fELF" + bytes([ident_class, data, 1]) + bytes(9)
+    return ident + struct.pack("<HHIQQQIHHHHHH", 2, 0xb7, 1, 0, phoff, 0, 0, 64, 56, phnum, 0, 0, 0)
+# padded to a full 64-byte header: with only its own guard removed (OTD-R), nothing else
+# may stop the stub - a short stub would trip the truncation guard and prove nothing
+open(w + "/arm64-class32", "wb").write((b"\x7fELF" + bytes([1, 1, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7)).ljust(64, b"\0"))
+open(w + "/arm64-bigendian", "wb").write((b"\x7fELF" + bytes([2, 2, 1]) + bytes(9) + struct.pack("<HH", 2, 0xb7)).ljust(64, b"\0"))
+open(w + "/arm64-dynamic", "wb").write(ehdr64(phoff=64, phnum=2) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0) + struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 0, 0, 0))
+open(w + "/arm64-static", "wb").write(ehdr64(phoff=64, phnum=1) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 0, 0, 0))
+PYSTUB
+chmod +x "$WORK"/arm64-class32 "$WORK"/arm64-bigendian "$WORK"/arm64-dynamic "$WORK"/arm64-static
+head -c 40 "$WORK/arm64-static" > "$WORK/arm64-truncated"; chmod +x "$WORK/arm64-truncated"
+for v in class32:'wrong ELF class' bigendian:'not little-endian' dynamic:'dynamically linked' truncated:'header is truncated'; do
+  n="${v%%:*}"; m="${v#*:}"
+  gen haos_dsgw210 "$WORK/arm64-$n" "$WORK/o14-$n" "$WORK/g14-$n.log"; g=$?
+  ok "OTD-18 dsgw210 + aarch64 decoder that is $n: refused ($m), nothing written" "[ $g != 0 ] && grep -q '$m' '$WORK/g14-$n.log' && [ ! -e '$WORK/o14-$n' ]" "rc=$g $(tail -n 1 "$WORK/g14-$n.log")"
+done
+mkpins "$WORK/arm-fake" "$WORK/arm64-static"
+gen haos_dsgw210 "$WORK/arm64-static" "$WORK/o14-static" "$WORK/g14-static.log"; g=$?
+mkpins "$WORK/arm-fake" "$WORK/arm64-fake"
+ok "OTD-18 must not flag: the same ELF64 with only a PT_LOAD header builds" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g14-static.log")"
+gen haos_other "$WORK/arm-fake" "$WORK/o14d" "$WORK/g14d.log"; g=$?
+ok "OTD-18 a board without a pinned decoder architecture is refused" "[ $g != 0 ] && grep -q \"no decoder architecture pinned for compatible 'haos-otherboard'\" '$WORK/g14d.log' && [ ! -e '$WORK/o14d' ]" "rc=$g $(tail -n 1 "$WORK/g14d.log")"
+
+echo "== pinned decoder, shipped-decoder self-check (OTD-16), window pin (OTD-17)"
+M14="$WORK/x14/manifest.raucm"
+ok "OTD-16 the signed manifest names the decoder: decoder_arch=aarch64, decoder_sha256 of the shipped file" "grep -qx 'decoder_arch=aarch64' '$M14' && grep -qx 'decoder_sha256=$(sha "$WORK/arm64-fake")' '$M14'" "$(grep decoder_ "$M14" 2>&1 | tr '\n' ' ')"
+gen haos_dsgw210 "$WORK/arm64-static" "$WORK/o16a" "$WORK/g16a.log"; g=$?
+ok "OTD-16 a valid aarch64 ELF that is not the pinned decoder is refused, nothing written" "[ $g != 0 ] && grep -q 'is not the pinned aarch64 decoder' '$WORK/g16a.log' && [ ! -e '$WORK/o16a' ]" "rc=$g $(tail -n 1 "$WORK/g16a.log")"
+printf '#!/bin/sh\nshift\nxdelta3 "$@" | tr "\\000" "\\001"\n' > "$WORK/emu-bad"; chmod +x "$WORK/emu-bad"
+GA_DELTA_EMU_aarch64="$WORK/emu-bad" gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o16b" "$WORK/g16b.log"; g=$?
+ok "OTD-16 a shipped decoder that decodes wrong is never signed (self-check)" "[ $g != 0 ] && grep -q 'self-check: decoded' '$WORK/g16b.log' && [ ! -e '$WORK/o16b/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb' ]" "rc=$g $(tail -n 1 "$WORK/g16b.log")"
+GA_DELTA_EMU_aarch64="$WORK/no-such-emulator" gen haos_dsgw210 "$WORK/arm64-fake" "$WORK/o16c" "$WORK/g16c.log"; g=$?
+ok "OTD-16 no emulator for the shipped decoder: refused, never falls back to the host xdelta3" "[ $g != 0 ] && grep -q 'cannot run the shipped aarch64 decoder' '$WORK/g16c.log'" "rc=$g $(tail -n 1 "$WORK/g16c.log")"
+ok "OTD-16 the test overrides are loud (pins file + emulator)" "grep -q 'WARNING: GA_DELTA_DECODER_PINS=' '$WORK/g16c.log' && grep -q 'WARNING: GA_DELTA_EMU_aarch64=' '$WORK/g16c.log'" "$(grep -c WARNING "$WORK/g16c.log") warnings"
+GW="$(sed -n 's/^WINDOW=\([0-9]*\)$/\1/p' "$GEN")"; HW="$(sed -n 's/^WINDOW="\${GA_DELTA_WINDOW:-\([0-9]*\)}".*/\1/p' "$HOOK_SRC")"
+ok "OTD-17 generator window ($GW) = hook window ($HW)" "[ -n '$GW' ] && [ '$GW' = '$HW' ]"
 
 echo "== armv7 (qemu-user)"
 if command -v qemu-arm-static >/dev/null 2>&1 && { [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ] || [ -x "${GA_OTD_ARM_ROOT:-/nonexistent}/usr/bin/xdelta3" ]; }; then
@@ -270,9 +429,36 @@ if command -v qemu-arm-static >/dev/null 2>&1 && { [ -x "${GA_OTD_ARM_STATIC:-/n
 subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
   ok "OTD-11 armv7 peak RSS of the apply (qemu-user incl. emulator) ${RSS} kB is below 64 MiB" "[ '${RSS:-999999}' -lt 65536 ]"
+  if [ -x "${GA_OTD_ARM_STATIC:-/nonexistent}" ]; then
+    GA_DELTA_DECODER_PINS="$REAL_PINS" GA_DELTA_EMU_armv7=qemu-arm-static gen haos_ihost "$GA_OTD_ARM_STATIC" "$WORK/o11" "$WORK/g11.log"; g=$?
+    ok "OTD-11 the built armv7 decoder IS the pinned one (decoder-pins.tsv)" "grep -qP '^armv7\t$(sha "$GA_OTD_ARM_STATIC")\$' '$REAL_PINS'" "built $(sha "$GA_OTD_ARM_STATIC")"
+    ok "OTD-11 must not flag: the real static armv7 decoder passes the generator for ihost" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g11.log")"
+  fi
 else
   SKIP "OTD-11 armv7 under qemu: set GA_OTD_ARM_ROOT to a Debian armhf root with usr/bin/xdelta3 (+ qemu-arm-static), or GA_OTD_ARM_STATIC=<static armv7 xdelta3>"
   [ -z "${GA_OTD_REQUIRE_ARM:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_ARM set but no armv7 root" >&2; fail=$((fail+1)); }
+fi
+
+echo "== aarch64 (qemu-user, OTD-15)"
+if command -v qemu-aarch64-static >/dev/null 2>&1 && [ -x "${GA_OTD_AARCH64_STATIC:-/nonexistent}" ]; then
+  printf '#!/bin/sh\nexec qemu-aarch64-static "%s" "$@"\n' "$GA_OTD_AARCH64_STATIC" > "$WORK/arm64-xdelta3"; chmod +x "$WORK/arm64-xdelta3"
+  newdev; DEC="$WORK/arm64-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64 decoder applies the generator's patch byte-exact (rootfs)" "[ \$(rc) = 0 ] && tgt_ok rootfs" "rc=$(rc) $(tail -n 3 "$D/out" | tr '\n' ' ')"
+  DEC="$WORK/arm64-xdelta3" runhook "$HOOK" kernel GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64 decoder applies (kernel)" "[ \$(rc) = 0 ] && tgt_ok kernel"
+  newdev; corrupt "$D/bundle/rootfs.xdelta3"
+  DEC="$WORK/arm64-xdelta3" runhook "$HOOK" rootfs GA_DELTA_MEM_KB=unlimited
+  ok "OTD-15 aarch64: corrupted patch refused" "[ \$(rc) = 12 ] && [ -n \"\$(reason)\" ]"
+  RSS64="$(python3 -I -c 'import subprocess,resource,sys
+subprocess.run([sys.argv[1],"-d","-c","-B","16777216","-s",sys.argv[2],sys.argv[3]],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$WORK/arm64-xdelta3" "$WORK/img/rootfs.N" "$WORK/x/rootfs.xdelta3")"
+  ok "OTD-15 aarch64 peak RSS of the apply (qemu-user incl. emulator) ${RSS64} kB is below 64 MiB" "[ '${RSS64:-999999}' -lt 65536 ]"
+  ok "OTD-15 the built aarch64 decoder IS the pinned one (decoder-pins.tsv)" "grep -qP '^aarch64\t$(sha "$GA_OTD_AARCH64_STATIC")\$' '$REAL_PINS'" "built $(sha "$GA_OTD_AARCH64_STATIC")"
+  GA_DELTA_DECODER_PINS="$REAL_PINS" GA_DELTA_EMU_aarch64=qemu-aarch64-static gen haos_dsgw210 "$GA_OTD_AARCH64_STATIC" "$WORK/o15" "$WORK/g15.log"; g=$?
+  ok "OTD-15 must not flag: the real static aarch64 decoder passes the generator for dsgw210 (real pins, shipped decoder decodes under qemu)" "[ $g = 0 ]" "rc=$g $(tail -n 1 "$WORK/g15.log")"
+else
+  SKIP "OTD-15 aarch64 under qemu: set GA_OTD_AARCH64_STATIC=<static aarch64 xdelta3 from build-xdelta3.sh aarch64> (+ qemu-aarch64-static)"
+  [ -z "${GA_OTD_REQUIRE_AARCH64:-}" ] || { echo "FATAL: GA_OTD_REQUIRE_AARCH64 set but no aarch64 decoder/emulator" >&2; fail=$((fail+1)); }
 fi
 
 # ── condition before the first published delta (review B1) ───────────────────
@@ -305,6 +491,28 @@ ok "OTD-13b must not flag: the same workflow once install-check refuses a wrong 
 echo "  INFO  the hook refuses a wrong base in install-check: $([ "$EARLY" = 1 ] && echo yes || echo 'not yet')"
 
 # ── red proofs: remove ONE guard from a copy of the hook; THAT case must fail ─
+echo "== red proofs: generator ELF guards (mutants of a copy of the live generator)"
+# Each guard is deleted from a copy; the stub it exists for (pinned, so only this guard
+# stands in the way) must then get past it. A mutation that changes nothing FAILS.
+for v in "class32:wrong ELF class" "bigendian:is not little-endian" "dynamic:dynamically linked" "truncated:header is truncated"; do
+  n="${v%%:*}"; m="${v#*:}"
+  sed "/$m/d" "$GEN" > "$WORK/gen-mut"; chmod +x "$WORK/gen-mut"
+  if cmp -s "$GEN" "$WORK/gen-mut"; then FAIL "OTD-R generator guard '$m' not found in the live generator"; continue; fi
+  mkdir -p "$WORK/mutbin/ota-delta"; cp "$WORK/gen-mut" "$WORK/mutbin/ota-delta/make-delta-bundle.sh"; cp "$ROOT/scripts/ota-delta/rauc-hook-delta" "$WORK/mutbin/ota-delta/"; mkdir -p "$WORK/mutbin/lib"; cp "$ROOT/scripts/lib/sha-sidecar.sh" "$WORK/mutbin/lib/"
+  mkpins "$WORK/arm-fake" "$WORK/arm64-$n"
+  "$WORK/mutbin/ota-delta/make-delta-bundle.sh" --from "$WORK/in/haos_dsgw210-18.4.1.5.raucb" --to "$WORK/in/haos_dsgw210-18.4.1.6.raucb" --decoder "$WORK/arm64-$n" \
+    --key "$WORK/ca/key.pem" --cert "$WORK/ca/cert.pem" --keyring "$WORK/ca/ca.pem" --out "$WORK/oR-$n" > "$WORK/gR-$n.log" 2>&1
+  gr=$?
+  # past the guard means: no longer refused for that reason AND the run got further - a
+  # signed bundle (truncated: the next read fails on the short file, so the reason must change)
+  if [ "$n" = truncated ]; then
+    ok "OTD-R without the '$m' guard the $n stub is no longer refused for that reason" "! grep -q '$m' '$WORK/gR-$n.log'" "$(tail -n 1 "$WORK/gR-$n.log")"
+  else
+    ok "OTD-R without the '$m' guard the $n stub gets past it (a bundle is signed)" "[ $gr = 0 ] && ! grep -q '$m' '$WORK/gR-$n.log' && [ -s '$WORK/oR-$n/haos_dsgw210-18.4.1.6.delta-from-BOSv1.6.3.raucb' ]" "rc=$gr $(tail -n 1 "$WORK/gR-$n.log")"
+  fi
+done
+mkpins "$WORK/arm-fake" "$WORK/arm64-fake"
+
 echo "== red proofs (mutants)"
 mutant() {  # <name> <expected case id> <old> <new>
   m="$WORK/mut-$1"
@@ -322,9 +530,22 @@ mutant target-check MUT-05 '[ "$got" != "$to_sha" ]' 'false'
 mutant memcap       MUT-06 'ulimit -v "$MEM_KB"
       "$DECODER"' 'true
       "$DECODER"'
-mutant running-slot MUT-07 '[ "$src" != "$dev" ] ||' 'true ||'
+mutant running-slot MUT-07 '[ "$src" != "${dev:-}" ] ||' 'true ||'
 mutant cache-pre    MUT-12a '[ -w "$DROP_CACHES" ] ||' 'true ||'
 mutant cache-post   MUT-12b '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null || cache_rc=1' '{ echo 3 > "$DROP_CACHES"; } 2>/dev/null'
+mutant early-check  MUT-14a '    install-check)
+        install_check ;;' '    install-check)
+        : ;;'
+mutant kernel-early MUT-14b '    for c in rootfs kernel; do
+        RAUC_SLOT_CLASS="$c"' '    for c in rootfs; do
+        RAUC_SLOT_CLASS="$c"'
+mutant dry-run     MUT-14i '[ "$got" = "$to_sha" ] || refuse target_mismatch "dry run' 'true || refuse target_mismatch "dry run'
+mutant decoder-arch MUT-14j '[ "$got" = "$want" ] || refuse decoder_arch' 'true || refuse decoder_arch'
+mutant decoder-sha  MUT-14l '[ "$have_sha" = "$want_sha" ] || refuse decoder_hash' 'true || refuse decoder_hash'
+mutant unknown-board MUT-14k '[ -n "$want" ] || refuse decoder_arch' 'true || refuse decoder_arch'
+mutant signed-arch MUT-14n '[ -z "$arch" ] || [ "$want_arch" = "$arch" ] || refuse' 'true || refuse'
+mutant empty-sha  MUT-14o 'is_sha "$want_sha" || refuse manifest_invalid' 'true || refuse manifest_invalid'
+mutant sha-required MUT-14r 'mf_has decoder_sha256 || refuse' 'true || refuse'
 mutant dispatch     MUT-09 'rootfs|kernel) delta_install; exit 0 ;;' 'rootfs) delta_install; exit 0 ;;'
 
 echo

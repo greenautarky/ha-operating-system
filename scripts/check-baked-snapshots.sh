@@ -70,7 +70,7 @@ fi
 names=$(printf '%s\n' "$out" | awk -F/ '$6 ~ /^[0-9]+$/ {print $6}')
 for n in $names; do
 	# debugfs exits 0 even for a missing path: judge its output, not its status
-	if debugfs -R "stat ${SNAP_DIR}/${n}/fs" "$IMG" 2>&1 | grep -q '^Inode: '; then n_snap=$((n_snap + 1))
+	if grep <<<"$(debugfs -R "stat ${SNAP_DIR}/${n}/fs" "$IMG" 2>&1)" -q '^Inode: '; then n_snap=$((n_snap + 1))
 	else finding "snapshot ${n} has no fs/ directory (not committed)"; fi
 done
 [ "$n_snap" -ge "$MIN_SNAPSHOTS" ] || finding "${n_snap} committed snapshot(s), need at least ${MIN_SNAPSHOTS} -- the baked images are not unpacked"

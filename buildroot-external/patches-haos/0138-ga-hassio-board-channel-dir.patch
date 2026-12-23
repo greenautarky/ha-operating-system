@@ -1,0 +1,68 @@
+From: GreenAutarky OS <noreply@greenautarky.invalid>
+Subject: [PATCH] hassio: the DSGW-210 reads and polls its own channel files on stable (Odoo #2176 B1b)
+
+Applies after 0134. ADR-0055 amendment (2026-12-15): for BOSv1.6.3 the DSGW-210 gets its own
+line/1.6/dsgw210/{rc,stable}.json, so the iHost files stay byte-identical. The board's
+directory comes from package/hassio/board-channel-dir.sh (the single definition) and is added
+to HASSIO_VERSION_URL for what the bake reads, the device URL in the log and
+/etc/ga-version-url (so what the device polls). HASSIO_VERSION_URL itself is unchanged. iHost
+(any channel) and DSGW on dev: no change. A board/channel the rule refuses stops the configure
+and the install recipe.
+---
+diff --git a/buildroot-external/package/hassio/hassio.mk b/buildroot-external/package/hassio/hassio.mk
+--- a/buildroot-external/package/hassio/hassio.mk
++++ b/buildroot-external/package/hassio/hassio.mk
+@@ -79,6 +79,20 @@
+ HASSIO_BAKE_SOURCE = $(shell $(BR2_EXTERNAL_GA_HAOS_PATH)/package/hassio/bake-source-file.sh "$$GA_RELEASE" $(call qstrip,$(HASSIO_VERSION_CHANNEL)))
+ HASSIO_BAKE_FILE = "$(HASSIO_BAKE_SOURCE)"
+ 
++# GA (Odoo #2176 B1b): the board's channel directory below HASSIO_VERSION_URL. The DSGW-210 on
++# channel stable reads AND polls line/1.6/dsgw210/{rc,stable}.json, its own files (ADR-0055
++# amendment 2026-12-15); the iHost, and the DSGW on dev, keep line/1.6/ unchanged. The rule lives
++# in ONE script (board-channel-dir.sh; run_build_tests.sh, scan-cves.sh, check-images.sh and
++# probe-ga-version-url.sh ask it too). The board is the one whose external tree is in the build.
++# HASSIO_VERSION_URL itself is not touched: every consumer still reads that one line, and adds
++# the directory by asking the same script. A refusal (a DSGW channel without files) yields an
++# invalid URL and stops both the configure and the install recipe, never a silent fallback.
++GA_HASSIO_BOARD = $(if $(BR2_EXTERNAL_DSGW210_PATH),dsgw210,ihost)
++HASSIO_CHANNEL_DIR_RULE = $(shell $(BR2_EXTERNAL_GA_HAOS_PATH)/package/hassio/board-channel-dir.sh $(GA_HASSIO_BOARD) $(call qstrip,$(HASSIO_VERSION_CHANNEL)) || echo REFUSED)
++HASSIO_CHANNEL_DIR = $(patsubst none,,$(HASSIO_CHANNEL_DIR_RULE))
++HASSIO_DEVICE_URL = $(HASSIO_VERSION_URL)$(HASSIO_CHANNEL_DIR)
++HASSIO_CHANNEL_DIR_CHECK = case "$(HASSIO_CHANNEL_DIR_RULE)" in none|*/) ;; *) echo "FATAL: GA hassio: board-channel-dir.sh refused board $(GA_HASSIO_BOARD) channel $(HASSIO_VERSION_CHANNEL) ($(HASSIO_CHANNEL_DIR_RULE))"; exit 1 ;; esac
++
+ HASSIO_CONTAINER_IMAGES_ARCH = supervisor dns audio cli multicast observer core
+ 
+ # GA: a board whose arch has no GA image in the channel lists the keys here
+@@ -105,7 +119,7 @@
+ HASSIO_ADDON_IMAGES_JSON ?=
+ 
+ ifeq ($(BR2_PACKAGE_HASSIO_FULL_CORE),y)
+-HASSIO_CORE_VERSION = $(shell curl -fsS $(HASSIO_VERSION_URL)$(HASSIO_BAKE_FILE)".json" | jq '.homeassistant["$(call qstrip,$(BR2_PACKAGE_HASSIO_MACHINE))"] // .homeassistant.default')
++HASSIO_CORE_VERSION = $(shell curl -fsS $(HASSIO_DEVICE_URL)$(HASSIO_BAKE_FILE)".json" | jq '.homeassistant["$(call qstrip,$(BR2_PACKAGE_HASSIO_MACHINE))"] // .homeassistant.default')
+ else
+ HASSIO_CORE_VERSION = "landingpage"
+ endif
+@@ -113,9 +127,10 @@
+ define HASSIO_CONFIGURE_CMDS
+ 	$(HASSIO_BOARD_PINS_CHECK)
+ 	# HomeAssistantOS Deploy only landing page for "core" by setting version to "landingpage", but we are using the full core image whether BR2_PACKAGE_HASSIO_FULL_CORE is set or not
++	$(HASSIO_CHANNEL_DIR_CHECK); \
+ 	[ -n "$(HASSIO_BAKE_SOURCE)" ] || { echo "FATAL: GA hassio: bake-source-file.sh gave no answer (GA_RELEASE='$$GA_RELEASE')"; exit 1; }; \
+-	echo "GA hassio: bake reads $(HASSIO_VERSION_URL)$(HASSIO_BAKE_FILE).json (devices poll $(HASSIO_VERSION_URL)$(HASSIO_VERSION_CHANNEL).json)"; \
+-	curl -fsS $(HASSIO_VERSION_URL)$(HASSIO_BAKE_FILE)".json" | jq '.core = $(HASSIO_CORE_VERSION) | .channel = $(HASSIO_VERSION_CHANNEL) | .bake_source = $(HASSIO_BAKE_FILE)' > $(@D)/version.json;
++	echo "GA hassio: board $(GA_HASSIO_BOARD): bake reads $(HASSIO_DEVICE_URL)$(HASSIO_BAKE_FILE).json (devices poll $(HASSIO_DEVICE_URL)$(HASSIO_VERSION_CHANNEL).json)"; \
++	curl -fsS $(HASSIO_DEVICE_URL)$(HASSIO_BAKE_FILE)".json" | jq '.core = $(HASSIO_CORE_VERSION) | .channel = $(HASSIO_VERSION_CHANNEL) | .bake_source = $(HASSIO_BAKE_FILE)' > $(@D)/version.json;
+ 	# Validate version.json: reject "latest" and wrong registries (catches stale stable.json)
+ 	# Core is the GA armv7 build again (2026-09-28): upstream stopped building
+ 	# armv7 in late 2025, so the stock image is frozen at 2025.11.3.
+@@ -192,8 +207,9 @@
+ # baked rootfs.
+ define HASSIO_INSTALL_TARGET_CMDS
+ 	mkdir -p $(TARGET_DIR)/etc
++	$(HASSIO_CHANNEL_DIR_CHECK)
+ 	rm -f $(TARGET_DIR)/etc/ga-version-url
+-	printf '%s\n' $(HASSIO_VERSION_URL) > $(TARGET_DIR)/etc/ga-version-url
++	printf '%s\n' $(HASSIO_DEVICE_URL) > $(TARGET_DIR)/etc/ga-version-url
+ 	chmod 0444 $(TARGET_DIR)/etc/ga-version-url
+ endef
+ 

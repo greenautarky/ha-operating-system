@@ -1,0 +1,96 @@
+#!/bin/sh
+# ga-bluetooth-gate (DSGW-210) - the onboard Bluetooth radio is OFF by default and only
+# powered with consent, like the iHost (default OFF, fleet-managed or manual). GDPR: a
+# radio that can scan nearby devices must not run without the resident's choice.
+#
+# On the DSGW-210 Bluetooth is NOT an HCI device: it is a SiLabs EFR32 Bluetooth NCP behind
+# a CH340 USB-UART on hub port 1.2 (BGAPI, 500000 baud), switched by two GPIOs:
+#   101 = power enable, 80 = reset (high = run).
+# dsgw210-radio-gpio-setup.sh drives both LOW at boot. Measured on DUT2 2026-12-15: with
+# 80 or 101 low the NCP does not answer a BGAPI system_hello; with both high it answers
+# 20 02 01 00 00 00. So the iHost mechanism (hci_uart blacklist) would do nothing here.
+#
+# Enable sources (either one turns it ON), the same as the iHost gate:
+#   1. fleet-managed - ga-bluetooth-enabled in ga_manager's OWN data directory
+#      (<supervisor data root>/99f1cad4_ga_manager/, ADR-0041; never /share)
+#   2. manual/recovery - /mnt/boot/ga-bluetooth (operator marker on the boot partition)
+# Enabled: power on, release reset, probe with system_hello. No answer is reported LOUDLY.
+# Status for ga_manager: /share/ga-bluetooth-status.json (schema 2, same keys as the iHost;
+# module_loaded/hci_present/bluetoothd_active are false here by construction, plus
+# radio / radio_powered / radio_answers).
+set -u
+GPIO_DIR="${GA_BT_GPIO_DIR:-/sys/class/gpio}"
+PORT="${GA_BT_PORT:-/dev/serial/by-path/platform-ff5c0000.usb-usb-0:1.2:1.0-port0}"
+BOOT_MARKER="${GA_BT_BOOT_MARKER:-/mnt/boot/ga-bluetooth}"
+if [ -n "${GA_GM_DATA_DIR:-}" ]; then
+    GM_DATA_DIR="$GA_GM_DATA_DIR"
+else
+    # shellcheck disable=SC1090
+    . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"
+    GM_DATA_DIR="$(ga_data_root_or_unresolved)/99f1cad4_ga_manager"
+fi
+STATUS="${GA_BT_STATUS:-/mnt/data/supervisor/share/ga-bluetooth-status.json}"
+PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
+STEP_S="${GA_BT_STEP_S:-1}"
+LOG_TAG=ga-bluetooth-gate
+log() {
+    if [ "${GA_BT_LOG_STDERR:-0}" = 1 ]; then echo "$LOG_TAG: $2" >&2; return; fi
+    logger -t "$LOG_TAG" -p "daemon.$1" "$2" 2>/dev/null || echo "$LOG_TAG: $2" >&2
+}
+gpio() {   # gpio <n> <0|1>: export if needed, drive as output
+    _g="$GPIO_DIR/gpio$1"
+    [ -e "$_g/value" ] || echo "$1" > "$GPIO_DIR/export" 2>/dev/null
+    [ -e "$_g/direction" ] || { log warning "GPIO $1 could not be exported"; return 1; }
+    echo out > "$_g/direction" 2>/dev/null && echo "$2" > "$_g/value" 2>/dev/null \
+        || { log warning "GPIO $1 could not be set to $2"; return 1; }
+}
+probe() {  # prints the NCP's reply to a BGAPI system_hello as hex bytes (empty = silent)
+    if [ -n "${GA_BT_PROBE:-}" ]; then "$GA_BT_PROBE"; return; fi
+    # The CH340 in front of the NCP is unlocked by ga-usb-authorize (a udev RUN, ~18 s
+    # into boot on DUT2), not by a unit this service could be ordered after: wait for it.
+    _w=0; while [ ! -e "$PORT" ] && [ "$_w" -lt "${GA_BT_WAIT_S:-30}" ]; do sleep 1; _w=$((_w + 1)); done
+    [ -e "$PORT" ] || return 0
+    stty -F "$PORT" 500000 raw -echo -crtscts 2>/dev/null || return 0
+    _r=/run/ga-bluetooth-probe.$$
+    ( timeout 2 cat "$PORT" | od -An -tx1 | tr -s ' \n' ' ' > "$_r" ) &
+    sleep 0.3
+    printf '\040\000\001\000' > "$PORT" 2>/dev/null
+    wait
+    cat "$_r" 2>/dev/null; rm -f "$_r"
+}
+publish() {  # enabled source config manual powered answers
+    printf '{"schema_version":2,"enabled":%s,"source":"%s","mode":"ncp","config_enabled":%s,"manual_enabled":%s,"module_loaded":false,"hci_present":false,"bluetoothd_active":false,"radio":"efr32-ncp","radio_powered":%s,"radio_answers":%s}\n' \
+        "$1" "$2" "$3" "$4" "$5" "$6" | "$PUBLISH" "$STATUS" 0644 || log warning "could not publish $STATUS"
+}
+
+FLAG="$GM_DATA_DIR/ga-bluetooth-enabled"
+config=false; [ -f "$FLAG" ] && [ ! -L "$FLAG" ] && config=true
+manual=false; [ -e "$BOOT_MARKER" ] && manual=true
+src=none
+[ "$manual" = true ] && src=manual
+[ "$config" = true ] && src=config
+if [ "$src" = none ]; then
+    # Hold it off explicitly: whatever ran before, the radio stays unpowered and in reset.
+    gpio 80 0; gpio 101 0
+    log info "Bluetooth off (default): no ga-bluetooth-enabled flag and no $BOOT_MARKER - radio unpowered, held in reset"
+    publish false none "$config" "$manual" false false
+    exit 0
+fi
+_gerr=0
+gpio 101 1 || _gerr=1
+sleep "$STEP_S"
+gpio 80 1 || _gerr=1
+sleep "$STEP_S"
+reply="$(probe)"
+case "$reply" in
+    *"20 02 01 00 00 00"*)
+        log notice "Bluetooth enabled ($src): EFR32 NCP answers system_hello"
+        publish true "$src" "$config" "$manual" true true
+        exit 0 ;;
+esac
+_why="no system_hello answer on $PORT (got '${reply:-nothing}')"
+[ -e "$PORT" ] || [ -n "${GA_BT_PROBE:-}" ] || _why="$PORT missing"
+[ "$_gerr" = 1 ] && _why="$_why; power/reset GPIOs incomplete"
+log warning "Bluetooth ENABLED ($src) but the radio does not answer: $_why"
+publish true "$src" "$config" "$manual" "$([ "$_gerr" = 0 ] && echo true || echo false)" false
+exit 1

@@ -4,6 +4,7 @@
 # Catches stale configs from failed builds or incomplete RAUC OTA updates.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 
 suite_start "Config Verify"
 
@@ -100,11 +101,11 @@ run_test "CFG-38" "fluent-bit.conf Loki OUTPUT host/port from env" \
 run_test "CFG-39" "fluent-bit units start only with a per-device Loki credential (no anonymous default)" \
   "for u in fluent-bit fluent-bit-tier0; do systemctl cat \$u 2>/dev/null | grep -qx 'ExecCondition=/usr/libexec/ga-fluent-bit-env --check' || exit 1; ! systemctl cat \$u 2>/dev/null | grep -qiE '^Environment=.*(anonymous|LOKI_PORT=3100)' || exit 1; done; systemctl is-enabled ga-fluent-bit-cred.timer >/dev/null 2>&1"
 
-# The sidecar is read by the env-builder the unit runs in ExecStartPre
-# (ga-fluent-bit-env CRED_GLOB), not named in the unit file itself — the old
-# assertion grepped the wrong file and was red on a correct device.
-run_test "CFG-40" "fluent-bit env-builder reads the loki cred sidecar via the addon-data glob" \
-  "systemctl cat fluent-bit-tier0 2>/dev/null | grep -q 'ExecStartPre=/usr/libexec/ga-fluent-bit-env' && grep -q 'ga-fleet-loki.yaml' /usr/libexec/ga-fluent-bit-env && grep -q '/\\*_ga_manager' /usr/libexec/ga-fluent-bit-env"
+# The sidecar is read by the env-builder the unit runs in ExecStartPre, not named in the unit file itself.
+# Since #1249 the builder reads it from ga_manager's PINNED data dir (GM_SLUG), no longer through a glob
+# (the glob also matched other add-ons, and the script runs as root): see ck_env_builder_cred.
+run_test "CFG-40" "fluent-bit env-builder reads the loki cred sidecar from the pinned ga_manager data dir (no glob)" \
+  "systemctl cat fluent-bit-tier0 2>/dev/null | grep -q 'ExecStartPre=/usr/libexec/ga-fluent-bit-env' && ck_env_builder_cred /usr/libexec/ga-fluent-bit-env"
 
 # If a cred was delivered, the built env must carry the parsed values (a device
 # without the sidecar legitimately runs on defaults — skip, don't fail).

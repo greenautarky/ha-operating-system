@@ -22,7 +22,7 @@
 #   OTAID-04  ...the token is not in the script's output
 #   OTAID-05  ...the config is removed after the run
 #   OTAID-06  no credentials: WARNING says anonymous, curl has no --config, the download
-#             still completes (the store is open in stage 1)
+#             still completes (the store is open in stage 1; one download, two with the delta path)
 #   OTAID-07  in both runs `rauc install` was never called
 # Both boards (the script is shared). The real endpoint sees one tiny GET of its probe
 # object per run, with a made-up device id.
@@ -149,7 +149,9 @@ show_verdict "OTAID-05" "the identity config is removed after the run" "$_rc" "$
 ANON_WARN=$(grep -c 'WARNING: no device identity' "$T/anon.out")
 ANON_CFG=$(grep -c -e '--config' "$T/anon.args" 2>/dev/null)
 ANON_DL=$(grep -c '^\[ga-rauc-install\] downloaded ' "$T/anon.out")
-if [ "$ANON_WARN" = 1 ] && [ "${ANON_CFG:-0}" = 0 ] && [ "$ANON_DL" = 1 ] && [ "$(cat "$T/anon.rc")" = 4 ]; then _rc=0; else _rc=1; fi
+# At least one download: since #1231 (ADR-0056) the installer fetches the delta bundle first and the full one
+# after it (each prints "downloaded"), so the count is 1 or 2. None = the device cannot download anonymously.
+if [ "$ANON_WARN" = 1 ] && [ "${ANON_CFG:-0}" = 0 ] && [ "${ANON_DL:-0}" -ge 1 ] && [ "$(cat "$T/anon.rc")" = 4 ]; then _rc=0; else _rc=1; fi
 show_verdict "OTAID-06" "no creds: WARNING (anonymous), no --config, the download still completes" "$_rc" "warn=$ANON_WARN config_args=${ANON_CFG:-0} downloaded=$ANON_DL rc=$(cat "$T/anon.rc") (4 = rauc stub refused the fake bundle)"
 
 # OTAID-07

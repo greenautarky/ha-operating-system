@@ -98,7 +98,7 @@ modem_closed() {  # <ruleset text> -> 0 when every modem name is unreachable and
   for _m in $MODEM_IFACES; do
     printf '%s\n' "$_rs" | grep -q "\"$_m\"" && return 1
   done
-  printf '%s\n' "$_rs" | awk '/chain input/{c="i"} /chain forward/{c="f"} c=="i" && /^    [^}]/{li=$0} c=="f" && /^    [^}]/{lf=$0} END{exit !(li=="    drop" && lf=="    ct status dnat drop")}'
+  printf '%s\n' "$_rs" | awk '/chain input/{c="i"} /chain forward/{c="f"} /chain output/{c="o"} c=="i" && /^    [^}]/{li=$0} c=="f" && /^    [^}]/{lf=$0} END{exit !(li=="    drop" && lf=="    ct status dnat drop")}'
 }
 ok "BC-06 iHost (no board file): the modem uplink is not LAN, input and forward end in a default drop" \
    'modem_closed "$(render_fw "")"' "ruleset: $(render_fw '' | tail -4 | tr '\n' ';')"

@@ -53,6 +53,11 @@ run "$REAL" FAKE_CURL=deny
 for i in OTAID-01 OTAID-02 OTAID-03 OTAID-05 OTAID-07; do ds_expect "$i" PASS "client side does not depend on the store's answer"; done
 ds_expect OTAID-06 FAIL "anonymous download cannot complete against a denying store"
 
+echo "== the delta path is on (rc2, K31: the installer fetched the delta bundle, then the full one: two downloads)"
+printf 'BOSv1.6.3-rc2\n' > "$W/ga-release"
+run "$REAL" GA_RELEASE_FILE="$W/ga-release"
+ds_expect OTAID-06 PASS "an anonymous download that runs the delta path first still completes (1 or 2 downloaded lines)"
+
 echo "== mutants of the installer"
 mutant m-cmdline 'curl --config "$IDENT_CONF" "$@"' 'curl -H "Authorization: Bearer $_tok" "$@"'
 run "$W/m-cmdline"

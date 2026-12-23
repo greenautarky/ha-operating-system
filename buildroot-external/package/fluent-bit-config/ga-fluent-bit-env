@@ -57,7 +57,8 @@ SHARE_PUBLISH="${GA_SHARE_PUBLISH:-/usr/libexec/ga-share-publish}"
 # resolver, re-asked inside each finder: the directory may appear while we wait.
 . "${GA_DATA_ROOT_LIB:-/usr/libexec/ga-data-root.sh}"
 IDENTITY_NAME=ga-identity.json
-UUID_FILE=/mnt/data/supervisor/homeassistant/.storage/core.uuid
+UUID_FILE="${GA_HA_UUID_FILE:-/mnt/data/supervisor/homeassistant/.storage/core.uuid}"   # test hook
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 CRED_NAME=ga-fleet-loki.yaml
 # Once-per-boot marker for the "no credential" warning (/run is gone after reboot).
 NOCRED_MARK="${GA_FLB_NOCRED_MARK:-/run/ga-fluent-bit-nocred}"
@@ -99,8 +100,8 @@ case "$TENV" in
 esac
 GA_ENV="$TENV"
 
-UUID=$(grep -oE '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}' \
-       "$UUID_FILE" 2>/dev/null | head -1)
+UUID=$("$SHARE_READ" "$UUID_FILE" 2>/dev/null \
+       | grep -oE '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}' | head -1)
 LABEL=$(cat "$LABEL_FILE" 2>/dev/null)
 # Fallback (2026-07-15): derive the label from the canonical per-device identity
 # when the legacy /mnt/data/ga-device-label file is absent. This is the ADR-0010

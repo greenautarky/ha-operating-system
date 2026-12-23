@@ -67,6 +67,7 @@ SUITES_EXCLUDED="
   ethernet_withdraw host suite: CI lint.yml host-suites — the resident's Ethernet withdrawal guard + request bridge (#2226); on-device half is ethernet_withdraw_device
   wifi_regdom     host suite: CI lint.yml host-suites — ga-wifi-regdom (#2183); its device.sh runs by hand on a DSGW
   lora_gate       host suite: CI lint.yml host-suites — ga-lora-gate (#2183 c); on-device: enable via /mnt/boot/ga-lora on a DSGW
+  dsgw_bluetooth_gate host suite: CI lint.yml host-suites — DSGW ga-bluetooth-gate (#2176); on-device: enable via /mnt/boot/ga-bluetooth on a DSGW
   rtw88_blob      host suite: CI lint.yml host-suites — DSGW post-build keeps one rtw88 blob (#2186); device.sh by hand on a DSGW
   openstick_one_owner host suite: CI lint.yml host-suites — the openstick timer never switches the uplink, ladder owns it; NetBird nudge (#2228)
   uplink_units    host suite: CI lint.yml host-suites
@@ -90,6 +91,7 @@ SUITES_EXCLUDED="
   services_config superseded by publish_services on the device lane
   ota_trust       on demand, device-only: needs a throwaway-signed bundle staged first (make-throwaway-bundle.sh); verdict logic runs in CI host-suites
   ota_delta       host suite: CI lint.yml host-suites — OS delta bundle generator + install hook, armv7 decoder under qemu-user (ADR-0056)
+  oci_delta_pin   host suite: CI lint.yml host-suites — pin machinery of the static ga-oci-delta-apply decoder (WP6 container delta)
 "
 
 selftest() {

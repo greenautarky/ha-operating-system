@@ -60,6 +60,7 @@
 # Consent changes take effect after reboot.
 
 STORE="${STORE_PATH:-/mnt/data/supervisor/homeassistant/.storage/greenautarky_telemetry}"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 MARKER_DIR="${MARKER_DIR:-/mnt/data}"
 POLICY_VERSION_FILE="${POLICY_VERSION_FILE:-/etc/ga-policy-version}"
 
@@ -89,14 +90,14 @@ get_accepted_policy_version() {
         return
     fi
     # Try v2 schema first
-    V=$(sed -n 's/.*"policy_version_accepted"[[:space:]]*:[[:space:]]*\([0-9]\+\).*/\1/p' "$STORE" | head -1)
+    V=$("$SHARE_READ" "$STORE" | sed -n 's/.*"policy_version_accepted"[[:space:]]*:[[:space:]]*\([0-9]\+\).*/\1/p' | head -1)
     if [ -n "$V" ]; then
         echo "$V"
         return
     fi
     # v1 schema — no policy_version_accepted field. If we have ANY consent values,
     # treat as version 1 (pre-Phase E baseline). Otherwise 0.
-    if grep -q '"error_logs"\|"metrics"' "$STORE" 2>/dev/null; then
+    if "$SHARE_READ" "$STORE" | grep -q '"error_logs"\|"metrics"' 2>/dev/null; then
         echo "1"
     else
         echo "0"
@@ -133,17 +134,17 @@ check_key() {
     fi
 
     # Schema v2: look in data.tiers.<KEY>.value
-    VALUE=$(sed -n "/\"$KEY\"/,/[}]/p" "$STORE" 2>/dev/null \
+    VALUE=$("$SHARE_READ" "$STORE" | sed -n "/\"$KEY\"/,/[}]/p" 2>/dev/null \
         | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | head -1)
 
     # Schema v1 fallback: data.<original_key> at top level
     if [ -z "$VALUE" ]; then
         case "$1" in
             tier1|error_logs)
-                VALUE=$(sed -n 's/.*"error_logs"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' "$STORE" | tail -1)
+                VALUE=$("$SHARE_READ" "$STORE" | sed -n 's/.*"error_logs"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | tail -1)
                 ;;
             tier2|metrics)
-                VALUE=$(sed -n 's/.*"metrics"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' "$STORE" | tail -1)
+                VALUE=$("$SHARE_READ" "$STORE" | sed -n 's/.*"metrics"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | tail -1)
                 ;;
         esac
     fi

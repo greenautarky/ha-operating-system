@@ -135,7 +135,7 @@ for addon in $pins; do
     baked_digest="${tar_name##*@sha256_}"
     baked_digest="${baked_digest%.tar}"
 
-    if ! printf '%s' "$baked_digest" | grep -qE '^[a-f0-9]{64}$'; then
+    if ! grep <<<"$baked_digest" -qE '^[a-f0-9]{64}$'; then
         echo "FAIL: $addon — cannot read a digest out of $tar_name"
         failed=$((failed + 1))
         continue

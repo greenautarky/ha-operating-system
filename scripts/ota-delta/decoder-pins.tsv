@@ -1,0 +1,6 @@
+# Pinned static xdelta3 decoders that may ship inside a signed delta bundle (ADR-0056).
+# arch<TAB>sha256 of the file build-xdelta3.sh <arch> produces from this commit's pinned
+# image digest + Debian snapshot. Measured 2026-12-15, two builds each, byte-identical.
+# A new build that hashes differently is a NEW decoder: review it, then change this file.
+armv7	6de301da0aa25a23e7b94a76c81577c0498d19ad05288d3a7b690a5adc8c7f48
+aarch64	040ee7de2ca04628dd7943586e3c998fc2a780e89ca7348d4f8669d2d3709d1b

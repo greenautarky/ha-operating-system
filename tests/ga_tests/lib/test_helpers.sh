@@ -24,6 +24,14 @@ else
     else GA_T_DATA_ROOT=/mnt/data/supervisor/addons/data; fi
 fi
 export GA_T_DATA_ROOT
+# Host-side suites drive the repo's overlay scripts, which read add-on-writable files through
+# ga-share-read. On a device /usr/libexec/ga-share-read is the default; from a checkout the suite
+# points the scripts at the repo copy (SCRIPT_DIR = tests/ga_tests/<suite>).
+if [ -z "${GA_SHARE_READ:-}" ] && [ -n "${SCRIPT_DIR:-}" ] \
+   && [ -x "$SCRIPT_DIR/../../../buildroot-external/rootfs-overlay/usr/libexec/ga-share-read" ]; then
+    GA_SHARE_READ="$(cd "$SCRIPT_DIR/../../../buildroot-external/rootfs-overlay/usr/libexec" && pwd)/ga-share-read"
+    export GA_SHARE_READ
+fi
 _PASS=0
 _FAIL=0
 _SKIP=0

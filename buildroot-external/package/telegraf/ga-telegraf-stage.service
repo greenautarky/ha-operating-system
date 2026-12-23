@@ -1,0 +1,8 @@
+[Unit]
+Description=Stage the add-on metric drop files for telegraf (root-only copy)
+# Same condition as telegraf.service: no metrics consent, nothing to stage.
+ConditionPathExists=/mnt/data/.ga-consent-metrics
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ga-telegraf-share-stage

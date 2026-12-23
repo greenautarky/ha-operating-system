@@ -272,7 +272,9 @@ jobs:
         # memory cap, running-slot detection, dispatch to the target's own hook,
         # the generator's refusals, the static armv7 decoder under qemu-user
         # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
-        # it is missing), a page cache that cannot be dropped, and seven mutants of the live hook that must each turn
+        # it is missing), the static aarch64 decoder of the DSGW-210 the same way
+        # (build-xdelta3.sh aarch64; GA_OTD_REQUIRE_AARCH64), the decoder
+        # architecture pinned per board (OTD-18), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and sixteen mutants of the live hook that must each turn
         # the named case red. The installer side (delta first, full fallback)
         # is OTAR-D01..D15 in ota_resume above.
         timeout-minutes: 20
@@ -285,9 +287,24 @@ jobs:
           if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
             sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
           fi
+          if ! command -v qemu-aarch64-static >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-aarch64)" /usr/local/bin/qemu-aarch64-static
+          fi
           command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
+          command -v qemu-aarch64-static || { echo "::error::no aarch64 qemu emulator after install"; exit 1; }
           scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
-          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 bash tests/ga_tests/ota_delta/test.sh
+          scripts/ota-delta/build-xdelta3.sh aarch64 "$RUNNER_TEMP/xdelta3-aarch64"
+          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 \
+            GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
+            bash tests/ga_tests/ota_delta/test.sh
+
+      - name: oci_delta_pin - pinned static ga-oci-delta-apply decoder (WP6 container delta)
+        # Pin machinery only (no docker, no network): the pin file, the patch
+        # sha256 checks of the build script, --verify, the unknown-arch refusal,
+        # and a mutant of the live script that must turn the verify case red.
+        # The build itself is proven by the job oci-delta-build below.
+        timeout-minutes: 5
+        run: bash tests/ga_tests/oci_delta_pin/test.sh
 
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
@@ -419,6 +436,16 @@ jobs:
       - name: idle_perf IDLE-10b judged on the share of time above 5 % over >= 3 health-tick periods (real K31 series)
         run: sh tests/ga_tests/lib/time_share_selftest.sh
 
+      - name: rc2 device checks that were red on a correct device (JTD-10, PSD-01, CFG-40, FW-61, OWN-08, EWD-05) still flag their real defect
+        # Each check gets the input of the correct K31 (must pass) and the defect it exists for (must flag):
+        # LogLevelMax not notice, ramoops line missing/wrong window, env-builder glob or foreign data dir,
+        # a drop/reject/jump/dnat/policy-drop in the mesh audit table, a real activation of the dongle
+        # connection, an alternative uplink that is dead on every try. The live unit/script files are read.
+        run: sh tests/ga_tests/lib/rc2_checks_selftest.sh
+
+      - name: OTA identity suite against the live installer (OTAID-06 with the delta path on, mutants red)
+        run: sh tests/ga_tests/ota_identity_device/selftest.sh
+
       - name: CFG-32..34 judge the HTTP config Core RUNS, not the YAML it ignores
         # Core 2026.8 imports a YAML `http:` block once and then ignores it, so
         # the old YAML greps were green while Core refused every proxied request.
@@ -429,6 +456,11 @@ jobs:
         # by mutation: substring matching fails the look-alikes; judging the
         # stable slot regardless of what runs fails three cases.
         run: sh tests/ga_tests/config_verify/selftest.sh
+
+      - name: hardware suite selftest (HW-12 taint verdict, per-board HW-09/HW-10b decisions)
+        # The LIVE board_expect.sh / taint.sh functions on fixtures and fake /sys,/dev trees.
+        # Existed since HW-12 but was never wired into CI (found 2026-12-15).
+        run: sh tests/ga_tests/hardware/selftest.sh
 
       - name: DR no OS file hard-codes Supervisor's add-on data root; the resolver follows the running Supervisor
         # Supervisor 2026.10 renamed /mnt/data/supervisor/addons/ to apps/ and 15 OS
@@ -612,6 +644,12 @@ jobs:
         # live GOTC block of run_build_tests.sh over a stub `go`.
         run: bash tests/ga_tests/build/go_toolchain/selftest.sh
 
+      - name: every NEEDED library of every ELF in the rootfs exists (ELF-01; BOSv1.6.3-dev2 shipped ip/ss/tc needing a removed libtirpc)
+        # scripts/lib/needed-libs.sh against rootfs fixtures built from real host ELFs (complete closure,
+        # one library removed, a symlinked soname, a subdirectory, a stripped fixture, an empty rootfs, no
+        # readelf), and the LIVE ELF-01 block of run_build_tests.sh extracted from the runner.
+        run: bash tests/ga_tests/build/needed_libs/selftest.sh
+
       - name: SBOM carries a pkg:golang component per module embedded in every Go binary, and fails loudly on Go binaries with zero modules (Odoo #1272)
         # Buildroot's CycloneDX lists the Go packages, not the modules compiled
         # into them. Drives the LIVE scripts/go-sbom-merge.py and
@@ -629,6 +667,11 @@ jobs:
         # file:// module universe: complete pins green, missing transitive pin red
         # (named), tampered download refused, three mutants of the hook caught.
         run: bash tests/ga_tests/build/go_toolchain/hook_selftest.sh
+
+      # Go module floors name each module once; an override file may only raise a floor
+      # (Thomas 2026-12-16; NetBird had otel twice). Live files, 4 mutants.
+      - name: Go module floors - no duplicate module, overrides only raise
+        run: bash tests/gates/go_modfloor_dupes/selftest.sh
 
       - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.26.9 (Odoo #1231) and carry the vendored-module floors hook
         # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9; the buildroot
@@ -682,21 +725,27 @@ jobs:
         # the load-budget measurement, which needs exactly that combination.
         run: bash tests/e2e/test_runner_argv.sh
 
+      - name: the e2e secrets runner resolves the Core port over the certificate ssh options
+        # run-with-device-secrets.sh --device-ip looked the port up with a static key line and failed
+        # closed on a device that has only a short-lived certificate (first onboarding gate run).
+        run: bash tests/e2e/test_secrets_ssh_args.sh
+
       - name: the e2e judgements, against their must-flag / must-not-flag fixtures
         # The device specs (resident-surface, heating-cards) keep their verdicts
         # in helpers/*.ts so these gate specs can prove them red and green with
         # no device. resident-surface-gate said "on every PR" and nothing ran it;
         # it went stale the day bundle 1.23.0 shipped two new cards. No browser
-        # is needed: none of these specs opens a page.
+        # is installed here: the cases titled "real browser" run in the job e2e-browser below.
         working-directory: tests/e2e
         run: |
           rm -f node_modules   # tracked symlink to a local checkout; npm ci owns this path in CI
           npm ci --no-audit --no-fund
-          npx playwright test --project=desktop --reporter=line \
+          npx playwright test --project=desktop --reporter=line --grep-invert 'real browser' \
             tests/heating-cards-gate.spec.ts \
             tests/resident-surface-gate.spec.ts \
             tests/destructive-fixture-gate.spec.ts \
-            tests/reset-walk-gate.spec.ts
+            tests/reset-walk-gate.spec.ts \
+            tests/onboarding-walk-gate.spec.ts
 
       - name: ga-telemetry-gate + consent-apply (consent markers and shippers)
         # Fixture-driven: the gate against v1/v2/stale stores, and the apply
@@ -810,6 +859,36 @@ jobs:
         # Red on the tree before this change: 29 of 40.
         run: bash tests/gates/root_env_trust/selftest.sh
 
+      - name: root scripts read add-on-writable files only through ga-share-read
+        # tests/gates/share_read: the live /usr/libexec/ga-share-read driven under dash and busybox ash
+        # (FIFO, symlink, oversize, directory refused with distinct exit codes and no hang; a regular file
+        # comes back unchanged), the migrated ga-telemetry-gate / ga-enroll / ga-telegraf-env /
+        # ga-fluent-bit-env / ga-stage-vendored-components run on such inputs, and lint.py over the live
+        # overlay trees (must-flag + must-pass fixtures; 0 files inspected fails).
+        # Red on the tree before this change: 39 of 64.
+        run: bash tests/gates/share_read/selftest.sh
+
+      - name: telegraf reads add-on metric files from a root-only staging copy
+        # tests/gates/telegraf_share_stage: telegraf.conf/unit/mk statics (staging path, ExecStartPre,
+        # MemoryMax, timer enabled) and the live ga-telegraf-share-stage driven under dash and busybox ash:
+        # symlink, symlinked source dir, FIFO, oversize file, directory, odd name, file-count cap must not
+        # arrive; a normal .influx file must. Red on the tree before this change: 7 of 8 (script absent).
+        run: bash tests/gates/telegraf_share_stage/selftest.sh
+
+      - name: firewall refuses the mesh address range outside the mesh interfaces
+        # tests/gates/fw_mesh_egress: the live ga-firewall-gate in a network namespace with dummy
+        # interfaces; real UDP/TCP sends. Range via eth0/wwan0 refused (and counted), via wt0/tailscale0/lo
+        # and every unrelated destination passes, input/forward chains unchanged. Red before: 6 of 18.
+        timeout-minutes: 5
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/gates/fw_mesh_egress/selftest.sh
+
+      - name: stopping the firewall unit does not delete the table
+        # tests/gates/fw_stop_keeps_table: ga-firewall.service is ordered after docker, so a stop action that
+        # deletes the table removes the firewall while containers still run. Red before: 3 of 7.
+        run: bash tests/gates/fw_stop_keeps_table/selftest.sh
+
       - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
         # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
         # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in
@@ -888,6 +967,15 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: uplink ladder scenario matrix (real ladder, 6 h of simulated ticks per scenario, invariants I0-I9, mutants)
+        # Drives the REAL ga-uplink-ladder (only nmcli/ip/probe/mmcli/logger/clock are stubs) through a stateful
+        # world: iHost (Wi-Fi + dongle) and DSGW (Ethernet + built-in modem), every rung in full / limited 3/3 /
+        # limited 1/3 / dead / no carrier / no DHCP, with heals, deaths, flaps and reboots. Invariants I0-I9
+        # (tests/ga_tests/uplink_ladder/matrix/matrix.py), the healthy-device log/nmcli golden of release/1.6.2 (I3),
+        # and 12 mutants of the ladder that must each turn their own invariant red. Findings the current ladder is known to
+        # have are in matrix/known-findings.txt: green while exactly those, red on a new one or a fixed one (STALE).
+        # `sh tests/ga_tests/uplink_ladder/matrix.sh --full` runs the whole matrix (~200 scenarios).
+        run: sh tests/ga_tests/uplink_ladder/matrix.sh
       - name: Ethernet withdrawal guard + request bridge (Odoo #2226)
         # The resident may switch Ethernet off again; the REAL ga-manage-ethernet and
         # ga-ethernet-request run against stubs of nmcli / ip / the path probe only.
@@ -907,6 +995,11 @@ jobs:
         # Drives the real ga-lora-gate (DSGW overlay) against a stub sysfs GPIO tree
         # and stub spi-tools (Odoo #2183 c).
         run: sh tests/ga_tests/lora_gate/test.sh
+
+      - name: DSGW-210 Bluetooth gate (default OFF, consent powers the EFR32 NCP)
+        # Drives the real ga-bluetooth-gate (DSGW overlay) against a stub sysfs GPIO tree
+        # and a stub BGAPI probe; checks the boot GPIO setup holds BT off (GDPR).
+        run: sh tests/ga_tests/dsgw_bluetooth_gate/test.sh
 
       - name: rtw88 single blob (DSGW-210 ships exactly rtw8821c_fw.bin)
         # Drives the real post-build hook against a fake TARGET_DIR (Odoo #2186).
@@ -958,6 +1051,26 @@ jobs:
       # key code systemd-logind does not act on. 7 cases on the live device tree, 5 mutants.
       - name: DSGW-210 power button - readable, never powers the device off
         run: bash tests/gates/dsgw_power_button/selftest.sh
+
+      # Every board image greets as KiBu (hostname + /etc/issue). The DSGW-210 kept the
+      # upstream HAOS defaults unnoticed (2026-12-14); pinned values, live defconfigs, 4 mutants.
+      - name: Board branding - every defconfig is KiBu (hostname + console greeting)
+        run: bash tests/gates/board_branding/selftest.sh
+
+      # The DSGW-210 runtime watchdog is 30 s like the iHost (it ran the common 300 s
+      # while a comment said "same as the iHost"); drop-ins merged like systemd, 6 mutants.
+      - name: DSGW-210 runtime watchdog - 30 s, valid pre-timeout
+        run: bash tests/gates/dsgw_watchdog/selftest.sh
+
+      # /dev/zigbee and /dev/bluetooth match the stable ID_PATH, never the USB bus number
+      # (the internal hub is 3-1 or 4-1 depending on the boot, Odoo #2189); 5 mutants.
+      - name: DSGW-210 radio udev names - independent of the USB bus number
+        run: bash tests/gates/dsgw_radio_udev/selftest.sh
+
+      # Every iHost rootfs-overlay file has a DSGW counterpart or a reviewed row saying
+      # why not (ihost_only.tsv); a new iHost-only file fails until someone decides.
+      - name: Board overlay parity - no iHost-only file without a decision for the DSGW
+        run: bash tests/gates/board_overlay_parity/selftest.sh
 
       # The image's jq is built WITHOUT oniguruma, so every regex builtin (test, match,
       # capture, scan, splits, sub, gsub, split/2) exits 5 on the device (BOSv1.6.0-rc7 gate,
@@ -1124,6 +1237,40 @@ jobs:
       - name: handover meta-tests (mutants must go red, SKIP is never PASS, injector self-test, device half refusal)
         run: sh tests/ga_tests/uplink_handover/selftest.sh
 
+  # The onboarding gate's "is the dashboard really rendered" judgement, against fixture pages in a
+  # real Chromium (no device). Own job: it needs a browser download and a runner image that the
+  # pinned Playwright supports (ubuntu-latest has moved past it).
+  e2e-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Playwright from the lockfile, with Chromium
+        working-directory: tests/e2e
+        run: |
+          rm -f node_modules   # tracked symlink to a local checkout; npm ci owns this path in CI
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: rendered dashboard vs loading splash (must-flag / must-not-flag pages)
+        # A skipped or empty run is a failure: the job counts what really ran.
+        working-directory: tests/e2e
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: browser-gate.json
+        run: |
+          npx playwright test --project=desktop --reporter=line,json --grep 'real browser' \
+            tests/onboarding-walk-gate.spec.ts
+          jq -e '.stats | .expected >= 10 and .skipped == 0 and .unexpected == 0 and .flaky == 0' browser-gate.json
+          jq -r '.stats | "browser fixtures: passed=\(.expected) skipped=\(.skipped) failed=\(.unexpected)"' browser-gate.json
+
+      - name: the onboarding gate runner - PASS only on a real pass (green, broken spec, skip, no restore proof)
+        # tests/e2e/run-onboarding-gate.sh writes the `onboarding=PASS ... sha256=` release evidence.
+        # Driven through real Playwright against fixture projects: a broken spec, a skipped walk and a
+        # passing walk without restore proof must all come out FAIL, and a selftest line can never
+        # carry the real key. Two fixtures open a page (splash, dashboard), so it needs the browser of this job.
+        run: bash tests/e2e/test_onboarding_runner.sh
+
   # Prove the GATES can go red AND green — the thing review cannot see.
   #
   # A guard that cannot fail is indistinguishable from a guard that works, and
@@ -1150,6 +1297,12 @@ jobs:
         run: git submodule update --init --depth 1 haos
       - name: Gate self-tests (each pattern fires on known-bad, stays quiet on known-good)
         run: ./tests/gates/run_gate_selftests.sh
+      - name: No grep -q pipelines under pipefail (red demonstrations + lint fixtures + live scan)
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet "PyYAML==6.0.2"
+          bash tests/gates/grep_q_pipefail/selftest.sh
+      - name: Could not look is never "no hit" (make-delta-bundle, SSH certificate plane verify + dry run)
+        run: bash tests/gates/could_not_look/selftest.sh
 
       # The build container's reproducibility gate (Odoo #1288): digest-pinned
       # base, exact apt snapshot, docker debs by version + SHA-256. Red against
@@ -1675,15 +1828,15 @@ jobs:
       # scripts/check-xz-floor.sh evaluates the EFFECTIVE version with make
       # against a pinned minimum. The self-test drives the live gate over fixture
       # trees and, mandatory here, the real pinned submodule.
-      - name: xz floor (host-xz and xz at >= 5.8.4)
+      - name: xz floor (host-xz and xz at >= 5.8.5)
         run: |
           set -eu
           git submodule update --init --depth 1 haos
           git -C haos submodule update --init --depth 1 buildroot
           XZ_FLOOR_REQUIRE_LIVE=1 ./tests/gates/xz_floor/selftest.sh
-      # runc 1.4.3 (buildroot pin) is below 1.4.4; runc-floor/ carries HAOS's six device
+      # runc 1.4.3 (buildroot pin) is below 1.4.5; runc-floor/ carries HAOS's six device
       # patches with one hunk rebased. Effective version via make, upstream patches pinned.
-      - name: runc floor (>= 1.4.4, HAOS device patches intact)
+      - name: runc floor (>= 1.4.5, HAOS device patches intact)
         run: |
           set -eu
           git submodule update --init --depth 1 haos
@@ -1715,6 +1868,7 @@ jobs:
           set -eu
           git submodule update --init --depth 1 haos
           ./tests/gates/haos_patch_mirror/selftest.sh
+          ./scripts/ihost/check-haos-patch-mirror.sh
 
       # The DSGW-210 board lists buildroot-dsgw210/patches-haos/ as its global
       # patch dir: a symlink per HAOS package patch dir, with docker-engine
@@ -1754,3 +1908,74 @@ jobs:
       # the build does. Red-proven: the sed-on-meta release.sh fails it.
       - name: release.sh bumps the GA suffix in the meta patch (sandbox, read back like the build)
         run: ./tests/gates/release_suffix/selftest.sh
+
+  # The pinned container-delta decoder is BUILT here, for real (WP6): all three
+  # architectures with the real build script, twice each, then --verify against
+  # the pin file. A pin mismatch is red, so pin rot (a moved image digest, a changed
+  # dependency, a different toolchain output) becomes visible. On amd64 the built
+  # wrapper is also run: no arguments as root -> usage, exit 2; as the runner user ->
+  # refusal, exit 1; and a build of a MUTANT main.go (root check inverted) must fail
+  # the build script's own smoke run. Runs on every change, like the other jobs here
+  # (no paths filter, see the note at the top); about 5 minutes, in parallel.
+  oci-delta-build:
+    name: oci-delta-build (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, aarch64, armv7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build twice with the real script and verify against the pin
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          export TMPDIR="$RUNNER_TEMP"
+          for n in 1 2; do
+            scripts/container-delta/build-ga-oci-delta-apply.sh "$ARCH" "$RUNNER_TEMP/gcd.$n"
+            scripts/container-delta/build-ga-oci-delta-apply.sh --verify "$ARCH" "$RUNNER_TEMP/gcd.$n"
+          done
+          cmp "$RUNNER_TEMP/gcd.1" "$RUNNER_TEMP/gcd.2"
+
+      - name: amd64 - the wrapper as root prints usage (exit 2), as a normal user refuses (exit 1)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          rc=0; out="$(sudo "$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "root: rc=$rc $out"
+          # `A && B` as a non-last command does not stop `bash -e` when A fails: every check is an explicit if/exit.
+          if ! { [ "$rc" -eq 2 ] && echo "$out" | grep -q '^usage: ga-oci-delta-apply'; }; then echo "::error::root without args: want rc 2 + usage"; exit 1; fi
+          rc=0; out="$("$RUNNER_TEMP/gcd.1" 2>&1)" || rc=$?
+          echo "user: rc=$rc $out"
+          if ! { [ "$rc" -eq 1 ] && echo "$out" | grep -q 'refusing to run as a non-root user'; }; then echo "::error::non-root: want rc 1 + refusal"; exit 1; fi
+
+      - name: amd64 - a garbage delta as root fails (exit 1, result error, no partial output left)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          d="$RUNNER_TEMP/garbage"; rm -rf "$d"; mkdir -p "$d/tmp" "$d/src"
+          head -c 65536 /dev/urandom > "$d/bad.delta"
+          rc=0; out="$(sudo "$RUNNER_TEMP/gcd.1" "$d/bad.delta" "$d/out.oci" "$d/tmp" "$d/src" 2>&1)" || rc=$?
+          echo "rc=$rc"; echo "$out" | tail -3
+          if [ "$rc" -ne 1 ]; then echo "::error::garbage delta: want rc 1, got $rc"; exit 1; fi
+          if ! echo "$out" | grep -q '^apply took [0-9]* s, result: error: '; then echo "::error::garbage delta: no 'result: error:' line"; exit 1; fi
+          if echo "$out" | grep -q 'result: ok'; then echo "::error::garbage delta reported ok"; exit 1; fi
+          if [ -e "$d/out.oci" ]; then echo "::error::garbage delta left a partial out.oci"; exit 1; fi
+
+      - name: amd64 - a mutant main.go (root check inverted) must fail the build script's smoke run
+        if: matrix.arch == 'amd64'
+        run: |
+          set -u
+          export TMPDIR="$RUNNER_TEMP"
+          rm -rf "$RUNNER_TEMP/mut"; cp -r scripts/container-delta "$RUNNER_TEMP/mut"
+          sed -i 's/os.Geteuid() != 0/os.Geteuid() == 0/' "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"
+          if cmp -s scripts/container-delta/ga-oci-delta-apply/main.go "$RUNNER_TEMP/mut/ga-oci-delta-apply/main.go"; then
+            echo "::error::the mutation did not change main.go"; exit 1
+          fi
+          rc=0; out="$("$RUNNER_TEMP/mut/build-ga-oci-delta-apply.sh" amd64 "$RUNNER_TEMP/gcd.mut" 2>&1)" || rc=$?
+          echo "$out" | tail -3
+          if ! { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'smoke test failed: as root with no arguments'; }; then echo "::error::the inverted-root mutant was not caught by the smoke run"; exit 1; fi
+          if [ -e "$RUNNER_TEMP/gcd.mut" ]; then echo "::error::the mutant produced an output file"; exit 1; fi

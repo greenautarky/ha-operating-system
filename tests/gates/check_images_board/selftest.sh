@@ -131,6 +131,26 @@ env GA_BOARD=dsgw210 PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$ROOT" b
 { [ "$RC" != 0 ] && grep -q "cannot derive its channel file" "$W/out"; } && ok "dsgw210, channel file not derivable: error naming the cause" || bad "dsgw210 without haos: rc=$RC"
 rm -f "$W/bin/curl"
 
+# ---- board channel directory (Odoo #2176 B1b): a DSGW on stable checks line/1.6/dsgw210/stable.json ------
+# The LIVE script against a REPO_ROOT whose DSGW defconfig selects stable; the URL it derives is printed in
+# the "Board:" line and fetched through curl (stubbed: records the URL, then fails - only the URL is judged).
+RR="$W/rr-dsgw-stable"; mkdir -p "$RR/$(dirname "$(ga_board_var DEFCONFIG dsgw210)")" "$RR/$(dirname "$(ga_board_var ADDON_PINS dsgw210)")"
+sed 's/^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y/BR2_PACKAGE_HASSIO_CHANNEL_STABLE=y/' "$ROOT/$(ga_board_var DEFCONFIG dsgw210)" > "$RR/$(ga_board_var DEFCONFIG dsgw210)"
+cp "$ROOT/$(ga_board_var ADDON_PINS dsgw210)" "$RR/$(ga_board_var ADDON_PINS dsgw210)"; cp "$ROOT/version.yaml" "$RR/"
+env GA_BOARD=dsgw210 PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$RR" bash "$ROOT/scripts/check-images.sh" > "$W/out" 2>&1; RC=$?
+grep -qE '^Board: dsgw210 .*channel file: https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1\.6/dsgw210/stable\.json$' "$W/out" \
+  && ok "dsgw210 on stable: the channel file is line/1.6/dsgw210/stable.json (rc=$RC)" || { bad "dsgw210 on stable: wrong channel file: $(grep -m1 '^Board:' "$W/out")"; tail -n 3 "$W/out" | sed 's/^/          /'; }
+
+# ... and a copy of the script whose tree has NO board-channel-dir.sh refuses for the DSGW (exit 1, the cause named)
+# instead of silently reading the iHost files; the iHost is not affected by the missing rule.
+mkdir -p "$W/norule/scripts/lib"; cp "$ROOT/scripts/check-images.sh" "$W/norule/scripts/"; cp "$ROOT/scripts/lib/"*.sh "$W/norule/scripts/lib/"
+printf '#!/bin/sh\nprintf "%%s\\n" "HASSIO_VERSION_URL ?= \\"https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1.6/\\""\n' > "$W/norule/scripts/apply-haos-patches.sh"; chmod +x "$W/norule/scripts/apply-haos-patches.sh"
+env GA_BOARD=dsgw210 PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$RR" bash "$W/norule/scripts/check-images.sh" > "$W/out" 2>&1; RC=$?
+{ [ "$RC" = 1 ] && grep -q "board-channel-dir.sh missing" "$W/out"; } && ok "dsgw210 without board-channel-dir.sh: refused (exit 1, cause named)" || { bad "dsgw210 without the rule: rc=$RC"; tail -n 3 "$W/out" | sed 's/^/          /'; }
+env PATH="$W/bin:$PATH" STUB_LOG="$W/asked" REPO_ROOT="$ROOT" bash "$W/norule/scripts/check-images.sh" > "$W/out" 2>&1
+grep -qE '^Board: ihost .*channel file: https://raw.githubusercontent.com/greenautarky/haos-version/main/line/1\.6/stable\.json$' "$W/out" \
+  && ok "ihost without board-channel-dir.sh: unchanged channel file line/1.6/stable.json" || bad "ihost without the rule: $(grep -m1 '^Board:' "$W/out")"
+
 # ---- red proof: the pre-change script (iHost pin file + armv7 whatever the board) --------------------
 mkdir -p "$W/old/lib"; cp "$ROOT/scripts/lib/tree-paths.sh" "$W/old/lib/"
 cp "$ROOT/scripts/check-images.sh" "$W/old/check-images.sh"

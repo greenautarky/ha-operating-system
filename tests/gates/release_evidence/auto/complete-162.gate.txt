@@ -7,7 +7,7 @@ k31_reflash_verdict=PASS
 k31_reflash_at=2026-11-17T12:35:28+01:00
 k31_reflash_run_log=cve-work/k31-reflash/20261117-113910/run.log
 k31_reflash_last_step=11
-onboarding=PASS 2026-11-17 ~12:45 testbewohner1116
+onboarding=PASS 2026-12-04 ONBW-01..07 browser walk (passed=1 skipped=0 failed=0) restore=verified run=fixture sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297
 ui_hand_test_thomas=SIGNED 2026-11-17 by Thomas
 signoff_ahmad=SIGNED 2026-11-17 by Ahmad
 signoff_ramin=SIGNED 2026-11-17 by Ramin
@@ -17,3 +17,4 @@ vccio5_ota_keeps_1v8=PASS 2026-11-17 OTA from BOSv1.6.0 at 1v8, after reboot ga.
 auto_gate=PASS 2026-12-04 run=https://example.invalid/actions/runs/1 sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297 accepted_red=2 suites=640/0/93
 bundle_sha256=aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999
 soak_k7=PASS 2026-12-05 2026-12-04T22:00Z..2026-12-05T22:00Z samples=24/24 run=https://example.invalid/actions/runs/2 bundle_sha256=aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999
+resident_pin_reset_ui=PASS 2026-12-16 PRUI-01..05 browser run=fixture sha256=f4e21e3cde67d089a1612eab4d930e000d87afd8ba6132e992de9c49a59fe297

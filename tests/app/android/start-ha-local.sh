@@ -40,7 +40,7 @@ case "$CMD" in
 
   # ── start ────────────────────────────────────────────────────────────────
   start)
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER}$"; then
+    if grep <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)" -q "^${CONTAINER}$"; then
       echo "Already running: $CONTAINER (http://localhost:$HA_PORT)"
       echo "From emulator:   http://10.0.2.2:$HA_PORT"
       exit 0
@@ -59,7 +59,7 @@ case "$CMD" in
 
     # Detect if armv7 image needs QEMU
     PLATFORM_ARG=""
-    if echo "$HA_IMAGE" | grep -q "tinker-homeassistant"; then
+    if grep <<<"$HA_IMAGE" -q "tinker-homeassistant"; then
       PLATFORM_ARG="--platform linux/arm/v7"
       echo "  NOTE: armv7 image — running via QEMU (slow, needs qemu-user-static)"
       echo "  Install QEMU if not already: sudo apt install qemu-user-static binfmt-support"

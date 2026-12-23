@@ -114,6 +114,17 @@ define TELEGRAF_INSTALL_INIT_SYSTEMD
 	$(INSTALL) -D -m 0755 $(TELEGRAF_PKGDIR)/ga-telegraf-buffer-check \
 		$(TARGET_DIR)/usr/libexec/ga-telegraf-buffer-check
 
+	# Root-only staging of the add-on metric drop files (telegraf reads the copy)
+	$(INSTALL) -D -m 0755 $(TELEGRAF_PKGDIR)/ga-telegraf-share-stage \
+		$(TARGET_DIR)/usr/libexec/ga-telegraf-share-stage
+	$(INSTALL) -D -m 0644 $(TELEGRAF_PKGDIR)/ga-telegraf-stage.service \
+		$(TARGET_DIR)/etc/systemd/system/ga-telegraf-stage.service
+	$(INSTALL) -D -m 0644 $(TELEGRAF_PKGDIR)/ga-telegraf-stage.timer \
+		$(TARGET_DIR)/etc/systemd/system/ga-telegraf-stage.timer
+	mkdir -p $(TARGET_DIR)/etc/systemd/system/timers.target.wants
+	ln -sf ../ga-telegraf-stage.timer \
+		$(TARGET_DIR)/etc/systemd/system/timers.target.wants/ga-telegraf-stage.timer
+
 	# Install systemd service unit
 	$(INSTALL) -D -m 0644 $(TELEGRAF_PKGDIR)/telegraf.service \
 		$(TARGET_DIR)/etc/systemd/system/telegraf.service
