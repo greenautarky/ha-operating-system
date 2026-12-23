@@ -88,6 +88,19 @@ for d in "$UP"/*/; do
             || fail "$MIR/linux/$KV must hold exactly $LINUX_UP_PATCH as a regular file"
         cmp -s "$MIR/linux/$KV/$LINUX_UP_PATCH" "$UP/linux/$LINUX_UP_PATCH" \
             || fail "$MIR/linux/$KV/$LINUX_UP_PATCH is not byte-identical to HAOS's"
+        # Buildroot does not check a kernel tarball that has no hash entry and says nothing (measured
+        # 2026-12-23): a hash file of another kernel version is silently ignored. So the two flat hash files
+        # must carry a sha256 line for exactly the kernel of the defconfig.
+        PINS="$REPO/buildroot-ihost/board/sonoff/ihost/patches"
+        for hf in "$PINS/linux/linux.hash" "$PINS/linux-headers/linux-headers.hash"; do
+            [ -f "$hf" ] || fail "$hf is missing (the kernel tarball would be used unchecked)"
+            grep -qE "^sha256  [0-9a-f]{64}  linux-$KV\.tar\.xz\$" "$hf" \
+                || fail "$hf has no sha256 line for linux-$KV.tar.xz (the kernel tarball would be used unchecked)"
+            [ "$(grep -cE '^sha256  [0-9a-f]{64}  linux-[0-9.]+\.tar\.xz$' "$hf")" = 1 ] \
+                || fail "$hf must hold exactly one tarball line, the one of kernel $KV"
+        done
+        [ -z "$(find "$PINS/linux" "$PINS/linux-headers" -mindepth 1 -type d)" ] \
+            || fail "a <version>/ directory under $PINS/linux or linux-headers would hide the flat GA patches and hash files"
         continue
     fi
     [ -L "$MIR/$p" ] || fail "HAOS patch dir '$p' is not mirrored in $MIR"

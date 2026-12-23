@@ -35,6 +35,9 @@ mk() { # mk <name> : fixture repo $tmp/<name> mirroring the iHost layout
            "$r/haos/buildroot-external/patches/systemd" "$r/buildroot-ihost/patches-haos/docker-engine" "$r/buildroot-ihost/patches-haos/uboot"
   cp "$live" "$r/scripts/ihost/"
   echo "BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE=\"$KV\"" > "$r/buildroot-ihost/configs/ga_ihost_full_defconfig"
+  mkdir -p "$r/buildroot-ihost/board/sonoff/ihost/patches/linux" "$r/buildroot-ihost/board/sonoff/ihost/patches/linux-headers"
+  echo "sha256  $(printf '%064d' 1)  linux-$KV.tar.xz" > "$r/buildroot-ihost/board/sonoff/ihost/patches/linux/linux.hash"
+  echo "sha256  $(printf '%064d' 1)  linux-$KV.tar.xz" > "$r/buildroot-ihost/board/sonoff/ihost/patches/linux-headers/linux-headers.hash"
   cp "$up/linux/$LP" "$r/haos/buildroot-external/patches/linux/$LP"; cp "$up/linux/$LP" "$r/buildroot-ihost/patches-haos/linux/$KV/$LP"
   echo x > "$r/haos/buildroot-external/patches/linux/$LV"
   cp "$up/docker-engine/$DP" "$r/haos/buildroot-external/patches/docker-engine/"
@@ -75,5 +78,17 @@ mk lup;         echo changed >> "$tmp/lup/haos/buildroot-external/patches/linux/
 case_ "must-fail/haos-linux-0001-changed" 1 "changed upstream" lup
 mk llist;       echo z > "$tmp/llist/haos/buildroot-external/patches/linux/0003-new.patch"
 case_ "must-fail/haos-linux-listing-changed" 1 "HAOS patches/linux changed" llist
-[ "$n" -ge 13 ] || { echo "FAIL: only $n cases ran"; exit 1; }
+mk h1;   rm "$tmp/h1/buildroot-ihost/board/sonoff/ihost/patches/linux/linux.hash"
+case_ "must-fail/linux-hash-missing" 1 "linux.hash is missing" h1
+mk h2;   rm "$tmp/h2/buildroot-ihost/board/sonoff/ihost/patches/linux-headers/linux-headers.hash"
+case_ "must-fail/linux-headers-hash-missing" 1 "linux-headers.hash is missing" h2
+mk h3;   sed -i "s/linux-$KV/linux-6.12.115/" "$tmp/h3/buildroot-ihost/board/sonoff/ihost/patches/linux/linux.hash"
+case_ "must-fail/linux-hash-stale-version" 1 "no sha256 line for linux-$KV.tar.xz" h3
+mk h4;   sed -i "s/linux-$KV/linux-6.12.115/" "$tmp/h4/buildroot-ihost/board/sonoff/ihost/patches/linux-headers/linux-headers.hash"
+case_ "must-fail/linux-headers-hash-stale-version" 1 "no sha256 line for linux-$KV.tar.xz" h4
+mk h5;   echo "sha256  $(printf '%064d' 2)  linux-6.12.115.tar.xz" >> "$tmp/h5/buildroot-ihost/board/sonoff/ihost/patches/linux/linux.hash"
+case_ "must-fail/linux-hash-two-tarball-lines" 1 "exactly one tarball line" h5
+mk h6;   mkdir "$tmp/h6/buildroot-ihost/board/sonoff/ihost/patches/linux/$KV"
+case_ "must-fail/gA-patch-version-dir-would-hide-flat-files" 1 "would hide the flat GA patches" h6
+[ "$n" -ge 19 ] || { echo "FAIL: only $n cases ran"; exit 1; }
 echo "$n cases ran"; exit "$bad"
