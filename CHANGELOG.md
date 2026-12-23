@@ -12,6 +12,13 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): runc floor 1.4.4 -> 1.4.5 and containerd floor 2.3.7 -> 2.3.9
+
+- **Before:** the floors built runc 1.4.4 (GHSA-xvf6-j2xc-68w3 / CVE-2026-151720, high: the `tmpcopyup` mount option followed symlinks while copying the mountpoint; fixed in 1.4.5) and containerd 2.3.7 (CVE-2026-156993 high: checkpoint restore executed a host binary named in the checkpoint; CVE-2026-53490 low: SSRF/token reflection on image pulls; CVE-2026-156994 medium: unbounded goroutines on repetitive manifests; all fixed in 2.3.9).
+- **After:** `GA_RUNC_VERSION_FLOOR = 1.4.5` (`runc-floor.mk`, `runc-floor/runc.hash`) and `CONTAINERD:containerd:2.3.9` (`container-floor.mk`, `patches/containerd/containerd.hash`); gate pins, gate self-test fixtures and the lint step name follow.
+- **runc patches (HAOS 0001..0006):** unchanged. 1.4.4 -> 1.4.5 touches `rootfs_linux.go`, `standard_init_linux.go`, `go.mod`/vendor (drops `mrunalp/fileutils`) and none of the files the patches edit; all six apply to 1.4.5 with no offset and no fuzz. The module floors (x/net etc.) are still needed for both packages and the pre-/post-patch hooks run through.
+- **Behaviour:** runc `tmpcopyup` no longer follows paths, depth limit about 500 levels, FIFOs and sockets are copied. containerd 2.3.9 enforces a destination policy by default in the daemon transfer service, local CRI pulls and `ctr` (private/loopback registry destinations are refused); the Docker engine pulls with its own resolver through the containerd library, where screening is opt-in.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): Docker engine and CLI floor 29.9.3 -> 29.10.2 (Odoo #2204, GHSA-vfmq-r373-x89f)
 
 - **Before:** the container floor built docker-engine/docker-cli 29.9.3, inside GHSA-vfmq-r373-x89f (CVE-2026-135124, medium: a race in `docker cp` into a running container lets a process in that container make a read-only bind mount writable while the copy runs; fixed in 29.10.1).
