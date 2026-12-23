@@ -115,7 +115,7 @@ cp "$T/usr/share/ga-ssh/authorized_keys" "$R/usr/share/ga-ssh/authorized_keys"
 { cat "$OVL/usr/share/ga-ssh/authorized_keys"; cat "$W/keys/revoked.pub" "$W/keys/extra.pub"; } > "$R/root/.ssh/authorized_keys"
 chmod 0600 "$R/root/.ssh/authorized_keys"
 grep -qF "$(awk '{print $2}' "$W/keys/bg.pub")" "$R/root/.ssh/authorized_keys" && { echo "FATAL: the modelled overlay holds the break-glass key"; exit 1; }
-ssh-keygen -lf "$R/root/.ssh/authorized_keys" 2>/dev/null | grep -qF "$LEGACY_FP" || { echo "FATAL: the modelled overlay lacks the pre-cut fleet key"; exit 1; }
+grep <<<"$(ssh-keygen -lf "$R/root/.ssh/authorized_keys" 2>/dev/null)" -qF "$LEGACY_FP" || { echo "FATAL: the modelled overlay lacks the pre-cut fleet key"; exit 1; }
 echo "  overlay authorized_keys (pre-cut): $(grep -cE '^(ssh-|ecdsa-)' "$R/root/.ssh/authorized_keys") keys, pre-cut fleet key among them, no break-glass"
 printf '%s\0' "$ANCHOR" > "$W/dt-serial"
 GA_SSHD_KEYDIR="$R/etc/ssh/keys" GA_SSH_CA_PUB="$R/etc/ssh/ga_user_ca.pub" \
@@ -148,8 +148,8 @@ echo "── effective config (sshd -T) ──"
 # the default — see the runbook: repeated failures lock YOUR address out for a
 # while, which matters when you are about to try break-glass.
 PENALTY_OPT=()
-"$SSHD" -T -f "$R/etc/ssh/sshd_config" -o PidFile="$W/sshd.pid" -C "user=$ME,host=localhost,addr=127.0.0.1" 2>/dev/null \
-  | grep -q '^persourcepenalties ' && PENALTY_OPT=(-o PerSourcePenalties=no)
+_sshd_t=$("$SSHD" -T -f "$R/etc/ssh/sshd_config" -o PidFile="$W/sshd.pid" -C "user=$ME,host=localhost,addr=127.0.0.1" 2>/dev/null)
+grep -q '^persourcepenalties ' <<<"$_sshd_t" && PENALTY_OPT=(-o PerSourcePenalties=no)
 "$SSHD" -f "$R/etc/ssh/sshd_config" -o PidFile="$W/sshd.pid" -o ListenAddress=127.0.0.1 "${PENALTY_OPT[@]}" -E "$W/sshd.log"
 for _ in $(seq 50); do [[ -s "$W/sshd.pid" ]] && break; sleep 0.1; done
 [[ -s "$W/sshd.pid" ]] || { echo "FATAL: sshd did not start"; cat "$W/sshd.log"; exit 1; }
@@ -159,21 +159,28 @@ printf '[127.0.0.1]:%s %s\n' "$PORT" "$(awk '{print $1" "$2}' "$R/etc/ssh/keys/s
 printf '[127.0.0.1]:%s %s\n' "$PORT" "$(awk '{print $1" "$2}' "$W/keys/rogue.pub")" > "$W/known_hosts_wrong"
 
 touch "$W/client.log"
-try() {  # <key> [cert] [known_hosts] -> 0 on login
+try() {  # <key> [cert] [known_hosts] -> 0 login, 1 no login, 2 could not connect at all
   local extra=(); [[ -n "${2:-}" ]] && extra+=(-o "CertificateFile=$2")
-  ssh -F /dev/null -p "$PORT" -i "$1" "${extra[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
+  local out
+  out=$(ssh -F /dev/null -p "$PORT" -i "$1" "${extra[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
       -o BatchMode=yes -o ConnectTimeout=5 -o PasswordAuthentication=no \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${3:-$W/known_hosts}" -o LogLevel=ERROR \
-      "$ME@127.0.0.1" 'echo LOGIN-OK' 2>>"$W/client.log" | grep -q LOGIN-OK
+      "$ME@127.0.0.1" 'echo LOGIN-OK' 2>>"$W/client.log")
+  grep -q LOGIN-OK <<<"$out" && return 0
+  # could not look: the client never reached an sshd (refused port, timeout, no route)
+  grep -qE 'Connection refused|Connection timed out|No route to host|Could not resolve' <<<"$(tail -n 3 "$W/client.log")" && return 2
+  return 1
 }
 # A refusal counts only for the RIGHT reason: <why> must show up in what sshd
 # (or, for host verification, the client) logged for THIS attempt.
 expect() {  # <accept|refuse> <why-regex|-> <desc> <try-args...>
   local want="$1" why="$2" desc="$3"; shift 3; ran=$((ran+1))
   local s0 c0; s0=$(wc -l < "$W/sshd.log"); c0=$(wc -l < "$W/client.log" 2>/dev/null || echo 0)
-  if try "$@"; then
+  try "$@"; local rc=$?
+  if (( rc == 0 )); then
     [[ "$want" == accept ]] && ok "ACCEPTED  $desc" || bad "ACCEPTED but should be refused — $desc"; return
   fi
+  if (( rc == 2 )); then bad "could not connect to the test sshd — cannot tell ($desc)"; return; fi
   if [[ "$want" == accept ]]; then bad "REFUSED but should be accepted — $desc"; return; fi
   # sshd's per-connection process may log after the client has already gone.
   local i
@@ -214,7 +221,7 @@ ran=$((ran+1)); akf_first="$(sed -nE 's/^authorizedkeysfile ([^ ]+).*/\1/p' <<< 
 ran=$((ran+1)); grep -qx "revokedkeys $R/etc/ssh/ga_revoked_keys" <<< "$EFF" \
   && ok "sshd -T: RevokedKeys is the baked /etc/ssh/ga_revoked_keys" \
   || bad "sshd -T: RevokedKeys is '$(sed -n 's/^revokedkeys //p' <<< "$EFF" | sed "s#$W#<tmp>#g")', want /etc/ssh/ga_revoked_keys"
-ran=$((ran+1)); ssh-keygen -lf "$T/etc/ssh/ga_revoked_keys" 2>/dev/null | grep -qF "$LEGACY_FP" \
+ran=$((ran+1)); grep <<<"$(ssh-keygen -lf "$T/etc/ssh/ga_revoked_keys" 2>/dev/null)" -qF "$LEGACY_FP" \
   && ok "baked revocation list holds the pre-cut fleet key ($LEGACY_FP)" \
   || bad "baked revocation list does not hold the pre-cut fleet key"
 # sshd starts on the file it reads: the unit drop-in's condition and the first
@@ -243,7 +250,7 @@ sign "$W/keys/ca_b" c_anchor --anchor "$ANCHOR" --no-label "$LABEL"
 sign "$W/keys/ca_a" c_both --anchor "$ANCHOR" "$LABEL"
 sign "$W/keys/ca_a" c_other "$OTHER"
 DUS="KIB-DUS-12345678"; sign "$W/keys/ca_a" c_dus --anchor "$ANCHOR" "$DUS"   # DSGW-210 label must sign
-ran=$((ran+1)); if ssh-keygen -L -f "$W/c_dus-cert.pub" 2>/dev/null | grep -qx "[[:space:]]*$DUS"; then ok "sign script signs a KIB-DUS label ($DUS)"; else bad "sign script did not sign for $DUS"; fi
+ran=$((ran+1)); if grep <<<"$(ssh-keygen -L -f "$W/c_dus-cert.pub" 2>/dev/null)" -qx "[[:space:]]*$DUS"; then ok "sign script signs a KIB-DUS label ($DUS)"; else bad "sign script did not sign for $DUS"; fi
 raw  "$W/keys/rogue" c_rogue "$LABEL" "+1h"
 raw  "$W/keys/ca_a" c_expired "$LABEL" "-2h:-1h"
 raw  "$W/keys/ca_a" c_kibu "kibu" "+1h"

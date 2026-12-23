@@ -207,7 +207,7 @@ if [ -z "$ref_api" ]; then
 else
     while IFS= read -r ref; do
         [ -n "$ref" ] || continue
-        if ! printf '%s\n' "$served_api" | grep -qxF "$ref"; then
+        if ! grep <<<"$served_api" -qxF "$ref"; then
             _fail "VSB-1: shipped assets call '${ref}/…' but the component registers no such route (it serves: $(printf '%s' "$served_api" | tr '\n' ' '))"
             printf '        referenced by:\n'
             grep -rlaE "${ref}" "${ASSET_INCLUDES[@]}" "$COMPONENT_DIR" 2>/dev/null \

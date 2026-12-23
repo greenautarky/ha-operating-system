@@ -5,7 +5,10 @@
 #   docker-engine / docker-cli 29.10.2  https://github.com/moby/moby/releases/tag/docker-v29.10.2
 #     (29.9.3: CVE-2026-115538, -115539, -116587, -116591, Odoo #1270; 29.10.1: CVE-2026-135124
 #     GHSA-vfmq-r373-x89f docker cp race on read-only bind mounts, CVE-2026-135844, Odoo #2204)
-#   containerd 2.3.7                    https://github.com/containerd/containerd/releases/tag/v2.3.7
+#   containerd 2.3.9                    https://github.com/containerd/containerd/releases/tag/v2.3.9
+#     (2.3.9, 2026-12-22: CVE-2026-53490 SSRF/token reflection on image pulls, CVE-2026-156993
+#     checkpoint restore executed a host binary named in the checkpoint, CVE-2026-156994 unbounded
+#     goroutines on repetitive manifests; 2.3.7 was the earlier floor)
 # expat (not a Go package, same mechanism): the buildroot submodule pins 2.9.0, inside
 # four published advisories fixed in 2.10.0 (CVE-2026-113351, -115506, -117610, -118370;
 # https://blog.hartwork.org/posts/expat-2-10-0-released/). 2.10.0 keeps SONAME libexpat.so.1
@@ -36,7 +39,7 @@
 GA_CONTAINER_FLOORS = \
 	DOCKER_ENGINE:docker-engine:29.10.2 \
 	DOCKER_CLI:docker-cli:29.10.2 \
-	CONTAINERD:containerd:2.3.7 \
+	CONTAINERD:containerd:2.3.9 \
 	EXPAT:expat:2.10.0
 
 define GA_CONTAINER_FLOOR

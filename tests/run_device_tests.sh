@@ -333,7 +333,7 @@ run_ssh() {
         echo "ERROR: Cannot connect to $SSH_TARGET — is the device up?"
         exit 1
     }
-    if ! echo "$device_check" | grep -qi "GA_BUILD\|GA_ENV\|haos\|hassos"; then
+    if ! grep <<<"$device_check" -qi "GA_BUILD\|GA_ENV\|haos\|hassos"; then
         echo "ERROR: Target $SSH_TARGET does not look like a GA OS device."
         echo "       /etc/os-release does not contain GA_BUILD*, GA_ENV, or haos."
         echo "       Aborting to prevent running tests on the wrong machine."
@@ -394,7 +394,7 @@ run_ssh() {
     ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $REMOTE_DIR" 2>/dev/null || true
 
     # Run host-side destructive tests (opt-in only — must be explicitly requested)
-    if echo "$SUITES" | grep -qw "crash_panic"; then
+    if grep <<<"$SUITES" -qw "crash_panic"; then
         run_crash_panic_test || { [[ "$run_rc" -eq 0 ]] && run_rc=1; }
     fi
 
@@ -404,7 +404,7 @@ run_ssh() {
     local drill_rc=0
     for _mode in unclean clean; do
         _suite="${_mode}_reset"; [ "$_mode" = clean ] && _suite="clean_reboot"
-        if echo "$SUITES" | grep -qw "$_suite"; then
+        if grep <<<"$SUITES" -qw "$_suite"; then
             local _key=()
             [[ -n "$SSH_KEY" ]] && _key=(--key "$SSH_KEY")
             "$SCRIPT_DIR/host_drills/reset_drill.sh" --ssh "$SSH_TARGET" --port "$SSH_PORT" \
@@ -475,7 +475,7 @@ run_crash_panic_test() {
     # shellcheck disable=SC2086
     local journal_out
     journal_out=$(ssh $SSH_OPTS "$SSH_TARGET" "journalctl -u ga-boot-check -b 0 --no-pager -q 2>/dev/null" 2>/dev/null) || journal_out=""
-    if echo "$journal_out" | grep -q "UNCLEAN SHUTDOWN DETECTED"; then
+    if grep <<<"$journal_out" -q "UNCLEAN SHUTDOWN DETECTED"; then
         printf "\033[0;32m  PASS\033[0m  CRASH-04a: Kernel panic detected as unclean shutdown\n"
         pass=$((pass + 1))
     else
@@ -516,7 +516,7 @@ run_crash_panic_test() {
                "CRASH-04f|STATE=archived|status file says archived" \
                "CRASH-04g|WARN=1|journal carries the warning line (<4>) for the fleet log"; do
         local cid="${chk%%|*}" rest="${chk#*|}"; local pat="${rest%%|*}" desc="${rest#*|}"
-        if echo "$ps_out" | grep -q "^${pat}"; then
+        if grep <<<"$ps_out" -q "^${pat}"; then
             printf "\033[0;32m  PASS\033[0m  %s: %s\n" "$cid" "$desc"; pass=$((pass + 1))
         else
             printf "\033[0;31m  FAIL\033[0m  %s: %s\n" "$cid" "$desc"; echo "        got: $(echo "$ps_out" | tr '\n' ' ')"; fail=$((fail + 1))
@@ -559,7 +559,7 @@ run_serial() {
     local output
     output=$("$SERIAL_TMUX" capture "$port" 10)
 
-    if echo "$output" | grep -q "NET_OK"; then
+    if grep <<<"$output" -q "NET_OK"; then
         echo "Device has network - attempting script transfer via wget..."
         # Try to get scripts from the local machine via python HTTP server
         echo "Starting temporary HTTP server for file transfer..."
@@ -579,7 +579,7 @@ run_serial() {
             sleep 5
             output=$("$SERIAL_TMUX" capture "$port" 5)
 
-            if echo "$output" | grep -q "DL_OK"; then
+            if grep <<<"$output" -q "DL_OK"; then
                 echo "Downloaded test runner. Running tests..."
                 # Download all test files
                 for suite in crash_detection health telemetry environment network ping boot_timing disk_guard watchdog config_verify stress idle_perf onboarding tailscale hardware; do

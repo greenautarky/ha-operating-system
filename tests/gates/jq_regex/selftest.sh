@@ -46,7 +46,7 @@ red() { # red <label> <file-rel> <text>: inject into the copy, expect a VIOLATIO
   [ -f "$f" ] && cp "$f" "$keep" || : > "$keep.new"
   printf '\n%s\n' "$3" >> "$f"
   local r; r="$(python3 "$HERE/lint.py" --root "$W")"
-  if printf %s "$r" | grep -q VIOLATION; then ok "$1 flagged"; else bad "$1 NOT flagged - gate cannot fail"; fi
+  if grep <<<"$r" -q VIOLATION; then ok "$1 flagged"; else bad "$1 NOT flagged - gate cannot fail"; fi
   if [ -e "$keep.new" ]; then rm -f "$f" "$keep.new"; else cp "$keep" "$f"; fi; rm -f "$keep"
 }
 [ -f "$W/$OV/libexec/ga-host-stats" ] || { echo "ERROR: injection target missing" >&2; exit 2; }

@@ -62,7 +62,7 @@ fresh; rm -rf "$tmp/r"/{version.yaml,buildroot-dsgw210,scripts,"$L"}; mkdir -p "
                                                              case_ "must-fail/extraction-finds-nothing" 2 "pins compared" "$tmp/h" "$tmp/r"
 
 # live: this tree against the newest release branch
-if git -C "$repo" for-each-ref 'refs/remotes/origin/release/*' | grep -q .; then
+if grep <<<"$(git -C "$repo" for-each-ref 'refs/remotes/origin/release/*')" -q .; then
   n=$((n+1)); out="$("$gate" 2>&1)"; rc=$?
   if [ "$rc" = 0 ]; then echo "  ok    live tree vs newest release branch ($(grep -o 'release/[^ ]*' <<<"$out" | head -1))"
   else echo "  FAIL  live tree vs newest release branch rc=$rc :: $out"; bad=1; fi

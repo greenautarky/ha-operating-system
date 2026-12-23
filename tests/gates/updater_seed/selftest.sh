@@ -66,7 +66,7 @@ else for _ in 1 2 3 4; do bad "must-fail: helper refusal case (no helper)"; done
 
 # wiring: the script the build runs must use the helper (reachability, rule 11)
 if cdp="$("$root/scripts/apply-haos-patches.sh" --cat buildroot-external/package/hassio/create-data-partition.sh 2>"$tmp/cat.err")"; then
-  if grep -q 'gen-updater-json.sh' <<<"$cdp" && grep -E 'gen-updater-json.sh' <<<"$cdp" | grep -q 'updater.json'; then
+  if grep -q 'gen-updater-json.sh' <<<"$cdp" && grep <<<"$(grep -E 'gen-updater-json.sh' <<<"$cdp")" -q 'updater.json'; then
     ok "wiring: create-data-partition.sh (as built) writes updater.json from gen-updater-json.sh"
   else bad "wiring: create-data-partition.sh (as built) does not seed updater.json via gen-updater-json.sh"; fi
 else bad "wiring: cannot read create-data-partition.sh as the build sees it: $(cat "$tmp/cat.err")"; fi
