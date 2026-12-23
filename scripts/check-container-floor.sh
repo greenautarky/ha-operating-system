@@ -27,7 +27,7 @@ set -uo pipefail
 
 MIN_DOCKER_ENGINE=29.10.2
 MIN_DOCKER_CLI=29.10.2
-MIN_CONTAINERD=2.3.7
+MIN_CONTAINERD=2.3.9
 MIN_EXPAT=2.10.0
 
 here="$(cd "$(dirname "$0")" && pwd)"
