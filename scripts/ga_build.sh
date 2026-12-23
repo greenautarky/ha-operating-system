@@ -2496,6 +2496,7 @@ elif [[ "$MODE" == "partial" ]]; then
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean hassio-dirclean
 
 elif [[ "$MODE" == "kernel" ]]; then
@@ -2503,6 +2504,7 @@ elif [[ "$MODE" == "kernel" ]]; then
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean
 
 elif [[ "$MODE" == "update" ]]; then
@@ -2518,6 +2520,7 @@ elif [[ "$MODE" == "update" ]]; then
   # Buildroot tracks neither (scripts/lib/pkg-inputs.sh).
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   # Force rebuild of GA config packages so changed configs/services are picked up
   # (Buildroot doesn't track overlay/config file changes as package dependencies)
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" \
@@ -2629,6 +2632,16 @@ make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "${MAKE_OVERRIDES[@]}" -j"$(npro
 ga_go_record_toolchain "$OUT" "$GO_STAMP"
 ga_pkg_inputs_record "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches"
 ga_pkg_inputs_kernel_record "$OUT" || exit 1
+ga_pkg_inputs_uboot_record "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+
+# 2a) The bootloader that goes into the bundle is the one the repo says it is (Odoo #1277, ADR-0047):
+#     its sha256 is a per-board constant (<board dir>/uboot-rockchip.sha256). A stale tree (the pin, a
+#     patch, a fragment or a blob changed and U-Boot was not rebuilt) or a bootloader that really
+#     changed fails HERE, before any image is made; the message says which.
+log_build_step "Bootloader hash check"
+"${SCRIPT_DIR}/check-bootloader-hash.sh" --out "$OUT" --expected "${BOARD_BASE_DIR}/uboot-rockchip.sha256" \
+  --pin-file "${BR2EXT_NETBIRD}/uboot-reproducible.mk" 2>&1 | tee -a "$BUILD_LOG"
+[[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the bootloader hash check failed -- see above" >&2; exit 1; }
 
 # 3) Inject build ID and regenerate final artifacts
 log_build_step "Write build ID"
