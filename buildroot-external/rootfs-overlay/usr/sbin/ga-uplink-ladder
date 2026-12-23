@@ -222,7 +222,7 @@ CARRIER_GAP_S="${GA_LADDER_CARRIER_GAP_S:-600}"
 # A trial that an early release started and that FAILED (the cable is back, the upstream is not): no further early release for that
 # profile for CARRIER_BLOCK_S. The normal park window still applies. A trial that succeeds clears the block.
 CARRIER_BLOCK_S="${GA_LADDER_CARRIER_BLOCK_S:-3600}"
-TRIAL_D="$STATE.trial.d"             # <park_key>: time of an early release whose outcome is still open
+TRIAL_D="$STATE.trial.d"             # <park_key>: time of an early release whose outcome is not known yet
 BLOCK_D="$STATE.block.d"             # <park_key>: no early release before this time
 SHORTCUT_DONE=0
 # A pinned clock (GA_LADDER_NOW, tests) never really sleeps: the wait only moves the clock.

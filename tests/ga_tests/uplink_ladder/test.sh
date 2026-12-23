@@ -1175,7 +1175,7 @@ cr_reset; cr_tick
 [ ! -f "$WORK/parked/$ETHN" ] && PASS "CARRIER-01a carrier 0 -> 1: the park cooldown of the Ethernet profile is dropped" || FAIL "CARRIER-01a" "still parked"
 [ ! -f "$WORK/tried/$ETHN" ] && PASS "CARRIER-01b ... the tried-bar is dropped" || FAIL "CARRIER-01b" "tried-bar kept"
 [ ! -f "$WORK/state.scores.d/$ETHK" ] && PASS "CARRIER-01c ... the old probe score is dropped" || FAIL "CARRIER-01c" "score kept"
-[ -f "$WORK/state.trial.d/$ETHK" ] && PASS "CARRIER-01d ... and the release is recorded as an open trial" || FAIL "CARRIER-01d" "no trial record"
+[ -f "$WORK/state.trial.d/$ETHK" ] && PASS "CARRIER-01d ... and the release is recorded as a pending trial" || FAIL "CARRIER-01d" "no trial record"
 cr_reset; printf '1\n' > "$WORK/state.carrier"; cr_tick
 cr_held && PASS "CARRIER-01e must-not-flag: carrier 1 -> 1 (no edge) releases nothing" || FAIL "CARRIER-01e" "released without an edge"
 cr_reset; echo 999700 > "$WORK/state.carrier-rel"; cr_tick
