@@ -38,14 +38,19 @@ fi
 # 7.2.2 -> 7.2.3 hours after the device was flashed.)
 grep -m1 "^# source commit:" "$EXP" | sed "s/^# /  expectations from /"
 run_test "OSI-00" "expected.env carries all eight expectation groups" \
-  '[ -n "$EXPECTED_GA_RELEASE" ] && [ -n "$EXPECTED_KERNEL" ] && [ -n "$EXPECTED_OPENSSL" ] && [ -n "$EXPECTED_CORE" ] && [ -n "$EXPECTED_SUPERVISOR" ] && [ -n "$EXPECTED_ADDON_IMAGES" ] && [ -n "$EXPECTED_PLUGINS" ] && [ -n "$EXPECTED_CHANNEL" ]'
+  '[ -n "$EXPECTED_GA_RELEASE" ] && [ -n "$EXPECTED_KERNEL" ] && [ -n "$EXPECTED_KERNEL_DSGW210" ] && [ -n "$EXPECTED_OPENSSL" ] && [ -n "$EXPECTED_CORE" ] && [ -n "$EXPECTED_SUPERVISOR" ] && [ -n "$EXPECTED_ADDON_IMAGES" ] && [ -n "$EXPECTED_PLUGINS" ] && [ -n "$EXPECTED_CHANNEL" ]'
 
 # --- the OS layer ----------------------------------------------------------
 run_test_show "OSI-01" "/etc/ga-release == declared ${EXPECTED_GA_RELEASE}" \
   '[ "$(cat /etc/ga-release 2>/dev/null)" = "$EXPECTED_GA_RELEASE" ]'
 
-run_test_show "OSI-02" "kernel == declared ${EXPECTED_KERNEL}-haos" \
-  '[ "$(uname -r)" = "${EXPECTED_KERNEL}-haos" ]'
+# The kernel is a per-board pin (iHost 6.12.x, DSGW-210 6.18.x): judge the one this image was built for.
+case "$(ga_board)" in
+  dsgw210) EXPECTED_KERNEL_BOARD="$EXPECTED_KERNEL_DSGW210" ;;
+  *)       EXPECTED_KERNEL_BOARD="$EXPECTED_KERNEL" ;;
+esac
+run_test_show "OSI-02" "kernel == declared ${EXPECTED_KERNEL_BOARD}-haos" \
+  '[ "$(uname -r)" = "${EXPECTED_KERNEL_BOARD}-haos" ]'
 
 # The one that was red on the day this suite was written: rc3 shipped 3.4.4
 # against a declared 3.5.7, because the bake built a stale buildroot.

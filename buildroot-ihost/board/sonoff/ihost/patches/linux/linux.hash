@@ -1,0 +1,12 @@
+# Linux 6.12.123 (the iHost kernel and its headers; the headers package is the same tarball).
+# Tarball hash: kernel.org v6.x/sha256sums.asc, read 2026-12-23 with a good signature of the
+# kernel.org autosigner key (fingerprint B886 8C80 BA62 A1FF FAF5 FDA9 632D 3A06 589D A6B1);
+# the downloaded tarball hashes to the same value. Buildroot does not check a kernel tarball
+# that has no hash entry and says nothing (measured 2026-12-23), so scripts/ihost/check-haos-patch-mirror.sh
+# holds this file to the kernel in the defconfig.
+# NOT in a <version>/ subdirectory: Buildroot would then read patches from that directory only.
+sha256  392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5  linux-6.12.123.tar.xz
+# License files (computed from the extracted 6.12.123 tree; equal to Buildroot's own entries)
+sha256  fb5a425bd3b3cd6071a3a9aff9909a859e7c1158d54d32e07658398cd67eb6a0  COPYING
+sha256  f6b78c087c3ebdf0f3c13415070dd480a3f35d8fc76f3d02180a407c1c812f79  LICENSES/preferred/GPL-2.0
+sha256  8e378ab93586eb55135d3bc119cce787f7324f48394777d00c34fa3d0be3303f  LICENSES/exceptions/Linux-syscall-note

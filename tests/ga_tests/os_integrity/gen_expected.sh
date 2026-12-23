@@ -55,6 +55,8 @@ SUPERVISOR=$(awk -F'"' '/^  homeassistant_supervisor:/{print $2; exit}' version.
 # --- kernel, from the live defconfig --------------------------------------
 KERNEL=$(sed -nE 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="([0-9.]+)"/\1/p' buildroot-ihost/configs/ga_ihost_full_defconfig | head -1)
 [ -n "$KERNEL" ] || fail "no kernel version in ga_ihost_full_defconfig"
+KERNEL_DSGW210=$(sed -nE 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="([0-9.]+)"/\1/p' buildroot-dsgw210/configs/dsgw210_defconfig | head -1)
+[ -n "$KERNEL_DSGW210" ] || fail "no kernel version in dsgw210_defconfig"
 
 # --- openssl, from the PINNED buildroot --------------------------------------
 # Buildroot is the submodule upstream HAOS pins (haos/buildroot); the pointer is
@@ -149,6 +151,7 @@ cat > "$OUT" <<EOF
 # source commit: $(git rev-parse --short HEAD)  generated: pinned values only, no timestamps
 EXPECTED_GA_RELEASE="$REL"
 EXPECTED_KERNEL="$KERNEL"
+EXPECTED_KERNEL_DSGW210="$KERNEL_DSGW210"
 EXPECTED_OPENSSL="$OPENSSL"
 EXPECTED_CORE="$CORE"
 EXPECTED_SUPERVISOR="$SUPERVISOR"

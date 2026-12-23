@@ -1866,6 +1866,7 @@ jobs:
           set -eu
           git submodule update --init --depth 1 haos
           ./tests/gates/haos_patch_mirror/selftest.sh
+          ./scripts/ihost/check-haos-patch-mirror.sh
 
       # The DSGW-210 board lists buildroot-dsgw210/patches-haos/ as its global
       # patch dir: a symlink per HAOS package patch dir, with docker-engine
