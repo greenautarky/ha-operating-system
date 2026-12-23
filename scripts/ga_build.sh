@@ -2671,6 +2671,16 @@ log_build_step "Rootfs size gate"
 log_build_step "Rename images"
 rename_images_with_build_id
 
+# 6b) The FINISHED artifacts carry the bootloader the repo pins (Odoo #1277, ADR-0047): the bundle manifest's
+#     [image.spl] sha256, spl.img in the bundle and bytes [32 KiB, 16 MiB) of the disk image must equal one pinned
+#     sha256 of spl.img per board (<board dir>/spl-img.sha256). Runs in EVERY mode (this flow is linear); a
+#     missing bundle, image or constant is a failure, never a pass.
+log_build_step "Shipped bootloader check (bundle + image)"
+"${SCRIPT_DIR}/check-bootloader-shipped.sh" --expected "${BOARD_BASE_DIR}/spl-img.sha256" \
+  --bundle "${GA_IMAGE_BASENAME}.raucb" --image "$( [[ -f "${GA_IMAGE_BASENAME}.img.xz" ]] && echo "${GA_IMAGE_BASENAME}.img.xz" || echo "${GA_IMAGE_BASENAME}.img" )" \
+  --unsquashfs "${OUT}/host/bin/unsquashfs" --work "${OUT}/build/shipped-bootloader-check" 2>&1 | tee -a "$BUILD_LOG"
+[[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the shipped bootloader check failed -- see above" >&2; exit 1; }
+
 # 6a) Verify /etc/ga-release was actually stamped with what we resolved
 log_build_step "Post-bake assertion: /etc/ga-release stamped"
 assert_ga_release_stamped
@@ -2686,6 +2696,14 @@ if [[ "${GA_PROVISIONING:-false}" == "true" ]]; then
   ensure_host_genimage
   log_build_step "Create provisioning image"
   create_provisioning_image
+  # the factory image carries the same bootloader at 32 KiB (only checked when it is a plain or xz image here)
+  for _prov in "${GA_IMAGE_BASENAME}_provisioning.img.xz" "${GA_IMAGE_BASENAME}_provisioning.img"; do
+    [[ -f "$_prov" ]] || continue
+    "${SCRIPT_DIR}/check-bootloader-shipped.sh" --expected "${BOARD_BASE_DIR}/spl-img.sha256" --bundle "${GA_IMAGE_BASENAME}.raucb" \
+      --image "$_prov" --unsquashfs "${OUT}/host/bin/unsquashfs" --work "${OUT}/build/shipped-bootloader-check" 2>&1 | tee -a "$BUILD_LOG"
+    [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the shipped bootloader check failed for ${_prov} -- see above" >&2; exit 1; }
+    break
+  done
 else
   echo "Skipping provisioning image (set GA_PROVISIONING=true to enable)"
 fi
