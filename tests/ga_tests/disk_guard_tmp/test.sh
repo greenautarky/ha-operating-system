@@ -72,13 +72,18 @@ case_ "DGT-42 a directory swapped for a link between listing and delete: the fil
     'mkdir -p /tmp/d /run/outside; mb /tmp/d/f 14; age 90 /tmp/d/f; mb /run/outside/f 1; age 90 /run/outside/f; rm -f /run/swapped' \
     '[ -e /run/swapped ] && [ -e /run/outside/f ]'
 XB=""
+printf '#!/bin/sh\n/run/realsort "$@"; rc=$?\nif [ "$1" = -rn ] && [ -f /tmp/f ] && [ ! -e /run/swapped ]; then : > /run/swapped; rm -f /tmp/f; head -c 1048576 /dev/zero > /tmp/f; fi\nexit $rc\n' > "$W/stub/sort"
+XB="--ro-bind $W/stub/sort $REALSORT"
+case_ "DGT-46 the file is replaced by a new one between listing and delete: the new one stays" \
+    'mb /tmp/f 14; age 90 /tmp/f; rm -f /run/swapped' '[ -e /run/swapped ] && [ -s /tmp/f ] && [ "$(stat -c %s /tmp/f)" = 1048576 ]'
+XB=""
 # The clock: no RTC at boot means every file looks young or ancient.
 case_ "DGT-43 files from the future or from 1970 are not judged old: kept, and said aloud" \
     'mb /tmp/future 7; mb /tmp/epoch 7; head -c 3000000 /dev/zero >> /tmp/epoch 2>/dev/null; touch -d "3 hours" /tmp/future; touch -d @1000 /tmp/epoch' \
     '[ -e /tmp/future ] && [ -e /tmp/epoch ] && echo "$OUT" | grep -q "still [0-9]*% full"'
 printf '120.00 100.00\n' > "$W/run/uptime"; XB="--ro-bind $W/run/uptime /proc/uptime"
 case_ "DGT-44 the system is two minutes old: nothing is deleted, whatever the file times say" \
-    'mb /tmp/a 14; age 90 /tmp/a' '[ -e /tmp/a ] && echo "$OUT" | grep -q "younger than 60 min"'
+    'mb /tmp/a 14; age 90 /tmp/a' '[ -e /tmp/a ] && echo "$OUT" | grep -q "system is younger than 60 min"'
 XB=""
 # The firewall script used the shared /tmp. REAL nft in its own network namespace.
 cp "${GA_FW:-$OV/libexec/ga-firewall-gate}" "$W/run/fw"; NFT=$(command -v nft || ls /usr/sbin/nft 2>/dev/null); [ -n "$NFT" ] || { echo "FAIL: nft missing"; exit 1; }
@@ -94,7 +99,7 @@ case_ "DGT-33 firewall: loads although /tmp is full (the script no longer uses i
 case_ "DGT-34 firewall: loading twice gives exactly the same rules, nothing doubled" 'sh /run/fw >/dev/null 2>&1; nft list ruleset > /run/before; sh /run/fw >/dev/null 2>&1' '[ -s /run/before ] && nft list ruleset | cmp -s - /run/before'
 case_ "DGT-35 firewall: a ruleset that does not load leaves the active one in place, and says so" \
     'sh /run/fw >/dev/null 2>&1; nft list table inet ga_firewall > /run/before; sed "s/^HOST_ALLOW_TCP=.*/HOST_ALLOW_TCP=\"22222 oops\"/" /run/fw > /run/fwbad; sh /run/fwbad > /run/fw.out 2>&1' \
-    '[ -s /run/before ] && nft list table inet ga_firewall | cmp -s - /run/before && grep -q "KEEPING the active one" /run/fw.out'
+    '[ -s /run/before ] && nft list table inet ga_firewall | cmp -s - /run/before && grep -q "KEEPING the active one" /run/fw.out && grep -q "\"source\": \"kept-previous\"" /mnt/data/supervisor/share/ga-firewall-status.json && grep -q "\"ruleset_loaded\": true" /mnt/data/supervisor/share/ga-firewall-status.json'
 case_ "DGT-36 firewall: no ruleset active and the new one does not load -> reported as unfiltered" \
     'sed "s/^HOST_ALLOW_TCP=.*/HOST_ALLOW_TCP=\"22222 oops\"/" /run/fw > /run/fwbad; sh /run/fwbad > /run/fw.out 2>&1' 'nft list ruleset >/dev/null 2>&1 && [ -z "$(nft list ruleset)" ] && grep -q UNFILTERED /run/fw.out'
 case_ "DGT-37 firewall: a ruleset that cannot be written leaves the active one in place, never reported as loaded" \
@@ -117,7 +122,7 @@ then pass=$((pass+1)); echo "  PASS  DGT-30 /tmp size override replaces upstream
 # Everything that runs on a device, both boards, the bundle hook, any file name. Only the files that
 # MEAN /tmp (the guard, its stats, its unit, the last-resort crash bundle) are exempt, by name.
 SCAN="buildroot-external/rootfs-overlay buildroot-external/package buildroot-dsgw210/board buildroot-ihost/rootfs-overlay scripts/ota-delta/rauc-hook-delta"
-left=$(cd "$ROOT" && { grep -rnIE '/tmp([/"'"'"' ]|$)' $SCAN; grep -rnIE 'mktemp( +-[a-zA-Z]+)* *[)`|;&]' $SCAN; } 2>/dev/null \
+left=$(cd "$ROOT" && { grep -rnIE '/tmp([/}"'"'"' ]|$)' $SCAN; grep -rnIE 'mktemp( +-[a-zA-Z]+)* *[)`|;&]' $SCAN; } 2>/dev/null \
     | grep -vE ':[0-9]+: *#|/mnt/data|\.md:|/(ga_disk_guard|ga-host-stats|ga-disk-guard\.service|collect_crash_bundle\.sh):' )
 if [ -z "$left" ]; then pass=$((pass+1)); echo "  PASS  DGT-31 no GA script writes to /tmp"; else fail=$((fail+1)); echo "  FAIL  DGT-31 $left"; fi
 C="$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"; T="$OV/lib/tmpfiles.d/ga-docker-tmp.conf"
@@ -125,4 +130,4 @@ C="$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"; T="$OV/lib/tm
 if grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$C" && grep -q '^ExecStartPre=-/bin/mkdir -p .*/run/ga-docker-tmp$' "$C" \
    && grep -qx 'd /run/ga-docker-tmp 0700 root root -' "$T" && [ ! -e "$OV/lib/systemd/system/docker.service.d/20-ga-tmpdir.conf" ]
 then pass=$((pass+1)); echo "  PASS  DGT-32 containerd (and so the shims and runc) has its own temp directory, made at boot, and its failure cannot stop containerd"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
-echo "$((pass+fail)) checks, $fail failed"; [ $((pass+fail)) -eq 34 ] || exit 1; [ $fail = 0 ]
+echo "$((pass+fail)) checks, $fail failed"; [ $((pass+fail)) -eq 35 ] || exit 1; [ $fail = 0 ]
