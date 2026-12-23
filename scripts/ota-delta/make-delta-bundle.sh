@@ -119,8 +119,14 @@ for c in rootfs kernel; do
   [ -n "$ff" ] && [ -n "$tf" ] || die "class $c missing in a manifest"
   [ -f "$WORK/from/$ff" ] && [ -f "$WORK/to/$tf" ] || die "image file for $c missing in a bundle"
 done
-# the install hook cannot be combined with pre/post-install hooks (rauc manifest rule)
-if grep <<<"$(mf_get "$TM" image.kernel hooks)" -q 'post-install\|pre-install'; then
+# the install hook cannot be combined with pre/post-install hooks (rauc manifest rule).
+# A manifest that cannot be read is a stop, never "no hooks" (could not look != no hit).
+kernel_hooks() {  # <manifest> -> prints the kernel image's hooks; rc 2 if the manifest is unreadable
+  [ -r "$1" ] || return 2
+  mf_get "$1" image.kernel hooks
+}
+_khooks="$(kernel_hooks "$TM")" || die "cannot read the hooks of the target kernel image from $TM"
+if grep -q 'post-install\|pre-install' <<<"$_khooks"; then
   die "the target kernel image has a pre/post-install hook (tryboot boards): not supported by the delta install hook"
 fi
 

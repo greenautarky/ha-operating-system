@@ -159,23 +159,28 @@ printf '[127.0.0.1]:%s %s\n' "$PORT" "$(awk '{print $1" "$2}' "$R/etc/ssh/keys/s
 printf '[127.0.0.1]:%s %s\n' "$PORT" "$(awk '{print $1" "$2}' "$W/keys/rogue.pub")" > "$W/known_hosts_wrong"
 
 touch "$W/client.log"
-try() {  # <key> [cert] [known_hosts] -> 0 on login
+try() {  # <key> [cert] [known_hosts] -> 0 login, 1 no login, 2 could not connect at all
   local extra=(); [[ -n "${2:-}" ]] && extra+=(-o "CertificateFile=$2")
   local out
   out=$(ssh -F /dev/null -p "$PORT" -i "$1" "${extra[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
       -o BatchMode=yes -o ConnectTimeout=5 -o PasswordAuthentication=no \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${3:-$W/known_hosts}" -o LogLevel=ERROR \
       "$ME@127.0.0.1" 'echo LOGIN-OK' 2>>"$W/client.log")
-  grep -q LOGIN-OK <<<"$out"
+  grep -q LOGIN-OK <<<"$out" && return 0
+  # could not look: the client never reached an sshd (refused port, timeout, no route)
+  grep -qE 'Connection refused|Connection timed out|No route to host|Could not resolve' <<<"$(tail -n 3 "$W/client.log")" && return 2
+  return 1
 }
 # A refusal counts only for the RIGHT reason: <why> must show up in what sshd
 # (or, for host verification, the client) logged for THIS attempt.
 expect() {  # <accept|refuse> <why-regex|-> <desc> <try-args...>
   local want="$1" why="$2" desc="$3"; shift 3; ran=$((ran+1))
   local s0 c0; s0=$(wc -l < "$W/sshd.log"); c0=$(wc -l < "$W/client.log" 2>/dev/null || echo 0)
-  if try "$@"; then
+  try "$@"; local rc=$?
+  if (( rc == 0 )); then
     [[ "$want" == accept ]] && ok "ACCEPTED  $desc" || bad "ACCEPTED but should be refused — $desc"; return
   fi
+  if (( rc == 2 )); then bad "could not connect to the test sshd — cannot tell ($desc)"; return; fi
   if [[ "$want" == accept ]]; then bad "REFUSED but should be accepted — $desc"; return; fi
   # sshd's per-connection process may log after the client has already gone.
   local i

@@ -193,9 +193,20 @@ if RAUC_BUNDLE_MOUNT_POINT="$b" GA_RAUC_FLOOR_ROOT="$r" GA_ALLOW_OLDER=1 RAUC_AL
      sh "$HANDLER" "$r" >"$W/h.out" 2>&1; then bad "environment variables lifted the floor"
 else ok "environment variables do not lift the floor"; fi
 # The handler must not read /share or an environment override at all.
-if grep <<<"$(grep -nE '/share|/mnt/data|GA_RAUC_FLOOR_ROOT|ALLOW_OLDER' "$HANDLER" | grep -v '^[0-9]*:#')" -q .; then
-  bad "handler code references /share, /mnt/data or an override variable"
-else ok "handler code reads neither /share nor an override variable"; fi
+# rc 0 = references found, 1 = none, 2 = could not read the handler (never "none").
+handler_override_refs() {  # <handler>
+  [[ -r "$1" ]] || return 2
+  local refs; refs="$(grep -nE '/share|/mnt/data|GA_RAUC_FLOOR_ROOT|ALLOW_OLDER' "$1")"; (( $? <= 1 )) || return 2
+  grep -q . <<<"$(grep -v '^[0-9]*:#' <<<"$refs")"
+}
+handler_override_refs "$HANDLER"; _r=$?
+case $_r in
+  0) bad "handler code references /share, /mnt/data or an override variable" ;;
+  1) ok "handler code reads neither /share nor an override variable" ;;
+  *) bad "could not read the handler ($HANDLER) - cannot tell whether it reads /share or an override" ;;
+esac
+handler_override_refs "$W/does-not-exist"; [[ $? -eq 2 ]] && ok "red: a missing handler is 'cannot tell', not 'no reference'" \
+  || bad "a missing handler read as 'no reference'"
 
 # B2/B3: the documented tool end to end — root + a terminal, stubbed `rauc`
 # whose install runs the LIVE handler the way rauc.service would.
