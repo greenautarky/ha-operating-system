@@ -72,10 +72,10 @@ case_ "DGT-42 a directory swapped for a link between listing and delete: the fil
     'mkdir -p /tmp/d /run/outside; mb /tmp/d/f 14; age 90 /tmp/d/f; mb /run/outside/f 1; age 90 /run/outside/f; rm -f /run/swapped' \
     '[ -e /run/swapped ] && [ -e /run/outside/f ]'
 XB=""
-printf '#!/bin/sh\n/run/realsort "$@"; rc=$?\nif [ "$1" = -rn ] && [ -f /tmp/f ] && [ ! -e /run/swapped ]; then : > /run/swapped; rm -f /tmp/f; head -c 1048576 /dev/zero > /tmp/f; fi\nexit $rc\n' > "$W/stub/sort"
+printf '#!/bin/sh\n/run/realsort "$@"; rc=$?\nif [ "$1" = -rn ] && [ -f /tmp/f ] && [ ! -e /run/swapped ]; then : > /run/swapped; rm -f /tmp/f; head -c 14000000 /dev/zero > /tmp/f; fi\nexit $rc\n' > "$W/stub/sort"
 XB="--ro-bind $W/stub/sort $REALSORT"
 case_ "DGT-46 the file is replaced by a new one between listing and delete: the new one stays" \
-    'mb /tmp/f 14; age 90 /tmp/f; rm -f /run/swapped' '[ -e /run/swapped ] && [ -s /tmp/f ] && [ "$(stat -c %s /tmp/f)" = 1048576 ]'
+    'mb /tmp/f 14; age 90 /tmp/f; rm -f /run/swapped' '[ -e /run/swapped ] && [ -s /tmp/f ] && [ "$(stat -c %s /tmp/f)" = 14000000 ]'
 XB=""
 # The clock: no RTC at boot means every file looks young or ancient.
 case_ "DGT-43 files from the future or from 1970 are not judged old: kept, and said aloud" \
