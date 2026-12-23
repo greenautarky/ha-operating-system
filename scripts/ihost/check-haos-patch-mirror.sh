@@ -15,6 +15,18 @@
 # fuzz, 2026-11-06). Follow-up: make the dir a symlink again and drop this
 # special case (here, the dsgw210 check and both gate self-tests).
 #
+# linux/ is a third real dir: Buildroot reads a package's patches from
+# <dir>/<pkg>/<version>/ INSTEAD of <dir>/<pkg>/ when that version directory
+# exists, and HAOS 18.4 ships its kernel patches for 6.18.58
+# (patches/linux/6.18.58/) plus the same set flat in patches/linux/. The iHost
+# kernel is 6.12.y, so Buildroot falls back to the flat dir, and the flat 0002
+# (vlan, HW tag insertion) no longer applies from 6.12.117 on: the same fix is
+# upstream there (stable commit 04858d29d3f0), so the build would stop on a
+# reversed patch. linux/<kernel version>/ therefore carries the HAOS patches
+# that still apply: 0001 (ipv6 reachability test option) only. 0002 (vlan) is
+# in the kernel (detected as "reversed" by patch --dry-run on 6.12.123,
+# 2026-12-23); the 6.18.58-only 0003 (btusb quirk) is not for this kernel.
+#
 # This check keeps the mirror honest on every configure (fails, never skips):
 #   * every package dir HAOS has must be mirrored (a new upstream patch dir
 #     would otherwise silently not reach the iHost build);
@@ -22,11 +34,17 @@
 #   * HAOS's uboot/ and docker-engine/ dirs must still hold exactly the one
 #     patch we replace (docker-engine: byte-identical to the one we rebased,
 #     sha256 pinned below), so an upstream change forces a re-check;
-#   * the replacement dirs are real dirs holding exactly one patch.
+#   * the replacement dirs are real dirs holding exactly one patch (linux/:
+#     one directory named like the kernel in the defconfig, holding the one
+#     HAOS patch, byte-identical to upstream's).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 UP="$REPO/haos/buildroot-external/patches"
 MIR="$REPO/buildroot-ihost/patches-haos"
+# sha256 of HAOS 18.4's linux/0001 (ipv6 reachability-test option) that
+# buildroot-ihost/patches-haos/linux/<kernel version>/0001 is a copy of.
+LINUX_UP_PATCH=0001-ipv6-add-option-to-explicitly-enable-reachability-te.patch
+LINUX_UP_SHA=86923d0c4c70d8ec91766058c8a455a110710cf5aab59353e07543d402eea4ee
 # sha256 of HAOS 18.4's docker-engine/0001 (bridge-subnet protection, for
 # docker-engine 29.8.2) that buildroot-ihost/patches-haos/docker-engine/0001
 # is a copy of. PINNED: change it only after re-checking the rebase.
@@ -55,6 +73,23 @@ for d in "$UP"/*/; do
             || fail "$MIR/docker-engine must hold exactly the rebased $DOCKER_UP_PATCH as a regular file"
         continue
     fi
+    if [ "$p" = linux ]; then
+        KV=$(sed -nE 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="([0-9.]+)"/\1/p' "$REPO/buildroot-ihost/configs/ga_ihost_full_defconfig" | head -1)
+        [ -n "$KV" ] || fail "no kernel version in ga_ihost_full_defconfig"
+        [ -d "$MIR/linux" ] && [ ! -L "$MIR/linux" ] || fail "linux/ must be a real dir in $MIR (kernel $KV is not the kernel HAOS patches are written for)"
+        up=$(cd "$UP/linux" && ls | tr '\n' ' ')
+        [ "$up" = "$LINUX_UP_PATCH 0002-vlan-restore-HW-VLAN-tag-insertion-with-reorder_hdr-.patch 6.18.58 " ] \
+            || fail "HAOS patches/linux changed (now: $up); re-check which of its patches the iHost kernel $KV still needs"
+        [ "$(sha256sum "$UP/linux/$LINUX_UP_PATCH" | cut -d' ' -f1)" = "$LINUX_UP_SHA" ] \
+            || fail "HAOS patches/linux/$LINUX_UP_PATCH changed upstream; re-check it against kernel $KV, then update LINUX_UP_SHA"
+        [ "$(ls "$MIR/linux")" = "$KV" ] && [ -d "$MIR/linux/$KV" ] \
+            || fail "$MIR/linux must hold exactly one directory named after the kernel version ($KV): Buildroot would not find it otherwise and drop the patch"
+        [ "$(ls "$MIR/linux/$KV")" = "$LINUX_UP_PATCH" ] && [ -f "$MIR/linux/$KV/$LINUX_UP_PATCH" ] && [ ! -L "$MIR/linux/$KV/$LINUX_UP_PATCH" ] \
+            || fail "$MIR/linux/$KV must hold exactly $LINUX_UP_PATCH as a regular file"
+        cmp -s "$MIR/linux/$KV/$LINUX_UP_PATCH" "$UP/linux/$LINUX_UP_PATCH" \
+            || fail "$MIR/linux/$KV/$LINUX_UP_PATCH is not byte-identical to HAOS's"
+        continue
+    fi
     [ -L "$MIR/$p" ] || fail "HAOS patch dir '$p' is not mirrored in $MIR"
     [ "$(readlink -f "$MIR/$p")" = "$(readlink -f "$d")" ] || fail "$MIR/$p does not point at $d"
 done
@@ -62,4 +97,4 @@ for m in "$MIR"/*; do
     [ -e "$UP/$(basename "$m")" ] || fail "$m mirrors a HAOS patch dir that no longer exists"
 done
 [ "$n" -gt 0 ] || fail "found zero HAOS patch dirs"
-echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the 29.9.3 floor, rebase of 29.8.2)"
+echo "check-haos-patch-mirror: OK ($n HAOS patch dirs, uboot replaced by the 2024.01 rebase, docker-engine by the 29.9.3 floor, rebase of 29.8.2, linux by the per-version copy for kernel ${KV:-?})"
