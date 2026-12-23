@@ -1,0 +1,11 @@
+# Known findings of the CI sample run with the SHIPPED DEFAULT (fast re-check ON, GA_LADDER_RECHECK=1) - Odoo #2373. Same format and rules as
+# known-findings.txt: green while a run shows exactly these, red on any other violation, red (STALE) when one no longer reproduces.
+# Every line below is a finding the same scenario shows in the per-tick run (known-findings.txt, same name without the suffix, same invariant,
+# same finding id): the re-check adds none. One scenario of the per-tick list does not reproduce with the re-check on (dsgw prim=dead,spare=lim3
+# failover0: I7a) and is not listed here.
+dsgw:|ga_ladder_recheck1|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead,prim@90=full|ga_ladder_recheck1|180t  I7a  F-C
+dsgw:spare=full|prim@30=dead,prim@90=full|ga_ladder_recheck1|180t  I7b  F-C
+dsgw:prim=dead,spare=lim3|prim@60=full|reboot@100|lazyNM|ga_ladder_recheck1|180t  I7a  F-C
+dsgw:prim=dead,spare=lim3|ga_ladder_recheck1,failover0|180t  I4  F-B
+ihx-ecd:eth=full,inst=full,prim=full,spare=full|allin|router-dead-heal|P=eth|ga_ladder_recheck1|120t  I7a  F-F

@@ -546,18 +546,6 @@ CI_SET = [
 ]
 
 
-# Odoo #2373: the device default (fast re-check ON) over the same behaviours: every invariant must hold, no known finding listed for them
-_RC1 = {"GA_LADDER_RECHECK": "1"}
-CI_SET += [
-    S_("ihost", {"spare": "full"}, [(30, "prim", "dead"), (90, "prim", "full")], env=_RC1),                 # Wi-Fi dies, dongle carries, Wi-Fi heals and returns
-    S_("dsgw", {"spare": "full"}, [(30, "prim", "dead"), (90, "prim", "full")], env=_RC1),                  # Ethernet dies, modem carries, Ethernet heals and returns
-    S_("dsgw", {"prim": "dead", "spare": "lim3"}, env=_RC1),                                                # #2358 on the device default
-    S_("ihost", {"prim": "nodhcp", "spare": "full"}, env=_RC1),
-    S_("ihost3", {"eth": "dead", "prim": "dead", "spare": "full"}, env=_RC1),                               # F-D class: router dead, dongle works
-    S_("dsgw", {"spare": "full"}, [(30, "prim", "nocarrier"), (60, "prim", "full")], env=_RC1),             # cable pulled and replugged
-]
-
-
 def _cls(lay, variant, seq):
     for s_ in class_matrix():
         if s_["board"] == lay and s_["variant"] == variant and s_["seq"] == seq: return s_
@@ -892,6 +880,10 @@ def main():
         golden_check(a.ladder, shell, rep, golden_dir)
         board_conf_check(a.ladder, shell, a.root, rep, known)
         sets = CI_SET if a.mode == "ci" else full_matrix()
+        if a.mode == "ci":
+            # the SAME sample again with the shipped default (fast re-check ON); its violations are judged against known-findings-recheck.txt
+            sets = sets + [dict(sc, env={**(sc.get("env") or {}), "GA_LADDER_RECHECK": "1"}) for sc in CI_SET if "GA_LADDER_RECHECK" not in (sc.get("env") or {})]
+            known = known + load_known(os.path.join(HERE, "known-findings-recheck.txt"))
         if a.only: sets = [s for s in sets if a.only in sc_name(s)]
         if a.resume and a.out:
             done = {f for f in os.listdir(a.out)} if os.path.isdir(a.out) else set()

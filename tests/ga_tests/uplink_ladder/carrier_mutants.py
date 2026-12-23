@@ -20,8 +20,26 @@ MUT = [
 ]
 
 
-def run(ladder):
+DISPATCHER = os.path.abspath(os.path.join(HERE, "../../../buildroot-external/rootfs-overlay/etc/NetworkManager/dispatcher.d/50-ga-uplink-ladder"))
+# mutants of the dispatcher script: (why, old, new, expected check)
+DMUT = [
+    ("dispatcher: `restart` instead of `start`", 'exec ${GA_SYSTEMCTL:-systemctl} start --no-block', 'exec ${GA_SYSTEMCTL:-systemctl} restart --no-block', "SPEED-03a"),
+    ("dispatcher: an unreadable carrier counts as lost", '$IFACE/carrier" 2>/dev/null)" = 0 ] || exit 0', '$IFACE/carrier" 2>/dev/null)" != 1 ] || exit 0', "SPEED-03i"),
+    ("dispatcher: a corrupt debounce stamp is not sanitised", "case \"$LAST\" in ''|*[!0-9]*) LAST=0 ;; esac", ':', "SPEED-03h"),
+]
+MUT += [
+    ("the wait is not a real sleep", 'elif [ "$PINNED" = 0 ]; then sleep "$1"; fi', 'elif [ "$PINNED" = 0 ]; then :; fi', "CARRIER-07"),
+    ("an unreadable carrier overwrites a recorded 0", 'case "$_cc" in 0|1) ;; *) return 0 ;; esac', ':', "CARRIER-01g"),
+    ("the tail pass runs with the re-check off", 'if [ "$RECHECK" = 1 ] && [ "$CARRIER_START" = 1 ] &&', 'if [ "$CARRIER_START" = 1 ] &&', "CARRIER-06b"),
+    ("the tail pass runs although the carrier was already gone at the start", '[ "$CARRIER_START" = 1 ] && [ "$SHORTCUT_DONE" = 0 ]', '[ "$SHORTCUT_DONE" = 0 ]', "CARRIER-06a"),
+    ("a profile without interface-name is not the wired one", '    [ -n "$_ci2" ] || _ci2=$ETH_IF', '    :', "CARRIER-04e"),
+    ("the early release also runs while the device is online", 'if [ "$(forced_verdict)" = full ]; then', 'if false; then', "CARRIER-01f"),
+]
+
+
+def run(ladder, dispatcher=None):
     env = dict(os.environ, LADDER=ladder, GA_T_ONLY="1")
+    if dispatcher: env["GA_DISPATCHER"] = dispatcher
     p = subprocess.run(["sh", os.path.join(HERE, "test.sh")], env=env, capture_output=True, text=True)
     return {m.group(1) for m in re.finditer(r"^\s+FAIL\s+(\S+)", p.stdout, re.M)}, p.stdout
 
@@ -40,7 +58,15 @@ def main():
         red, _ = run(dst)
         if expect in red: print(f"  PASS  mutant '{why}': {expect} red" + (f" (also {sorted(red - {expect})})" if red - {expect} else ""))
         else: print(f"  FAIL  mutant '{why}' survives: expected {expect} red, got {sorted(red)}"); bad += 1
-    print(f"carrier mutants: {len(MUT)} mutants, {bad} problem(s)")
+    dsrc = open(DISPATCHER).read()
+    for why, old, new, expect in DMUT:
+        if dsrc.count(old) != 1:
+            print(f"  FAIL  mutant '{why}' does not apply ({dsrc.count(old)} occurrences of its target)"); bad += 1; continue
+        dst = os.path.join(tmp, "d.sh"); open(dst, "w").write(dsrc.replace(old, new))
+        red, _ = run(LADDER, dst)
+        if expect in red: print(f"  PASS  mutant '{why}': {expect} red")
+        else: print(f"  FAIL  mutant '{why}' survives: expected {expect} red, got {sorted(red)}"); bad += 1
+    print(f"carrier mutants: {len(MUT) + len(DMUT)} mutants, {bad} problem(s)")
     sys.exit(1 if bad else 0)
 
 

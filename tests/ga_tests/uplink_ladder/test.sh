@@ -42,7 +42,7 @@ case "$*" in
       for _a in "$@"; do :; done
       case "$_a" in ttyUSB2|cdc-wdm0) echo "${NM_IPIFACE:-ppp0}" ;; *) echo "$_a" ;; esac ;;
   *"-f NAME,TYPE,AUTOCONNECT connection show") cat "$NM_PROFILES" ;;
-  *"-f connection.interface-name connection show "*) echo "connection.interface-name:${NM_IFACE:-eth0}" ;;
+  *"-f connection.interface-name connection show "*) [ -n "${NM_IFACE_NONE:-}" ] && echo "connection.interface-name:" || echo "connection.interface-name:${NM_IFACE:-eth0}" ;;
   *"-f 802-11-wireless.ssid connection show "*)
       # the ssid of the profile named last on the command line
       for _a in $*; do :; done; echo "802-11-wireless.ssid:${_a}" ;;
@@ -101,7 +101,7 @@ run() {   # run <cached> <forced> <profiles-file> [now]
     GA_SHARE_STAGE_DIR="$WORK/stage" \
     GA_UPLINK_PATH_PROBE="$WORK/path-probe" GA_UPLINK_PATHS_DIR="$WORK/paths" NM_CONN="${NM_CONN:-}" \
     PROBE_VERDICT="${PROBE_VERDICT:-clean}" PROBE_LOG="$WORK/probe.log" GA_UPLINK_STRIKE_GAP_S=0 PROBE_DIR="$WORK" GA_UPLINK_FAILOVER="${GA_UPLINK_FAILOVER:-1}" GA_UPLINK_HIST_DIR="$WORK/hist" GA_UPLINK_SWITCH_KEEP="${GA_UPLINK_SWITCH_KEEP:-20}" \
-    GA_LADDER_NOW="${4:-1000000}" GA_LADDER_COOLDOWN_S=900 GA_LADDER_RECHECK="${GA_LADDER_RECHECK:-0}" \
+    GA_LADDER_NOW="${RUN_NOW-${4:-1000000}}" GA_LADDER_COOLDOWN_S=900 GA_LADDER_RECHECK="${GA_LADDER_RECHECK:-0}" \
       timeout 60 sh "$LADDER" >/dev/null 2>&1
 }
 rescans() { grep -c "device wifi rescan" "$WORK/nm.log"; }
@@ -1132,11 +1132,11 @@ STUB
 chmod +x "$WORK/systemctl"
 dsp() {   # dsp <iface> <action> [carrier] [extra env...]  -> number of systemctl starts
     _if="$1"; _ac="$2"; _cr="${3:-0}"; shift 3 2>/dev/null || shift $#
-    mkdir -p "$WORK/dsys/$_if"; printf '%s\n' "$_cr" > "$WORK/dsys/$_if/carrier"
+    mkdir -p "$WORK/dsys/$_if"; if [ "$_cr" = missing ]; then rm -f "$WORK/dsys/$_if/carrier"; else printf '%s\n' "$_cr" > "$WORK/dsys/$_if/carrier"; fi
     : > "$WORK/sc.log"
     env SC_LOG="$WORK/sc.log" GA_SYSTEMCTL="$WORK/systemctl" GA_LADDER_SYS_NET="$WORK/dsys" GA_BOARD_CONF="$WORK/no-board.conf" \
         GA_LADDER_TRIGGER_STAMP="$WORK/trigger.stamp" GA_LADDER_TRIGGER_DELAY_S=0 "$@" sh "$DISP" "$_if" "$_ac" >/dev/null 2>&1
-    grep -c "start --no-block ga-uplink-ladder.service" "$WORK/sc.log"
+    grep -c "^start --no-block ga-uplink-ladder.service$" "$WORK/sc.log"
 }
 rm -f "$WORK/trigger.stamp"
 [ "$(dsp eth0 down 0)" = 1 ] && PASS "SPEED-03a eth0 down with no carrier: one start of the ladder" || FAIL "SPEED-03a" "no start"
@@ -1153,6 +1153,10 @@ rm -f "$WORK/trigger.stamp"
 [ "$(dsp end0 down 0 GA_BOARD_CONF="$WORK/dsgw-board.conf")" = 1 ] && PASS "SPEED-03f the board's wired interface (GA_ETH_IFACE=end0) is the one watched" || FAIL "SPEED-03f" "end0 ignored"
 rm -f "$WORK/trigger.stamp"
 [ "$(dsp eth0 down 0 GA_BOARD_CONF="$WORK/dsgw-board.conf")" = 0 ] && PASS "SPEED-03g must-not-flag: on that board eth0 is not the wired interface" || FAIL "SPEED-03g" "eth0 started on the DSGW"
+printf 'GARBAGE\n' > "$WORK/trigger.stamp"
+[ "$(dsp eth0 down 0)" = 1 ] && PASS "SPEED-03h a corrupt debounce stamp counts as no stamp: the ladder is started" || FAIL "SPEED-03h" "corrupt stamp stopped the start"
+rm -f "$WORK/trigger.stamp"
+[ "$(dsp eth0 down missing)" = 0 ] && PASS "SPEED-03i must-not-flag: an UNREADABLE carrier is not a lost carrier" || FAIL "SPEED-03i" "started on an unreadable carrier"
 reset_state
 
 # ── Odoo #2373 review: the guards of the carrier logic, one check each (a mutant of each must go red) ──
@@ -1169,7 +1173,7 @@ cr_reset() {   # a device on the Wi-Fi, the Ethernet parked + tried + scored 0/3
     printf '1\n' > "$WORK/sys/eth0/carrier"; printf '0\n' > "$WORK/state.carrier"
     echo 9999999 > "$WORK/parked/$ETHN"; echo 9999999 > "$WORK/tried/$ETHN"; echo "eth0 0 3 999000" > "$WORK/state.scores.d/$ETHK"
 }
-cr_tick() { NM_SCAN="$WORK/cr-scan" tick full "$WORK/cr-profiles" 1000000; }
+cr_tick() { NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000; }
 cr_held() { [ -f "$WORK/parked/$ETHN" ] || [ -f "$WORK/tried/$ETHN" ] || [ -f "$WORK/state.scores.d/$ETHK" ]; }
 cr_reset; cr_tick
 [ ! -f "$WORK/parked/$ETHN" ] && PASS "CARRIER-01a carrier 0 -> 1: the park cooldown of the Ethernet profile is dropped" || FAIL "CARRIER-01a" "still parked"
@@ -1213,6 +1217,35 @@ chmod +x "$WORK/nmcli-tail"
 sc_reset; printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"
 GA_LADDER_RECHECK=1 GA_NMCLI_OVERRIDE="$WORK/nmcli-tail" NMCLI_REAL="$WORK/nmcli" TAIL_SYS="$WORK/sys/eth0/carrier" NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
 [ "$(probed)" -ge 4 ] && PASS "CARRIER-06 a carrier loss in the tail of a run gets one more pass in the same run (forced checks: $(probed))" || FAIL "CARRIER-06" "forced checks: $(probed) (3 = no extra pass)"
+
+# the early release only helps (and only runs) while the device is OFFLINE: with a working uplink nothing is released
+cr_reset; NM_SCAN="$WORK/cr-scan" tick full "$WORK/cr-profiles" 1000000
+cr_held && PASS "CARRIER-01f must-not-flag: carrier 0 -> 1 while the device is online (verdict full): nothing is released early" || FAIL "CARRIER-01f" "released while online"
+# an unreadable carrier does not overwrite a recorded 0 (the next real 1 must still be an edge)
+cr_reset; rm -f "$WORK/sys/eth0/carrier"; cr_tick
+[ "$(cat "$WORK/state.carrier" 2>/dev/null)" = 0 ] && PASS "CARRIER-01g an unreadable carrier leaves the recorded 0 alone" || FAIL "CARRIER-01g" "record is now '$(cat "$WORK/state.carrier" 2>/dev/null)'"
+# the shortcut also finds a profile that names no interface (the board's wired one is meant)
+sc_reset; NM_IFACE_NONE=1 NM_SCAN="$WORK/cr-scan" tick none "$WORK/cr-profiles" 1000000
+grep -q "connection up" "$WORK/nm.all" && PASS "CARRIER-04e a profile without interface-name: the board's wired interface carries the verdict (cable lost -> first check)" || FAIL "CARRIER-04e" "strikes=$(sc_strikes)"
+sc_reset; printf '1\n' > "$WORK/sys/other-carrier-ok" 2>/dev/null; mkdir -p "$WORK/sys/enx9"; printf '1\n' > "$WORK/sys/enx9/carrier"; NM_IFACE=enx9 NM_SCAN="$WORK/cr-scan" tick none "$WORK/cr-profiles" 1000000
+[ "$(sc_strikes)" = 1 ] && ! grep -q "connection up" "$WORK/nm.all" && PASS "CARRIER-04f must-not-flag: the profile names ANOTHER interface whose carrier is on: not lost" || FAIL "CARRIER-04f" "strikes=$(sc_strikes)"
+# F2: the tail pass only when the cable was still IN at the start of the run (here it was out already, strikes at the threshold)
+sc_reset; printf '3\n' > "$WORK/state"; GA_LADDER_RECHECK=1 NM_SCAN="$WORK/scan-none" tick none "$WORK/cr-only-eth" 1000000
+[ "$(probed)" = 1 ] && PASS "CARRIER-06a no tail pass when the carrier was already gone at the start of the run (forced checks: $(probed))" || FAIL "CARRIER-06a" "forced checks: $(probed) (2 = a second pass every tick)"
+# ... and not with the re-check off
+sc_reset; printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"
+cat > "$WORK/nmcli-flip" <<'STUB'
+#!/bin/sh
+"$NMCLI_REAL" "$@"
+case "$*" in *"networking connectivity check"*) printf '0\n' > "$TAIL_SYS"; : > "$IP_ROUTE" ;; esac
+STUB
+chmod +x "$WORK/nmcli-flip"
+GA_LADDER_RECHECK=0 GA_NMCLI_OVERRIDE="$WORK/nmcli-flip" NMCLI_REAL="$WORK/nmcli" TAIL_SYS="$WORK/sys/eth0/carrier" NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000
+[ "$(probed)" = 1 ] && PASS "CARRIER-06b the tail pass is a re-check feature: with GA_LADDER_RECHECK=0 there is none (forced checks: $(probed))" || FAIL "CARRIER-06b" "forced checks: $(probed)"
+# the wait is a REAL wait on a real clock (no pinned time): two waits of 1 s
+sc_reset; printf 'home-wifi:wlan0\n' > "$WORK/active"; printf 'default dev wlan0 scope link\n' > "$WORK/route"; printf '1\n' > "$WORK/sys/eth0/carrier"
+_t0=$(date +%s); RUN_NOW="" GA_LADDER_RECHECK=1 GA_LADDER_RECHECK_S=1 NM_SCAN="$WORK/cr-scan" tick limited "$WORK/cr-profiles" 1000000; _t1=$(date +%s)
+[ $((_t1 - _t0)) -ge 2 ] && PASS "CARRIER-07 the re-check really waits on a real clock (2 x 1 s: $((_t1 - _t0)) s)" || FAIL "CARRIER-07" "took $((_t1 - _t0)) s, expected >= 2"
 reset_state
 
 echo ""

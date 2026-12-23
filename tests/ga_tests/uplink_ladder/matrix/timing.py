@@ -214,7 +214,6 @@ B_T1 = 260
 B_T2 = 860
 B_T4 = 30
 B_T5 = 140
-FO0 = {"GA_UPLINK_FAILOVER": "0"}
 
 
 def _job(a):
@@ -259,22 +258,22 @@ def scenarios(ladder, shell="sh", jobs=0, only=None):
             add(f"T3-{dur}", f"Wi-Fi outage of {dur} s: parked when first seen at once (phase 41) = {best_parks}, when first seen after 119 s (phase 39) = {worst_parks}",
                 (sw[0] > 0) == best_parks and (sw[1] > 0) == worst_parks, f"parks at phase 41 / 39: {sw}")
         # --- T4: carrier lost, no second route comes up by itself (the modem rung was taken down earlier and NetworkManager will not retry it)
-        vals = per_phase("rec", "dsgw", {"spare": "full"}, [(1000, "prim", "nocarrier")], 1500, dict(nm_interval=1, boot_blocked=("spare",), env=FO0), 1000) if want("T4") else None
-        if vals is not None: add("T4", f"cable pulled, no second route up: on the modem within {B_T4} s at every timer phase", all(v is not None and v <= B_T4 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
+        vals = per_phase("rec", "dsgw", {"spare": "full"}, [(1000, "prim", "nocarrier")], 1500, dict(nm_interval=1, boot_blocked=("spare",)), 1000) if want("T4") else None
+        if vals is not None: add("T4", f"cable pulled, no second route up (shipped defaults): on the modem within {B_T4} s at every timer phase", all(v is not None and v <= B_T4 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
         # --- T5: cable replugged on a parked, healed Ethernet while the modem carries
-        vals = per_phase("ret", "dsgw", {"prim": "dead", "spare": "lim3"}, [(1900, "prim", "nocarrier"), (1960, "prim", "full")], 2600, dict(nm_interval=1, env=FO0), (1960, "prim")) if want("T5") else None
-        if vals is not None: add("T5", f"cable replugged on a parked Ethernet: back on it within {B_T5} s at every timer phase", all(v is not None and v <= B_T5 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
+        vals = per_phase("ret", "dsgw", {"prim": "dead", "spare": "lim1"}, [(1900, "prim", "nocarrier"), (1960, "prim", "full")], 2600, dict(nm_interval=1), (1960, "prim")) if want("T5") else None
+        if vals is not None: add("T5", f"cable replugged on a parked Ethernet while the modem does not work (shipped defaults): back on it within {B_T5} s at every timer phase", all(v is not None and v <= B_T5 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
         # --- T6: the cable comes back but the upstream is still dead (a switch or router that reboots): an edge every 11 min for 3 h.
         # A trial that failed blocks the early release of that profile for 60 min; the normal park window still applies.
         if want("T6"):
             edges = [e for k in range(15) for e in ((1900 + 660 * k, "prim", "nocarrier"), (1960 + 660 * k, "prim", "dead"))]
-            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim3"}, edges, 12400, dict(nm_interval=1, env=FO0), None, phases=(1,))[0]
+            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim1"}, edges, 12400, dict(nm_interval=1), None, phases=(1,))[0]
             add("T6", "cable returns every 11 min, upstream dead: at most one early release per 60 min (3 in 3 h), at least the first", 1 <= n <= 3, f"early releases in 3 h: {n}")
         # --- T6b: a trial that SUCCEEDS clears the block: dead upstream, edge (fails, block), upstream heals, the normal window brings the
         # Ethernet back (success), it dies again, edge while the old block would still stand -> released again (2 releases in all)
         if want("T6b"):
             ev = [(1900, "prim", "nocarrier"), (1960, "prim", "dead"), (3000, "prim", "full"), (4300, "prim", "dead"), (4800, "prim", "nocarrier"), (4860, "prim", "dead")]
-            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim3"}, ev, 6000, dict(nm_interval=1, env=FO0), None, phases=(1,))[0]
+            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim1"}, ev, 6000, dict(nm_interval=1), None, phases=(1,))[0]
             add("T6b", "a trial that succeeded cleared the block: the next carrier return releases again (2 early releases)", n == 2, f"early releases: {n}")
     finally:
         pool.close(); pool.join()

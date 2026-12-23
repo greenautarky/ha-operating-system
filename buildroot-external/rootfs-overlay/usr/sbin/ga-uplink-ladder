@@ -137,12 +137,13 @@
 #     not waited for: the cable is not a "maybe". The NetworkManager dispatcher
 #     script 50-ga-uplink-ladder starts a run at once when the wired interface
 #     goes down with no carrier.
-#   * STALE SCORES. A rung we left carries a probe score ("0 of 3") that holds
-#     the device off it. When the wired carrier comes back (0 -> 1) the scores,
-#     the tried-bar and the park cooldown of the Ethernet profiles are dropped:
-#     that verdict describes a cable that is no longer the same cable. At most
-#     one such early release per $GA_LADDER_CARRIER_GAP_S (10 min), so a loose
-#     plug cannot make the device ping-pong.
+#   * STALE SCORES, ONLY WHILE OFFLINE. A rung we left carries a probe score ("0 of 3"), a tried-bar and a park cooldown that hold the
+#     device off it. When the wired carrier comes back (0 -> 1), something is held AND the device has no working internet right now,
+#     they are dropped for the Ethernet profiles, so the cable that was just plugged back can be tried at once. Where a spare carries
+#     the device (verdict full) nothing is released: the normal park window still brings the rung back. The release is a trial: if it
+#     fails there is no further early release for that profile for $GA_LADDER_CARRIER_BLOCK_S (60 min); a trial that succeeds clears
+#     it. At most one early release per $GA_LADDER_CARRIER_GAP_S (10 min). With the shipped GA_UPLINK_FAILOVER=1 this is reached when
+#     the metric failover hands over to the rung logic (no clean alternative, a single uplink, a spare that does not work).
 #
 # It writes /mnt/data/supervisor/share/ga-uplink.json on every change, so the
 # fleet can see which rung a device stands on and why it moved. An uplink that
@@ -660,6 +661,7 @@ carrier_lost_rung() {
     [ -n "$_cs" ] && [ "$_cs" != none ] || return 0
     [ "$(profile_type "$_cs")" = 802-3-ethernet ] || return 0
     _ci2=$($NMCLI -t -f connection.interface-name connection show "$_cs" 2>/dev/null | cut -d: -f2-)
+    [ -n "$_ci2" ] || _ci2=$ETH_IF   # a profile that names no interface is the board's wired one
     [ -n "$_ci2" ] && [ "$(cat "$SYS_NET/$_ci2/carrier" 2>/dev/null)" = 0 ] && echo "$_cs"
     return 0
 }
@@ -673,6 +675,13 @@ carrier_edges() {
     _clr=$(cat "$CARRIER_REL" 2>/dev/null); case "$_clr" in ''|*[!0-9]*) _clr=0 ;; esac
     if [ $((NOW - _clr)) -lt "$CARRIER_GAP_S" ]; then
         log notice "$ETH_IF carrier is back, but the last early release was $((NOW - _clr))s ago (min ${CARRIER_GAP_S}s) - the scores stay"
+        return 0
+    fi
+    # Only where it helps: something is held back AND the device is offline right now. With a working uplink under it the held rung
+    # is not worth a trial (a failed one would cost a verified switch); the normal park window still brings it back.
+    [ -n "$(ls "$PARK_DIR" "$TRIED_DIR" "$SCORE_D" 2>/dev/null | head -1)" ] || return 0
+    if [ "$(forced_verdict)" = full ]; then
+        log notice "$ETH_IF carrier is back, the device is online on '$(active_connection)' - nothing is released early"
         return 0
     fi
     echo "$NOW" > "$CARRIER_REL" 2>/dev/null
@@ -1186,6 +1195,7 @@ mesh_after_switch() {
 
 main() {
     observe_start
+    CARRIER_START=$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)
     _pass=0
     while :; do
         RECHECK_WANTED=0
@@ -1198,7 +1208,8 @@ main() {
     done
     # A carrier loss that fell into the tail of this run (after the last pass) must not wait for the next timer tick:
     # systemd drops a start request that arrives while the unit is running.
-    if [ "$RECHECK" = 1 ] && [ "$SHORTCUT_DONE" = 0 ] && [ -z "$(default_dev)" ] && [ -n "$(carrier_lost_rung)" ]; then
+    # (only when the cable was still in at the START of the run: a carrier that was already gone was seen by the passes above)
+    if [ "$RECHECK" = 1 ] && [ "$CARRIER_START" = 1 ] && [ "$SHORTCUT_DONE" = 0 ] && [ -z "$(default_dev)" ] && [ -n "$(carrier_lost_rung)" ]; then
         log notice "carrier lost while this run was active and no default route is left - looking once more"
         RECHECK_WANTED=0; main_body "$@"; _rc=$?
     fi
@@ -1240,8 +1251,11 @@ main_body() {
 
     if failover_tick; then
         PATHS_JSON="[$(cat "$PATHS_DIR"/*.json 2>/dev/null | paste -sd, -)]"
-        _a=$(active_connection)
-        write_status "${_a:-none}" "$(cached_verdict)" 0
+        _a=$(active_connection); _cv=$(cached_verdict)
+        # the failover (route metric) decided this tick, so the full-verdict branch below does not run: a trial that has carried the device
+        # and is full has succeeded here too
+        [ "$_cv" = full ] && [ -n "$_a" ] && trial_ok "$_a"
+        write_status "${_a:-none}" "$_cv" 0
         return 0
     fi
 
