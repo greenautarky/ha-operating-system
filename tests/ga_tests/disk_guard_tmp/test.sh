@@ -152,7 +152,7 @@ else
     else echo "  note: root with its own network namespace cannot load nft rules either: $(echo "$err" | head -n 1)"; fi
 fi
 [ -n "$NETBW" ] || { echo "FAIL: nft cannot load rules in any network namespace here - the firewall cases must not pass without running"; exit 1; }
-echo "  note: firewall cases run in [${NS_ROOT:+root, own mount and network namespace}${NS_ROOT:-$NETBW}]"
+if [ -n "$NS_ROOT" ]; then echo "  note: firewall cases run as root in their own mount and network namespace"; else echo "  note: firewall cases run in [$NETBW]"; fi
 BW="$NETBW"
 RULES_ON='nft list table inet ga_firewall 2>/dev/null | grep -q "dport 22222\|dport { 80, 8123, 22222 }\|22222"'
 case_ "DGT-33 firewall: loads although /tmp is full (the script no longer uses it)" 'head -c 20000000 /dev/zero > /tmp/a 2>/dev/null; sh /run/fw > /run/fw.out 2>&1' "$RULES_ON"' && grep -q "active (allowlist)" /run/fw.out'
