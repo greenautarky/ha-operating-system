@@ -113,13 +113,13 @@ abort() { echo "DRILL ABORTED (not a verdict): $*" >&2; exit 2; }
 echo "=== Reset drill ($MODE) ==="
 
 # --- preconditions -----------------------------------------------------------
-rsh ping 'echo OK' | grep -q OK || abort "device not reachable"
+grep <<<"$(rsh ping 'echo OK')" -q OK || abort "device not reachable"
 BOOT_BEFORE="$(rsh boot_id 'cat /proc/sys/kernel/random/boot_id' | tr -d '[:space:]')"
 [ -n "$BOOT_BEFORE" ] || abort "cannot read boot_id"
 CRASH_BEFORE="$(rsh crash_count 'wc -l < /mnt/data/crash_history.log 2>/dev/null || echo 0' | tr -d '[:space:]')"
 case "$CRASH_BEFORE" in ''|*[!0-9]*) abort "cannot read crash_history.log line count ('$CRASH_BEFORE')" ;; esac
 # the live marker is what makes the NEXT boot detect an unclean stop
-rsh marker 'test -f /mnt/data/.ga_unclean_shutdown && echo MARKER' | grep -q MARKER \
+grep <<<"$(rsh marker 'test -f /mnt/data/.ga_unclean_shutdown && echo MARKER')" -q MARKER \
     || abort "/mnt/data/.ga_unclean_shutdown absent before the reset - ga-crash-marker has not run, the drill would prove nothing"
 START_EPOCH="$(rsh epoch 'date +%s' | tr -d '[:space:]')"
 case "$START_EPOCH" in ''|*[!0-9]*) abort "cannot read device time" ;; esac
@@ -134,7 +134,7 @@ SLOT_Q='rauc status --output-format=json 2>/dev/null | jq -r .booted 2>/dev/null
 if [ "$MODE" = ota ]; then
     SLOT_BEFORE="$(rsh slot "$SLOT_Q" | tr -d '[:space:]')"
     case "$SLOT_BEFORE" in ''|null) abort "cannot read the booted RAUC slot - an OTA drill could not tell the OTA path from a plain reboot" ;; esac
-    rsh bundle "test -s '$BUNDLE' && echo BUNDLE" | grep -q BUNDLE || abort "bundle $BUNDLE not on the device"
+    grep <<<"$(rsh bundle "test -s '$BUNDLE' && echo BUNDLE")" -q BUNDLE || abort "bundle $BUNDLE not on the device"
 fi
 
 # --- the reset ---------------------------------------------------------------
@@ -143,7 +143,7 @@ if [ "$MODE" = ota ]; then
     echo "  triggering the OTA path (rauc install $BUNDLE, then ga-rauc-install's delayed reboot)..."
     out="$(timeout "$OTA_INSTALL_TIMEOUT" ssh $SSH_OPTS "$TARGET" "# trigger_ota
 rauc install '$BUNDLE' >/tmp/ga-reset-drill-ota.log 2>&1 && systemd-run --quiet --no-block --unit=ga-reset-drill-ota sh -c 'sleep 5 && systemctl reboot' && echo OTA-TRIGGER-OK" 2>/dev/null)"
-    printf '%s' "$out" | grep -q OTA-TRIGGER-OK || abort "rauc install / reboot arming failed on the device (see /tmp/ga-reset-drill-ota.log there) - no OTA reboot happened"
+    grep <<<"$out" -q OTA-TRIGGER-OK || abort "rauc install / reboot arming failed on the device (see /tmp/ga-reset-drill-ota.log there) - no OTA reboot happened"
     sleep 1 &
 elif [ "$MODE" = unclean ]; then
     echo "  triggering UNCLEAN reset (sysrq b: no sync, no unmount)..."
@@ -190,11 +190,11 @@ fi
 # --- b: ga-boot-check journal line (this boot) --------------------------------
 JL="$(rsh bootcheck_journal 'journalctl -u ga-boot-check.service -b 0 --no-pager -q 2>/dev/null')"
 if [ "$MODE" = unclean ]; then
-    if printf '%s' "$JL" | grep -q "UNCLEAN SHUTDOWN DETECTED"; then ok "(b) ga-boot-check logged UNCLEAN SHUTDOWN DETECTED in this boot's journal"
+    if grep <<<"$JL" -q "UNCLEAN SHUTDOWN DETECTED"; then ok "(b) ga-boot-check logged UNCLEAN SHUTDOWN DETECTED in this boot's journal"
     else bad "(b) ga-boot-check did NOT log UNCLEAN SHUTDOWN DETECTED in this boot's journal"; fi
 else
-    if printf '%s' "$JL" | grep -q "UNCLEAN SHUTDOWN DETECTED"; then bad "(b) clean reboot WRONGLY logged UNCLEAN SHUTDOWN DETECTED"
-    elif printf '%s' "$JL" | grep -q "Clean boot"; then ok "(b) clean reboot: ga-boot-check reported a clean boot"
+    if grep <<<"$JL" -q "UNCLEAN SHUTDOWN DETECTED"; then bad "(b) clean reboot WRONGLY logged UNCLEAN SHUTDOWN DETECTED"
+    elif grep <<<"$JL" -q "Clean boot"; then ok "(b) clean reboot: ga-boot-check reported a clean boot"
     else bad "(b) clean reboot: no ga-boot-check output at all in this boot's journal (check proves nothing)"; fi
 fi
 

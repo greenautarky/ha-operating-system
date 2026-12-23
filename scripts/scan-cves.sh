@@ -540,7 +540,7 @@ scan_one_image() {
   # to this check (stated, not hidden: see docs/CVE-HANDLING.md).
   while IFS= read -r x; do
     [[ -z "$x" ]] && continue
-    printf '%s\n' ${go_all[@]+"${go_all[@]}"} | grep -qxF -- "$x" || gap+=("$x")
+    grep -qxF -- "$x" <<<"$(printf '%s\n' ${go_all[@]+"${go_all[@]}"})" || gap+=("$x")
   done <<<"$go_trivy"
   if [[ ${#gap[@]} -gt 0 ]]; then
     echo "  WARN: INVENTORY GAP — trivy evaluated Go binar(ies) syft did not list: ${gap[*]}"
@@ -864,7 +864,7 @@ if [[ -n "$ROOTFS" ]]; then
     while IFS= read -r _x; do
       [[ -z "$_x" ]] && continue
       _evaluated+=("$_x")
-      printf '%s\n' ${_go_all[@]+"${_go_all[@]}"} | grep -qxF -- "$_x" || _gap+=("$_x")
+      grep -qxF -- "$_x" <<<"$(printf '%s\n' ${_go_all[@]+"${_go_all[@]}"})" || _gap+=("$_x")
     done <<<"$_go_trivy"
     if [[ ${#_gap[@]} -gt 0 ]]; then
       echo "  WARN: INVENTORY GAP — trivy evaluated Go binar(ies) syft did not list: ${_gap[*]}"
@@ -991,7 +991,7 @@ check_package_coverage() {
   echo "  GA-added package symbols: ${#delta[@]} ($(basename "$GA_DEFCONFIG") minus ${#base_files[@]} upstream HAOS defconfig(s))"
   local must
   for must in $COVERAGE_MUST_SEE; do
-    if ! printf '%s\n' ${delta[@]+"${delta[@]}"} | grep -qxF -- "$must"; then
+    if ! grep -qxF -- "$must" <<<"$(printf '%s\n' ${delta[@]+"${delta[@]}"})"; then
       echo "  ERROR: the delta parser did not find BR2_PACKAGE_${must} — it has lost its subject"
       PKGCOV_BROKEN=$((PKGCOV_BROKEN + 1))
     fi

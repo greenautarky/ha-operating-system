@@ -61,7 +61,7 @@ _bad()  { fail=$((fail+1)); printf "  ${RED}FAIL${RESET}  %s\n" "$1"; }
 # exactly one definition of each pattern in the repository.
 _defs="$(grep -E "^ *(ALLOW|ADDR|OPEN|OPEN_BENIGN|CRED|PLACEHOLDER)='" "$WORKFLOW" | sed -E 's/^ *//')"
 for _v in ALLOW ADDR OPEN OPEN_BENIGN CRED PLACEHOLDER; do
-  printf '%s\n' "$_defs" | grep -q "^${_v}=" || {
+  grep <<<"$_defs" -q "^${_v}=" || {
     echo "ERROR: could not extract ${_v} from $(basename "$WORKFLOW")." >&2
     echo "       The gate was restructured and this self-test no longer reads" >&2
     echo "       the real patterns. That is a FAILURE, not a skip: a self-test" >&2
@@ -81,14 +81,14 @@ _flags() {
   local f="$1" clean
   clean="$(sed -E "$ALLOW" "$f")"
   local hit=""
-  printf '%s\n' "$clean" | grep -qE  -- "$ADDR" && hit+="ADDR "
+  grep <<<"$clean" -qE  -- "$ADDR" && hit+="ADDR "
   # Same two steps as the gate's scan(): match OPEN, then drop the one benign
   # test-declaration shape. Read from the workflow like every other pattern.
-  if printf '%s\n' "$clean" | grep -qiE -- "$OPEN"; then
-    printf '%s\n' "$clean" | grep -iE -- "$OPEN" | grep -qvE -- "$OPEN_BENIGN" && hit+="OPEN "
+  if grep <<<"$clean" -qiE -- "$OPEN"; then
+    _m=$(grep -iE -- "$OPEN" <<<"$clean"); [[ -n "$_m" ]] && grep -qvE -- "$OPEN_BENIGN" <<<"$_m" && hit+="OPEN "
   fi
-  if printf '%s\n' "$clean" | grep -qiE -- "$CRED"; then
-    printf '%s\n' "$clean" | grep -iE -- "$CRED" | grep -qvE -- "$PLACEHOLDER" && hit+="CRED "
+  if grep <<<"$clean" -qiE -- "$CRED"; then
+    _m=$(grep -iE -- "$CRED" <<<"$clean"); [[ -n "$_m" ]] && grep -qvE -- "$PLACEHOLDER" <<<"$_m" && hit+="CRED "
   fi
   printf '%s' "$hit"
 }
