@@ -188,8 +188,17 @@ for f in "$IH_KC" "$DS_KC" "$IH_DEF" "$DS_DEF" "$OVL/usr/libexec/ga-pstore-colle
 ih_chain=()
 base="$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="\(.*\)"/\1/p' "$IH_DEF")"
 frags="$(sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"/\1/p' "$IH_DEF")"
-for p in $base $frags; do ih_chain+=("$(echo "$p" | sed "s#\$(BR2_EXTERNAL_IHOST_PATH)#$IH_DIR#")"); done
-[ "${#ih_chain[@]}" -ge 3 ] || die2 "could not read the iHost kernel fragment chain from $IH_DEF"
+# The iHost kernel 6.18 fragments come from the HAOS submodule (like the DSGW-210's). Where it is checked
+# out they take part in the chain; where it is not (the DSGW-210 case above), the GA kernel.config, last in
+# the chain, sets every value explicitly and alone decides. A GA-owned file that is missing still fails.
+haos_missing=0
+for p in $base $frags; do
+  q="$(echo "$p" | sed -e "s#\$(BR2_EXTERNAL_IHOST_PATH)#$IH_DIR#" -e "s#\$(BR2_EXTERNAL_HAOS_PATH)#$ROOT/haos/buildroot-external#")"
+  if [ ! -f "$q" ] && [[ "$q" == "$ROOT/haos/"* ]]; then haos_missing=1; continue; fi
+  ih_chain+=("$q")
+done
+[ "$haos_missing" = 0 ] || echo "  note  haos submodule not checked out: the iHost GA kernel.config alone decides (as for the DSGW-210)"
+[ "${#ih_chain[@]}" -ge 2 ] || die2 "could not read the iHost kernel fragment chain from $IH_DEF"
 for f in "${ih_chain[@]}"; do [ -f "$f" ] || die2 "iHost chain file missing: $f"; done
 [ "${ih_chain[$((${#ih_chain[@]} - 1))]}" = "$IH_KC" ] && ok "iHost: GA kernel.config is the last fragment (KC_ORDER)" || bad "iHost KC_ORDER: GA kernel.config is not last in $IH_DEF"
 dsfr="$(sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"/\1/p' "$DS_DEF")"
@@ -200,7 +209,7 @@ t="$(check_kcfg 1 "${ih_chain[@]}" | sort | tr '\n' ' ')"; [ -z "$t" ] && ok "iH
 # last and sets every value explicitly, so it alone decides. PSTORE_PMSG not required there.
 t="$(check_kcfg 0 "$DS_KC" | sort | tr '\n' ' ')"; [ -z "$t" ] && ok "DSGW-210 kernel config effective: pstore + hang panic" || bad "DSGW-210 kernel config: $t"
 
-PATCH="$IH_DIR/board/sonoff/ihost/patches/linux/0006-rv1126-ihost-ramoops.patch"
+PATCH="$IH_DIR/board/sonoff/ihost/patches/linux/6.18.71/0006-rv1126-ihost-ramoops.patch"
 EXPECTED="$ROOT/tests/ga_tests/build/reference/rv1126-sonoff-ihost.dtsi.expected"
 DS_DTS="$DS_DIR/board/dusun/dsgw210/dts/rockchip/rk3328-dsgw210.dts"
 for f in "$PATCH" "$EXPECTED" "$DS_DTS"; do [ -f "$f" ] || die2 "live file missing: $f"; done

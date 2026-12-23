@@ -72,7 +72,7 @@ done < "$HERE/overlay-refresh.txt"
 # Drop an entry once the fixtures are re-captured from a bake that carries it.
 # 0006-rv1126-ihost-ramoops.patch: pstore/ramoops reserved-memory node, Odoo #2101
 if [ "$BOARD" = ihost ]; then
-  _dtp="$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/0006-rv1126-ihost-ramoops.patch"
+  _dtp="$ROOT/buildroot-ihost/board/sonoff/ihost/patches/linux/6.18.71/0006-rv1126-ihost-ramoops.patch"
   for _kd in "$OUT"/build/linux-[0-9]*; do
     [ -f "$_kd/arch/arm/boot/dts/rockchip/rv1126-sonoff-ihost.dtsi" ] || continue
     patch -s -N -p1 -d "$_kd" < "$_dtp" >&2 || { echo "make-fixture: $_dtp does not apply to the fixture dtsi in $_kd" >&2; exit 2; }
