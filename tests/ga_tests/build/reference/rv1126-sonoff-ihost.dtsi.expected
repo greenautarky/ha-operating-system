@@ -68,6 +68,13 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&wifi_enable_h>;
 		reset-gpios = <&gpio1 RK_PD0 GPIO_ACTIVE_LOW>;
+		/*
+		 * GA: a real reset pulse and a settle time after release. Without
+		 * them the RTL8723DS can come back unprobeable after a warm
+		 * restart (values to be tuned on a bench unit).
+		 */
+		post-power-on-delay-ms = <100>;
+		power-off-delay-us = <100000>;
 	};
 };
 
