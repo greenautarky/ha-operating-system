@@ -156,7 +156,7 @@ class World:
             # The tick matrix judges the per-tick strike logic: one strike per 120 s run (the behaviour its known findings and
             # mutant scenarios were established on). The device default (fast re-check inside a run, Odoo #2373) is covered by
             # the scenarios that set GA_LADDER_RECHECK=1, by the healthy-device golden run both ways, and by matrix/timing.py.
-            "GA_LADDER_RECHECK": "0",
+            "GA_LADDER_RECHECK": os.environ.get("MATRIX_RECHECK", "0"),   # MATRIX_RECHECK=1: run the WHOLE matrix with the device default
         })
         if self.b["modem"]: e["GA_BUILTIN_MODEM"] = "1"
         # The board's wired interface comes from ga-board.conf (GA_ETH_IFACE; end0 on the DSGW), as on a device. Before

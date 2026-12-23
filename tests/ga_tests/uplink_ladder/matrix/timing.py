@@ -157,6 +157,10 @@ def run_timeline(ladder, board, init, events, phase, until, env=None, nm_interva
             end = int(_rd(w.W, "clock"))
             _sample(w.W, end)
             runs.append({"start": t, "end": end, "rc": p.returncode, "stderr": p.stderr.strip()[-200:], "pre": pre, "post": w.top()})
+            # systemd DROPS a start request that arrives while the unit is running (it is not queued): a dispatcher start that fell
+            # inside this run is gone; only the ladder's own end-of-run look at the carrier can still react
+            keep = [x for x in sorted(int(x) for x in _rd(w.W, "triggers").split() if x) if x > end]
+            open(f"{w.W}/triggers", "w").write("".join(f"{x}\n" for x in keep))
             timer = max(t + PERIOD, end)
         samples = [json.loads(l) for l in _rd(w.W, "samples").split("\n") if l]
         log = [l.split("|", 2) for l in _rd(w.W, "log.txt").split("\n") if l.count("|") >= 2]
@@ -220,6 +224,7 @@ def _job(a):
     if kind == "rec": return recovery_s(r, arg)
     if kind == "ret": return return_s(r, arg[0], arg[1])
     if kind == "park": return parks(r)
+    if kind == "rel": return sum(1 for l in r["log"] if "carrier is back - the old score" in l[2])
     if kind == "sw": return switches(r)
 
 
@@ -230,8 +235,8 @@ def scenarios(ladder, shell="sh", jobs=0, only=None):
     def add(i, text, ok, detail): out.append((i, text, bool(ok), detail))
     want = lambda i: only is None or i in only
     pool = Pool(jobs or os.cpu_count() or 2)
-    def per_phase(kind, board, init, events, until, kw, arg):
-        return pool.map(_job, [(kind, ladder, shell, board, init, events, ph, until, kw(ph) if callable(kw) else kw, arg) for ph in PHASES], chunksize=1)
+    def per_phase(kind, board, init, events, until, kw, arg, phases=None):
+        return pool.map(_job, [(kind, ladder, shell, board, init, events, ph, until, kw(ph) if callable(kw) else kw, arg) for ph in (phases or PHASES)], chunksize=1)
     try:
         # --- T1 / T2: the customer Wi-Fi loses its internet while the dongle works (iHost)
         for tid, nm_i, bound, label in (("T1", 1, B_T1, "NetworkManager verdict fresh on every tick"), ("T2", 600, B_T2, "NetworkManager verdict as shipped (periodic check every 600 s)")):
@@ -246,12 +251,31 @@ def scenarios(ladder, shell="sh", jobs=0, only=None):
             sw = per_phase("park", "ihost", {"spare": "full"}, [(1000, "prim", "dead"), (1000 + dur, "prim", "full")], 1000 + dur + 500, dict(nm_interval=1), None)
             add(f"T3-{dur}", f"Wi-Fi outage of {dur} s: " + ("parked at every phase (the check is not dead)" if expect else "never parked at any phase (no flapping on a blip)"),
                 all(n > 0 for n in sw) if expect else all(n == 0 for n in sw), f"parks per phase {list(PHASES)}: {sw}")
+        # --- T3b: the NEW switch window, written down as intended. An outage must be seen failing for 120 s in a row: it is first seen at
+        # the next timer run (phase 41: run at +1 s; phase 39: run at -1 s, next at +119 s), then re-checked twice, 60 s apart.
+        for dur, best_parks, worst_parks in ((125, True, False), (150, True, False), (200, True, False), (250, True, True)):
+            if not want(f"T3-{dur}"): continue
+            sw = per_phase("park", "ihost", {"spare": "full"}, [(1000, "prim", "dead"), (1000 + dur, "prim", "full")], 1000 + dur + 500, dict(nm_interval=1), None, phases=(41, 39))
+            add(f"T3-{dur}", f"Wi-Fi outage of {dur} s: parked when first seen at once (phase 41) = {best_parks}, when first seen after 119 s (phase 39) = {worst_parks}",
+                (sw[0] > 0) == best_parks and (sw[1] > 0) == worst_parks, f"parks at phase 41 / 39: {sw}")
         # --- T4: carrier lost, no second route comes up by itself (the modem rung was taken down earlier and NetworkManager will not retry it)
         vals = per_phase("rec", "dsgw", {"spare": "full"}, [(1000, "prim", "nocarrier")], 1500, dict(nm_interval=1, boot_blocked=("spare",), env=FO0), 1000) if want("T4") else None
         if vals is not None: add("T4", f"cable pulled, no second route up: on the modem within {B_T4} s at every timer phase", all(v is not None and v <= B_T4 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
         # --- T5: cable replugged on a parked, healed Ethernet while the modem carries
         vals = per_phase("ret", "dsgw", {"prim": "dead", "spare": "lim3"}, [(1900, "prim", "nocarrier"), (1960, "prim", "full")], 2600, dict(nm_interval=1, env=FO0), (1960, "prim")) if want("T5") else None
         if vals is not None: add("T5", f"cable replugged on a parked Ethernet: back on it within {B_T5} s at every timer phase", all(v is not None and v <= B_T5 for v in vals), f"seconds per phase {list(PHASES)}: {vals}")
+        # --- T6: the cable comes back but the upstream is still dead (a switch or router that reboots): an edge every 11 min for 3 h.
+        # A trial that failed blocks the early release of that profile for 60 min; the normal park window still applies.
+        if want("T6"):
+            edges = [e for k in range(15) for e in ((1900 + 660 * k, "prim", "nocarrier"), (1960 + 660 * k, "prim", "dead"))]
+            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim3"}, edges, 12400, dict(nm_interval=1, env=FO0), None, phases=(1,))[0]
+            add("T6", "cable returns every 11 min, upstream dead: at most one early release per 60 min (3 in 3 h), at least the first", 1 <= n <= 3, f"early releases in 3 h: {n}")
+        # --- T6b: a trial that SUCCEEDS clears the block: dead upstream, edge (fails, block), upstream heals, the normal window brings the
+        # Ethernet back (success), it dies again, edge while the old block would still stand -> released again (2 releases in all)
+        if want("T6b"):
+            ev = [(1900, "prim", "nocarrier"), (1960, "prim", "dead"), (3000, "prim", "full"), (4300, "prim", "dead"), (4800, "prim", "nocarrier"), (4860, "prim", "dead")]
+            n = per_phase("rel", "dsgw", {"prim": "dead", "spare": "lim3"}, ev, 6000, dict(nm_interval=1, env=FO0), None, phases=(1,))[0]
+            add("T6b", "a trial that succeeded cleared the block: the next carrier return releases again (2 early releases)", n == 2, f"early releases: {n}")
     finally:
         pool.close(); pool.join()
     return out
@@ -262,6 +286,8 @@ TIMING_MUTANTS = [
     ("TM1-no-recheck", "the fast re-check is off by default", 'RECHECK="${GA_LADDER_RECHECK:-1}"', 'RECHECK="${GA_LADDER_RECHECK:-0}"', "T1"),
     ("TM2-recheck-too-eager", "the re-check comes after 10 s: two strikes in 20 s", 'RECHECK_S="${GA_LADDER_RECHECK_S:-60}"', 'RECHECK_S="${GA_LADDER_RECHECK_S:-10}"', "T3-100"),
     ("TM3-carrier-loss-waits", "a lost carrier still waits for the strike threshold", '_strikes=$FAIL_THRESHOLD; echo "$_strikes" > "$STATE"', ':', "T4"),
+    ("TM5-no-trial-block", "a failed trial blocks nothing (block 0 s)", 'CARRIER_BLOCK_S="${GA_LADDER_CARRIER_BLOCK_S:-3600}"', 'CARRIER_BLOCK_S="${GA_LADDER_CARRIER_BLOCK_S:-0}"', "T6"),
+    ("TM6-success-keeps-block", "a successful trial does not clear the block", '    _tk=$(park_key "$1"); rm -f "$TRIAL_D/$_tk" "$BLOCK_D/$_tk"', '    _tk=$(park_key "$1"); rm -f "$TRIAL_D/$_tk"', "T6b"),
     ("TM4-stale-score-kept", "a returning carrier does not drop the old score / park", '[ "$_cp" = 0 ] && [ "$_cc" = 1 ] || return 0', 'return 0', "T5"),
 ]
 

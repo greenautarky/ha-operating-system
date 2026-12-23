@@ -108,7 +108,17 @@ STUB
 #!/bin/sh
 echo "systemctl $*" >> "$W/nb.calls"; . "$W/lib.sh"; nb_heal restart; exit 0
 STUB
-    chmod +x "$_d"/nmcli "$_d"/ip "$_d"/logger "$_d"/path-probe "$_d"/netbird "$_d"/systemctl
+    # the ladder's in-run wait (the fast re-check, Odoo #2373): the world's clock moves, and a scripted change of the network happens
+    # during that wait. $W/sleep.script has one line per wait, "<net> <state>" or "-" (nothing), consumed in order.
+    cat > "$_d/sleep" <<'STUB'
+#!/bin/sh
+echo $(( $(cat "$W/now") + ${1:-0} )) > "$W/now"
+[ -s "$W/sleep.script" ] || exit 0
+l=$(sed -n 1p "$W/sleep.script"); sed -i 1d "$W/sleep.script"
+case "$l" in ""|"-") ;; *) set -- $l; echo "$2" > "$W/net.$1" ;; esac
+exit 0
+STUB
+    chmod +x "$_d"/nmcli "$_d"/ip "$_d"/logger "$_d"/path-probe "$_d"/netbird "$_d"/systemctl "$_d"/sleep
 }
 
 # ---- the world's own functions (sourced by every stub) ------------------------
@@ -228,7 +238,7 @@ world_env() {   # the environment the ladder runs with (every path moved into $W
     GA_LADDER_TRIED_DIR="$W/run/tried" GA_LADDER_STATUS="$W/status.json" GA_SHARE_PUBLISH="$PUBLISH_BIN" \
     GA_SHARE_STAGE_DIR="$W/stage" GA_UPLINK_HIST_DIR="$W/hist" GA_LADDER_SYS_NET="$W/sys" \
     GA_BOARD_CONF="$W/no-board.conf" GA_LADDER_RESCAN_WAIT_S=0 GA_UPLINK_STRIKE_GAP_S=0 \
-    GA_LADDER_RECHECK="${GA_LADDER_RECHECK:-0}" GA_LADDER_NOW="$(cat "$W/now")" "$@"
+    GA_LADDER_SLEEP="$W/stubs/sleep" GA_LADDER_NOW="$(cat "$W/now")" "$@"
 }
 
 sim_nm_step() {   # NM's own periodic probe, at its own interval
@@ -262,6 +272,7 @@ sim_reboot() {   # /run is gone, NM re-autoconnects by what is persisted (autoco
 }
 
 # ---- world events the scenarios use ------------------------------------------
+w_sleep_script() { printf '%s\n' "$@" > "$W/sleep.script"; }   # w_sleep_script "-" "NetA full": what happens during the 1st, 2nd ... in-run wait
 w_net()    { echo "$2" > "$W/net.$1"; }                       # w_net NetA limited
 w_air()    {   # w_air NetA 0|1 - the AP vanishes / appears; an associated radio loses it at once
     . "$W/lib.sh"

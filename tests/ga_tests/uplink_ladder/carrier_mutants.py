@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Mutants of the carrier logic of ga-uplink-ladder (Odoo #2373 review): each guard is broken ONCE in a copy of the live script and the
+SPEED/CARRIER checks of test.sh (GA_T_ONLY=1) must turn exactly the named check red, while the live script is green on all of them.
+A mutant that no longer applies (its target text moved) FAILS: a guard test that cannot be broken is not a test (rules 6, 50, 51)."""
+import os, re, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+LADDER = os.environ.get("LADDER") or os.path.abspath(os.path.join(HERE, "../../../buildroot-external/rootfs-overlay/usr/sbin/ga-uplink-ladder"))
+MUT = [
+    ("CARRIER_GAP_S 600 -> 0", 'CARRIER_GAP_S="${GA_LADDER_CARRIER_GAP_S:-600}"', 'CARRIER_GAP_S="${GA_LADDER_CARRIER_GAP_S:-0}"', "CARRIER-02a"),
+    ("shortcut without the empty-default-route condition", 'if [ -z "$_active" ] && [ "$_strikes" -lt "$FAIL_THRESHOLD" ]; then', 'if [ "$_strikes" -lt "$FAIL_THRESHOLD" ]; then', "CARRIER-04b"),
+    ("an unreadable carrier counts as lost", '[ "$(cat "$SYS_NET/$_ci2/carrier" 2>/dev/null)" = 0 ] && echo "$_cs"', '[ "$(cat "$SYS_NET/$_ci2/carrier" 2>/dev/null)" != 1 ] && echo "$_cs"', "CARRIER-04c"),
+    ("tried-bar not dropped on carrier return", 'rm -f "$(score_file "$_n")" "$TRIED_DIR/$_n"\n        [ -f "$PARK_DIR/$_n" ] && echo', 'rm -f "$(score_file "$_n")"\n        [ -f "$PARK_DIR/$_n" ] && echo', "CARRIER-01b"),
+    ("park cooldown not dropped on carrier return", '[ -f "$PARK_DIR/$_n" ] && echo "$NOW" > "$PARK_DIR/$_n"', ':', "CARRIER-01a"),
+    ("score not dropped on carrier return", 'rm -f "$(score_file "$_n")" "$TRIED_DIR/$_n"\n        [ -f "$PARK_DIR/$_n" ] && echo', 'rm -f "$TRIED_DIR/$_n"\n        [ -f "$PARK_DIR/$_n" ] && echo', "CARRIER-01c"),
+    ("no early release at all (edge ignored)", '[ "$_cp" = 0 ] && [ "$_cc" = 1 ] || return 0', 'return 0', "CARRIER-01a"),
+    ("a failed trial blocks nothing", 'if [ "$NOW" -lt "$_bu" ]; then', 'if false; then', "CARRIER-03a"),
+    ("the shortcut leaves the threshold behind when it found no spare", '[ "$SHORTCUT_DONE" = 1 ] && { echo "$_prestrikes" > "$STATE"; _strikes=$_prestrikes; }', ':', "CARRIER-04d"),
+    ("the re-check passes are not bounded by RECHECK_MAX", '[ "$RECHECK_WANTED" = 1 ] && [ "$_pass" -lt "$RECHECK_MAX" ] || break', '[ "$RECHECK_WANTED" = 1 ] || break', "CARRIER-05"),
+    ("no end-of-run look at the carrier", '[ "$SHORTCUT_DONE" = 0 ] && [ -z "$(default_dev)" ]', '[ 1 = 0 ] && [ -z "$(default_dev)" ]', "CARRIER-06"),
+]
+
+
+def run(ladder):
+    env = dict(os.environ, LADDER=ladder, GA_T_ONLY="1")
+    p = subprocess.run(["sh", os.path.join(HERE, "test.sh")], env=env, capture_output=True, text=True)
+    return {m.group(1) for m in re.finditer(r"^\s+FAIL\s+(\S+)", p.stdout, re.M)}, p.stdout
+
+
+def main():
+    src = open(LADDER).read()
+    bad = 0
+    head, _ = run(LADDER)
+    if head: print(f"  FAIL  the live ladder is red on {sorted(head)}"); bad += 1
+    else: print("  PASS  live ladder: every SPEED/CARRIER check green")
+    tmp = tempfile.mkdtemp(prefix="carrier-mutants-")
+    for why, old, new, expect in MUT:
+        if src.count(old) != 1:
+            print(f"  FAIL  mutant '{why}' does not apply ({src.count(old)} occurrences of its target)"); bad += 1; continue
+        dst = os.path.join(tmp, "m.sh"); open(dst, "w").write(src.replace(old, new))
+        red, _ = run(dst)
+        if expect in red: print(f"  PASS  mutant '{why}': {expect} red" + (f" (also {sorted(red - {expect})})" if red - {expect} else ""))
+        else: print(f"  FAIL  mutant '{why}' survives: expected {expect} red, got {sorted(red)}"); bad += 1
+    print(f"carrier mutants: {len(MUT)} mutants, {bad} problem(s)")
+    sys.exit(1 if bad else 0)
+
+
+main()
