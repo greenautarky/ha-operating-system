@@ -34,3 +34,18 @@ updates:
   # The condition to re-enable is not a calendar date, it is a workflow: wire the
   # suite into CI, and restore this block in the same change. A watcher for a
   # suite CI never exercises is what got removed here — not the suite.
+  # /tests/app (appium/wdio harness, not in the image): SECURITY updates only,
+  # grouped into one PR. open-pull-requests-limit 0 switches version updates off
+  # for this directory; Dependabot still raises security updates here. KB #417.
+  - package-ecosystem: "npm"
+    directory: "/tests/app"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    groups:
+      tests-app-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    labels:
+      - "dependencies"
+      - "tests"
