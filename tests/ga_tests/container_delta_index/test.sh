@@ -417,7 +417,7 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   cp "$FXD/apply-from.oci.tar" "$WORK/fx/g127-1"; cp "$FXD/apply-to-go127.oci.tar" "$WORK/fx/g127-2"
   printf 'aarch64\t%s\n' "$(SHA "$GA_CDX_REAL_APPLY")" > "$WORK/pins.apply.real"; printf 'amd64\t%s\n' "$(SHA "$GA_CDX_REAL_CREATE")" > "$WORK/pins.create.real"
   realgen() {  # <script> <outdir> <image-spec> -> $OUT $RC   (root: the apply proof runs the decoder, which refuses non-root)
-    OUT="$($SUDO env -u GA_CDX_VERIFY TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
+    OUT="$($SUDO env -u GA_CDX_VERIFY GA_CDX_TEST=1 TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
       "$1" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$2" --create-tool "$GA_CDX_REAL_CREATE" --apply-tool "$GA_CDX_REAL_APPLY" \
       --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$3" 2>&1)"; RC=$?
   }
@@ -431,7 +431,7 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   ok "CDI-08 the delta the mutant published really is broken: the apply proof refuses it (rc 4, digest mismatch)" "[ $rc -eq 4 ] && echo \"\$VOUT\" | grep -q 'DIFFERS'" "rc=$rc $(echo "$VOUT" | tail -2)"
   # the qemu --apply-runner path with the REAL pinned aarch64 decoder (no pin override): GA_CDX_REAL_APPLY_AARCH64 + qemu-aarch64-static
   if [ -n "${GA_CDX_REAL_APPLY_AARCH64:-}" ] && command -v qemu-aarch64-static >/dev/null 2>&1; then
-    OUT="$($SUDO env -u GA_CDX_VERIFY -u GA_CDX_APPLY_PINS -u GA_CDX_CREATE_PINS TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" \
+    OUT="$($SUDO env -u GA_CDX_VERIFY -u GA_CDX_APPLY_PINS -u GA_CDX_CREATE_PINS GA_CDX_TEST=1 TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$PATH" GA_SKOPEO="$WORK/bin/skopeo" \
       "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/q4" --create-tool "$GA_CDX_REAL_CREATE" \
       --apply-tool "$GA_CDX_REAL_APPLY_AARCH64" --apply-runner qemu-aarch64-static --key "$WORK/good.key" --cert "$WORK/good.crt" --image 'g126|ghcr.io/example/g126|1|2' 2>&1)"; RC=$?
     ok "CDI-08 qemu --apply-runner: the REAL pinned aarch64 decoder (real pin files, no override of them) run under qemu-aarch64-static publishes the go1.26 delta; runner sha256 recorded" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -n \"\$(jq -r '.runner.sha256 // empty' '$WORK/q4/$CD/status.json')\" ]" "rc=$RC $(echo "$OUT" | tail -9)"
