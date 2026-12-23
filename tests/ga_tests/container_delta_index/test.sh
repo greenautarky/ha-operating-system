@@ -381,7 +381,7 @@ printf 'aarch64\t%s\narmv7\t%s\n' "$(SHA "$WORK/bin/fakeapply")" "$(SHA "$WORK/b
 OUT="$(GA_CDX_APPLY_PINS="$WORK/pins.apply2" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --out "$WORK/o40" 2>&1)"; RC=$?
 ok "CDI-14 board dsgw210: the load proof must pass on classic,containerd" "echo \"\$OUT\" | grep -q 'board dsgw210: the load proof must pass on the image store(s): classic,containerd'" "$(echo "$OUT" | head -5)"
 OUT="$(GA_CDX_APPLY_PINS="$WORK/pins.apply2" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board ihost --arch armv7 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image 'ih|ghcr.io/example/ih|1|2' --out "$WORK/o41" 2>&1)"; RC=$?
-ok "CDI-14 board ihost: classic only" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'board ihost: the load proof must pass on the image store(s): classic$'" "rc=$RC $(echo "$OUT" | tail -4)"
+ok "CDI-14 board ihost: classic,containerd (the fleet has both stores)" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'board ihost: the load proof must pass on the image store(s): classic,containerd$'" "rc=$RC $(echo "$OUT" | tail -4)"
 OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" "${GENARGS[@]}" --docker-stores classic --out "$WORK/o42" 2>&1)"; RC=$?
 ok "CDI-14 there is no --docker-stores option any more (the board table decides)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'unknown argument' && [ ! -e '$WORK/o42' ]" "rc=$RC"
 

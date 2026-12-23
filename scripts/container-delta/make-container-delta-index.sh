@@ -151,9 +151,9 @@ for t in jq tar sha256sum awk openssl "$RAUC" "$SKOPEO"; do command -v "$t" >/de
 case "$BOARD" in
   # STORES = the image stores the throwaway-dockerd load proof must pass on (board table, not an option). dsgw210: BOTH the classic
   # overlay2 store and Docker's containerd store (DSGWs run the containerd store); a dsgw210 run that cannot start either daemon
-  # fails and publishes nothing. ihost: classic only (decision of the W1 owner; see the PR for the evidence on what the iHost runs).
+  # fails and publishes nothing. ihost: BOTH too (fresh flashes get the containerd snapshotter, upgraded units keep overlay2; device facts: K10 containerd store, K0 overlay2).
   dsgw210) WANT_ARCH=aarch64; GOARCH_=arm64; SKOPEO_PLAT=(--override-arch arm64); STORES="classic,containerd" ;;
-  ihost)   WANT_ARCH=armv7;   GOARCH_=arm;   SKOPEO_PLAT=(--override-arch arm --override-variant v7); STORES="classic" ;;
+  ihost)   WANT_ARCH=armv7;   GOARCH_=arm;   SKOPEO_PLAT=(--override-arch arm --override-variant v7); STORES="classic,containerd" ;;
   *) die "unknown board '$BOARD' (dsgw210|ihost)" ;;
 esac
 [ "$ARCH" = "$WANT_ARCH" ] || die "board $BOARD runs $WANT_ARCH, not $ARCH"
