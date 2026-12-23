@@ -11,14 +11,14 @@ DG="${GA_DG:-$OV/sbin/ga_disk_guard}"; HS="${GA_HS:-$OV/libexec/ga-host-stats}"
 BW=""
 for c in "bwrap" "sudo -n bwrap"; do timeout 20 $c --unshare-pid --ro-bind / / --proc /proc --dev /dev true 2>/dev/null && { BW="$c"; break; }; done
 [ -n "$BW" ] || { echo "FAIL: bubblewrap cannot create a sandbox here - this suite must not pass without running"; exit 1; }
-W="$(mktemp -d "${HOME}/.dgtmp-XXXXXX")" || exit 1; trap 'rm -rf "${W:?}"' EXIT
+W="$(mktemp -d "${HOME}/.dgtmp-XXXXXX")" || exit 1; trap 'rm -rf "${W:?}" 2>/dev/null || sudo -n rm -rf "${W:?}"' EXIT
 mkdir -p "$W/mnt/data/supervisor/share" "$W/run" "$W/bin"
 cp -a "$OV/libexec" "$W/libexec"; printf '#!/bin/sh\n[ -e /run/hang ] && sleep 60\n[ "$1" = action ] && echo 7\necho "$*" >> /run/wdlog\n' > "$W/libexec/ga-watchdog-log"; chmod 755 "$W/libexec/ga-watchdog-log"   # records what is reported
 printf '#!/bin/sh\ncase "$*" in *vacuum*) echo vacuum >> /run/journal ;; esac\nexit 0\n' > "$W/bin/journalctl"; printf '#!/bin/sh\nexit 0\n' > "$W/bin/docker"; chmod +x "$W/bin/"*
 # The sandbox shows a long uptime: the guard distrusts files older than the boot, and a CI
 # runner may have been up for less than the age of the test files. Only DGT-44 sets its own.
 printf '1000000.00 900000.00\n' > "$W/run/uptime_big"; XB_BASE="--ro-bind $W/run/uptime_big /proc/uptime"
-pass=0; fail=0; XB=""; fw_run=0
+pass=0; fail=0; XB=""; fw_run=0; NS_ROOT=""
 case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guard's output)
     local name="$1" prog
     case "$name" in *firewall*) fw_run=$((fw_run+1)) ;; esac
@@ -26,7 +26,14 @@ case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guar
 $2
 OUT=\$(sh /run/dg 2>&1); { $3; } || { echo \"--- guard output:\"; echo \"\$OUT\"; ls -la /tmp | head -20; ls /run; cat /run/first 2>/dev/null; false; }"
     cp "$DG" "$W/run/dg"; cp "$HS" "$W/run/hs"; rm -f "$W/run/journal" "$W/run/wdlog" "$W/run/hang" "$W/run/opened" "$W/run/swapped" "$W/run/first" "$W/run/mode"; rm -rf "${W:?}/run/ga_disk_guard"
-    if timeout 60 $BW --unshare-pid --ro-bind / / --proc /proc --dev /dev --size 15728640 --tmpfs /tmp --tmpfs /var/log --tmpfs /var/tmp --bind "$W/run" /run --bind "$W/mnt" /mnt \
+    if [ -n "$NS_ROOT" ]; then
+        # Real root and its own mount and network namespace, for the firewall cases on a runner where
+        # nft cannot load rules inside bubblewrap: /tmp, /var/log, /var/tmp, /run and /mnt are private.
+        NSPROG="$prog" NSW="$W" timeout 90 sudo -n --preserve-env=NSPROG,NSW unshare -n -m -p -f --mount-proc bash -c '
+            mount --make-rprivate / && mount -t tmpfs -o size=15728640 tmpfs /tmp && mount -t tmpfs tmpfs /var/log && mount -t tmpfs tmpfs /var/tmp \
+            && mount --bind "$NSW/run" /run && mount --bind "$NSW/mnt" /mnt && mount --bind "$NSW/libexec" /usr/libexec \
+            && mount --bind "$NSW/run/uptime_big" /proc/uptime && exec bash -c "$NSPROG"' > "$W/log" 2>&1
+    elif timeout 60 $BW --unshare-pid --ro-bind / / --proc /proc --dev /dev --size 15728640 --tmpfs /tmp --tmpfs /var/log --tmpfs /var/tmp --bind "$W/run" /run --bind "$W/mnt" /mnt \
         --ro-bind "$W/bin/journalctl" "$(readlink -f "$(command -v journalctl)")" --ro-bind "$W/libexec" /usr/libexec $XB_BASE $XB \
         bash -c "$prog" > "$W/log" 2>&1
     then pass=$((pass+1)); echo "  PASS  $name"; else fail=$((fail+1)); echo "  FAIL  $name"; sed 's/^/        /' "$W/log" | head -25; fi
@@ -132,12 +139,15 @@ BW_SAVED="$BW"
 # separate network namespace under real root on a runner. The first one that loads a table is used; if
 # none does, the suite FAILS (the firewall cases must never be skipped or pass without running).
 NETBW=""
-for c in "$BW_SAVED --unshare-net --unshare-user --uid 0 --gid 0 --cap-add CAP_NET_ADMIN" "sudo -n bwrap --unshare-net --cap-add CAP_NET_ADMIN" "sudo -n unshare -n bwrap --cap-add CAP_NET_ADMIN"; do
-    if err=$(timeout 60 $c --unshare-pid --ro-bind / / --proc /proc --dev /dev "$NFT" add table inet ga_probe 2>&1); then NETBW="$c"; break; fi
-    echo "  note: sandbox [$c] cannot load nft rules: $(echo "$err" | head -n 1)"
-done
+c="$BW_SAVED --unshare-net --unshare-user --uid 0 --gid 0 --cap-add CAP_NET_ADMIN"
+if err=$(timeout 60 $c --unshare-pid --ro-bind / / --proc /proc --dev /dev "$NFT" add table inet ga_probe 2>&1); then NETBW="$c"
+else
+    echo "  note: bubblewrap with a user namespace cannot load nft rules: $(echo "$err" | head -n 1)"
+    if err=$(timeout 60 sudo -n unshare -n "$NFT" add table inet ga_probe 2>&1); then NETBW="$BW_SAVED"; NS_ROOT=1
+    else echo "  note: root with its own network namespace cannot load nft rules either: $(echo "$err" | head -n 1)"; fi
+fi
 [ -n "$NETBW" ] || { echo "FAIL: nft cannot load rules in any network namespace here - the firewall cases must not pass without running"; exit 1; }
-echo "  note: firewall cases run in [$NETBW]"
+echo "  note: firewall cases run in [${NS_ROOT:+root, own mount and network namespace}${NS_ROOT:-$NETBW}]"
 BW="$NETBW"
 RULES_ON='nft list table inet ga_firewall 2>/dev/null | grep -q "dport 22222\|dport { 80, 8123, 22222 }\|22222"'
 case_ "DGT-33 firewall: loads although /tmp is full (the script no longer uses it)" 'head -c 20000000 /dev/zero > /tmp/a 2>/dev/null; sh /run/fw > /run/fw.out 2>&1' "$RULES_ON"' && grep -q "active (allowlist)" /run/fw.out'
@@ -163,7 +173,7 @@ case_ "DGT-45 firewall: running the gate again (also twice at once) keeps the ru
 case_ "DGT-58 firewall: the ruleset file is private (mode 600) while it exists" \
     'mkdir -p /run/p; printf "#!/bin/sh\nif [ \"\$1\" = -f ]; then stat -c %%a \"\$2\" > /run/mode; fi\n[ \"\$1\" != list ]\n" > /run/p/nft; chmod 755 /run/p/nft; umask 022; PATH=/run/p:$PATH sh /run/fw > /run/fw.out 2>&1; rm -rf /run/p' \
     '[ "$(cat /run/mode)" = 600 ]'
-BW="$BW_SAVED"
+BW="$BW_SAVED"; NS_ROOT=""
 D="$OV/lib/systemd/system/zram-tmp.service.d/10-ga-size.conf"
 if [ "$(grep -c '^ExecStart=' "$D")" = 2 ] && [ "$(grep -m1 '^ExecStart=' "$D")" = "ExecStart=" ] && grep -qx 'ExecStart=/usr/libexec/haos-zram -t fs -m tmp -s 64M' "$D"
 then pass=$((pass+1)); echo "  PASS  DGT-30 /tmp size override replaces upstream's command"; else fail=$((fail+1)); echo "  FAIL  DGT-30"; fi
