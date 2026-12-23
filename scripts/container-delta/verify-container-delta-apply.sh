@@ -3,7 +3,7 @@
 # merged root of the BASE image and compare every rebuilt layer with the target image (WP6 W1b/c).
 #
 #   verify-container-delta-apply.sh --apply <ga-oci-delta-apply> --delta <x.ocidelta> --from <base.oci-archive> \
-#       --to <target.oci-archive> [--source <archive whose root is used as source-root; default --from>] [--docker-load] [--mutate-file <path in the root>] [--mutate-large]
+#       --to <target.oci-archive> [--source <archive whose root is used as source-root; default --from>] [--runner "<qemu-user cmd>"] [--docker-load] [--mutate-file <path in the root>] [--mutate-large]
 #
 # Needs root (the decoder refuses otherwise; the base root is extracted with owners). The base layers are merged in
 # order with whiteouts into a scratch dir; the decoder runs with that dir as source-root; then, per layer of the
@@ -12,11 +12,11 @@
 # `docker load`s the rebuilt archive and removes only the image it loaded.
 # Exit: 0 verified; 3 the decoder refused (rc 1) - a wrong source root is caught HERE; 4 the decoder said ok but a
 # digest differs - caught by THIS verify; 2 usage/environment. Last line: "verify: <verdict>".
-# --apply may be a foreign-arch binary run through qemu-user (the caller prefixes nothing: binfmt must exist) .
+# --runner prefixes the decoder, e.g. qemu-aarch64-static for a foreign-arch static decoder (no binfmt needed).
 set -uo pipefail
-APPLY="" DELTA="" FROM="" TO="" SRC="" DL=0 MUT="" MUTL=0
+APPLY="" RUN="" DELTA="" FROM="" TO="" SRC="" DL=0 MUT="" MUTL=0
 while [ $# -gt 0 ]; do case "$1" in
-  --apply) APPLY="${2:-}"; shift 2 ;; --delta) DELTA="${2:-}"; shift 2 ;; --from) FROM="${2:-}"; shift 2 ;;
+  --apply) APPLY="${2:-}"; shift 2 ;; --runner) RUN="${2:-}"; shift 2 ;; --delta) DELTA="${2:-}"; shift 2 ;; --from) FROM="${2:-}"; shift 2 ;;
   --to) TO="${2:-}"; shift 2 ;; --source) SRC="${2:-}"; shift 2 ;; --docker-load) DL=1; shift ;; --mutate-file) MUT="${2:-}"; shift 2 ;; --mutate-large) MUTL=1; shift ;;
   *) echo "verify-container-delta-apply: unknown argument $1" >&2; exit 2 ;; esac; done
 SRC="${SRC:-$FROM}"
@@ -48,7 +48,7 @@ fi
 if [ "$MUTL" = 1 ]; then   # negative test: every regular file over 100 KB of the base root has its first 8 bytes overwritten
   find "$W/src" -type f -size +100k -exec sh -c 'printf XXXXXXXX | dd of="$1" bs=8 count=1 conv=notrunc 2>/dev/null' sh {} \; ; echo "mutated $(find "$W/src" -type f -size +100k | wc -l) files"
 fi
-"$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
+${RUN:+$RUN} "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
 tail -3 "$W/apply.out"
 if [ "$rc" -ne 0 ]; then tail -3 "$W/apply.err" | cut -c1-300; echo "verify: DECODER REFUSED (rc $rc)"; exit 3; fi
 grep -q 'result: ok' "$W/apply.out" || { echo "verify: decoder rc 0 without 'result: ok'"; exit 4; }

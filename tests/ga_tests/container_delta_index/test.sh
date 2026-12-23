@@ -41,6 +41,7 @@ mkkey good; mkkey other
 REL=BOSv1.6.3-rc2; PREV=BOSv1.6.2; D1='sha256:1111111111111111111111111111111111111111111111111111111111111111'
 D2='sha256:2222222222222222222222222222222222222222222222222222222222222222'; D3='sha256:3333333333333333333333333333333333333333333333333333333333333333'
 
+printf '{"architecture":"arm64","rootfs":{"type":"layers","diff_ids":["x"]}}' > "$WORK/cfg.blob"; printf 'another config' > "$WORK/cfg.other"
 # fixture <dir> [key=good] [compat] [meta_release] [index_filter] [delta_bytes] — a signed index dir; returns nothing
 #   index_filter: a jq filter applied to index.json BEFORE signing (so the signature covers it)
 fixture() {
@@ -48,13 +49,13 @@ fixture() {
   rm -rf "$d"; mkdir -p "$d" "$WORK/b.$$"; rm -rf "$WORK/b.$$"; mkdir -p "$WORK/b.$$"
   head -c "$dbytes" /dev/zero | tr '\0' 'x' > "$d/core-1-2.ocidelta"; ( cd "$d" && sha256sum core-1-2.ocidelta > core-1-2.ocidelta.sha256 )
   local ds; ds="$(SHA "$d/core-1-2.ocidelta")"
-  jq -n --arg rel "$REL" --arg base "$PREV" --arg ds "$ds" --argjson sz "$dbytes" --arg d1 "$D1" --arg d2 "$D2" --arg d3 "$D3" '
+  jq -n --arg rel "$REL" --arg base "$PREV" --arg ds "$ds" --argjson sz "$dbytes" --arg d1 "$D1" --arg d2 "$D2" --arg d3 "$D3" --arg cd "sha256:$(SHA "$WORK/cfg.blob")" '
     {schema: 1, board: "dsgw210", arch: "aarch64", release: $rel, base_release: $base,
      deltas: [{name: "core", image: "ghcr.io/example/core-aarch64",
        from: {tag: "1", manifest_digest: $d1, diff_ids: [$d1, $d3]},
-       to: {tag: "2", manifest_digest: $d2, diff_ids: [$d2, $d3], compressed_digests: [$d2, $d3]},
+       to: {tag: "2", manifest_digest: $d2, config_digest: $cd, diff_ids: [$d2, $d3], compressed_digests: [$d2, $d3]},
        file: "core-1-2.ocidelta", sha256: $ds, size: $sz,
-       delta_bytes: $sz, replaced_bytes: 10000, ratio: ($sz / 10000), required_bytes: (($sz + 10000) * 1.2 | ceil),
+       delta_bytes: $sz, replaced_bytes: 10000, ratio: ($sz / 10000), required_bytes: (($sz + 10000) * 12 / 10 | ceil),
        tool: {name: "oci-delta", commit: "15c02d0356635b40687523e20b5dadd34222cc83", patch: "oci-delta#97 blockwriter"}}],
      generator: {repo: "ga-ops", commit: "0000000", run: "0"}}' | jq "$filt" > "$d/index.json"
   cp "$d/index.json" "$WORK/b.$$/index.json"; openssl rand -out "$WORK/b.$$/padding.bin" 8192
@@ -120,6 +121,20 @@ fixture "$WORK/r13" good haos-dsgw210-container-index "$REL" 'del(.deltas[0].req
 red "a seam field is missing" "schema fields" "$WORK/r13"
 fixture "$WORK/r14" good haos-dsgw210-container-index "$REL" '.schema = 2'
 red "index.json.schema is not 1" "4 schema" "$WORK/r14"
+fixture "$WORK/r15"
+red "wrong to.config_digest (the target config blob hashes to something else)" "config_digest core" "$WORK/r15" --target-config "core=$WORK/cfg.other"
+check "$CHECK" "$WORK/r15" --target-config "core=$WORK/cfg.blob"
+ok "CDI-02 the same fixture passes with the RIGHT target config blob" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q '^ok   config_digest core'" "$(echo "$OUT" | tail -2)"
+fixture "$WORK/r16" good haos-dsgw210-container-index "$REL" '.deltas[0].to.config_digest = "sha256:abc"'
+red "malformed to.config_digest" "config_digest format" "$WORK/r16"
+fixture "$WORK/r17" good haos-dsgw210-container-index "$REL" 'del(.deltas[0].to.config_digest)'
+red "to.config_digest missing" "schema fields" "$WORK/r17"
+fixture "$WORK/r18" good haos-dsgw210-container-index "$REL" '.deltas[0].required_bytes = 12000'
+red "required_bytes below 1.2 x (delta + rebuilt layers) (12000 < 14400)" "core required_bytes" "$WORK/r18"
+fixture "$WORK/r19" good haos-dsgw210-container-index "$REL" '.deltas[0].image = ""'
+red "empty string counts as a missing field" "schema fields" "$WORK/r19"
+fixture "$WORK/r20" good haos-dsgw210-container-index "$REL" '.deltas[0].to.compressed_digests = []'
+red "empty list counts as a missing field" "schema fields" "$WORK/r20"
 # usage guards: the pinned board -> arch table
 "$CHECK" --dir "$WORK/good" --keyring "$WORK/good.crt" --board dsgw210 --arch armv7 --release "$REL" >/dev/null 2>&1; rc=$?
 ok "CDI-02 checker refuses board dsgw210 with arch armv7 (exit 2)" "[ $rc -eq 2 ]" "rc=$rc"
@@ -139,6 +154,10 @@ mutant noreplay 's/^if \[ "\$M_REL" = "\$REL" \]; then/if true; then/' "$WORK/r6
 mutant noratio 's/\[ \$((delta \* 10)) -lt \$((repl \* 9)) \]/true/' "$WORK/r8" "core Q3"
 mutant nobase 's/elif \[ "\$have" = "\$want" \]; then/elif true; then/' "$WORK/r3" "5 base core" --base "core=$WORK/base.bad"
 mutant noarch 's/= "\$ARCH" \] && ok "4 index.json.arch/= "$ARCH" -o 1 ] \&\& ok "4 index.json.arch/' "$WORK/r4" "4 arch"
+
+mutant nocfg 's/elif \[ "\$have" = "sha256:\$(sha "\$bf")" \]; then/elif true; then/' "$WORK/r15" "config_digest core" --target-config "core=$WORK/cfg.other"
+mutant noreq 's/\[ \$((req \* 10)) -ge \$(((delta + repl) \* 12)) \]/true/' "$WORK/r18" "core required_bytes"
+mutant noempty 's/or \$v == "" or \$v == \[\]//' "$WORK/r19" "schema fields"
 
 # ── CDI-04: the generator ───────────────────────────────────────────────────
 mkdir -p "$WORK/bin" "$WORK/fx" "$WORK/l1" "$WORK/l2" "$WORK/l3"
@@ -170,10 +189,21 @@ chmod +x "$WORK/bin/ga-oci-delta-create"
 printf 'amd64\t%s\n' "$(SHA "$WORK/bin/ga-oci-delta-create")" > "$WORK/pins.tsv"
 gen() {  # <outdir> [args...] -> $OUT $RC; runs with the fake tools
   local o="$1"; shift
-  OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="${PINS:-$WORK/pins.tsv}" \
+  OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="${PINS:-$WORK/pins.tsv}" \
     "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$o" \
-    --create-tool "${TOOLBIN:-$WORK/bin/ga-oci-delta-create}" --key "$WORK/good.key" --cert "$WORK/good.crt" "$@" 2>&1)"; RC=$?
+    --apply-tool "$WORK/bin/fakeapply" --create-tool "${TOOLBIN:-$WORK/bin/ga-oci-delta-create}" --key "$WORK/good.key" --cert "$WORK/good.crt" "$@" 2>&1)"; RC=$?
 }
+# fake decoder (a file; its sha256 is pinned for aarch64 here) and a fake verify script: rc FAKE_VERIFY_RC, or 4 when the delta file name matches FAKE_VERIFY_FAIL
+echo 'fake decoder' > "$WORK/bin/fakeapply"; chmod +x "$WORK/bin/fakeapply"
+printf 'aarch64\t%s\n' "$(SHA "$WORK/bin/fakeapply")" > "$WORK/pins.apply"; export GA_CDX_APPLY_PINS="$WORK/pins.apply"
+cat > "$WORK/bin/fakeverify" <<'FV'
+#!/bin/bash
+d=""; while [ $# -gt 0 ]; do [ "$1" = --delta ] && d="$(basename "$2")"; shift; done
+echo "layers: 1 of 1 equal"
+[ -z "${FAKE_VERIFY_FAIL:-}" ] || case "$d" in $FAKE_VERIFY_FAIL) echo "verify: DIGEST MISMATCH"; exit 4 ;; esac
+exit "${FAKE_VERIFY_RC:-0}"
+FV
+chmod +x "$WORK/bin/fakeverify"; export GA_CDX_VERIFY="$WORK/bin/fakeverify"
 IMG_CORE='core|ghcr.io/example/core-aarch64|1|2'
 CD="releases/18.0/$REL/containers/dsgw210"
 gen "$WORK/o1" --image "$IMG_CORE"
@@ -198,18 +228,18 @@ if command -v unsquashfs >/dev/null; then
 fi
 # Q3: delta >= 0.9 x replaced
 repl="$(jq -r '.deltas[0].replaced_bytes' "$IJ")"
-OUT="$(FAKE_DELTA_BYTES=$((repl * 95 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(FAKE_DELTA_BYTES=$((repl * 95 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-04 not_worth: rc 0, 'status: not_worth'" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: not_worth' ]" "rc=$RC: $(echo "$OUT" | tail -2)"
 ok "CDI-04 not_worth: no delta file, no index published" "[ ! -e '$WORK/o2/$CD/core-1-2.ocidelta' ] && [ ! -e '$WORK/o2/$CD/index.raucb' ] && [ ! -e '$WORK/o2/$CD/index.json' ]"
-OUT="$(FAKE_DELTA_BYTES=$((repl * 89 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2b" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(FAKE_DELTA_BYTES=$((repl * 89 / 100)) FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o2b" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-04 0.89 x replaced is still built (the boundary is 0.9)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ]" "$(echo "$OUT" | tail -2)"
 # off / no_base
 gen "$WORK/o3" --image "$IMG_CORE" --off
 ok "CDI-04 off: 'status: off', rc 0, nothing written" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: off' ] && [ ! -e '$WORK/o3' ]"
-OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "" --out "$WORK/o4" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "" --out "$WORK/o4" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-04 no_base: 'status: no_base', rc 0, nothing written" "[ $RC -eq 0 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: no_base' ] && [ ! -e '$WORK/o4' ]"
 # failed: create tool fails -> nothing left behind
-OUT="$(FAKE_FAIL=1 FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o5" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(FAKE_FAIL=1 FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o5" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-04 failed: create tool error -> rc 1, 'status: failed', no file published" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(find '$WORK/o5' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -2)"
 # a wrong-arch image
 gen "$WORK/o6" --image 'amd|ghcr.io/example/amd|1|2'
@@ -223,15 +253,37 @@ printf 'amd64\t%s\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" > "$WORK/pins.w
 PINS="$WORK/pins.wrong" gen "$WORK/o8" --image "$IMG_CORE"
 ok "CDI-04 a create tool that is not the pinned build is refused before anything runs" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'does not match its pin' && [ ! -e '$WORK/o8' ]" "rc=$RC $(echo "$OUT" | tail -2)"
 # an unknown board and a board/arch mismatch
-OUT="$(GA_SKOPEO="$WORK/bin/skopeo" "$GEN" --board toaster --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o9" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(GA_SKOPEO="$WORK/bin/skopeo" "$GEN" --board toaster --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o9" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-04 an unknown board is refused" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q \"unknown board\"" "rc=$RC"
+
+# ── CDI-09: the hard publish rule (an image whose apply proof fails gets NO delta) ──
+cp "$WORK/fx/core-aarch64-1" "$WORK/fx/other-1"; cp "$WORK/fx/core-aarch64-2" "$WORK/fx/other-2"
+OUT="$(FAKE_VERIFY_FAIL='core-*' FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o12" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" --image 'other|ghcr.io/example/other|1|2' 2>&1)"; RC=$?
+O12="$WORK/o12/$CD"
+ok "CDI-09 an image that fails the apply proof gets no delta; the other is published; the log is loud" "[ $RC -eq 0 ] && echo \"\$OUT\" | grep -q 'VERIFY FAILED for core' && [ ! -e '$O12/core-1-2.ocidelta' ] && [ -f '$O12/other-1-2.ocidelta' ] && [ \"\$(jq -r '[.deltas[].name] | join(\",\")' '$O12/index.json')\" = other ]" "rc=$RC $(echo "$OUT" | tail -3)"
+ok "CDI-09 status.json says {failed, verify_failed} for the refused image" "jq -e '.images[] | select(.name == \"core\" and .status == \"failed\" and .reason == \"verify_failed\")' '$O12/status.json' >/dev/null"
+ok "CDI-09 the index published for the rest passes the checker" "'$CHECK' --dir '$O12' --keyring '$WORK/good.crt' --board dsgw210 --arch aarch64 --release '$REL' >/dev/null"
+OUT="$(FAKE_VERIFY_RC=4 FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o13" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-09 when no delta passes the proof: 'status: failed', rc 1, nothing published" "[ $RC -eq 1 ] && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(find '$WORK/o13' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -3)"
+# the decoder must be the pinned one
+printf 'aarch64\t%s\n' "$(printf y | sha256sum | cut -d' ' -f1)" > "$WORK/pins.apply.wrong"
+OUT="$(GA_CDX_APPLY_PINS="$WORK/pins.apply.wrong" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o14" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-09 a decoder that is not the pinned build is refused before anything runs" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'apply decoder does not match its pin' && [ ! -e '$WORK/o14' ]" "rc=$RC $(echo "$OUT" | tail -2)"
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$GEN" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o15" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-09 no --apply-tool, no delta: the generator refuses to run without the apply proof" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'apply-tool is required' && [ ! -e '$WORK/o15' ]" "rc=$RC"
+# mutant: the verify call removed -> the refused image is published (the guard is what stops it)
+mkdir -p "$WORK/gv/scripts"; cp -r "$DIR" "$WORK/gv/scripts/container-delta"; cp -r "$ROOT/scripts/lib" "$WORK/gv/scripts/lib"
+sed -i 's/vrc=0; "\$VERIFY" --apply/vrc=0; true --apply/' "$WORK/gv/scripts/container-delta/make-container-delta-index.sh"
+cmp -s "$GEN" "$WORK/gv/scripts/container-delta/make-container-delta-index.sh" && FAIL "CDI-09 mutant (verify removed) did not change the generator (extraction broke)"
+OUT="$(FAKE_VERIFY_RC=4 FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$WORK/gv/scripts/container-delta/make-container-delta-index.sh" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o16" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+ok "CDI-09 MUTANT without the verify step publishes the delta the proof would have refused (red as intended)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -f '$WORK/o16/$CD/core-1-2.ocidelta' ]" "rc=$RC $(echo "$OUT" | tail -2)"
 
 # ── CDI-05: the generator publishes nothing when its own checker refuses ───
 mkdir -p "$WORK/gm/scripts"; cp -r "$DIR" "$WORK/gm/scripts/container-delta"; cp -r "$ROOT/scripts/lib" "$WORK/gm/scripts/lib"
 # a mutant checker that always refuses: the generator must stop and leave nothing
 sed -i 's/^done_() { echo "checked \$n checks, \$bad failed";/done_() { echo "checked $n checks, 1 failed"; exit 1;/' "$WORK/gm/scripts/container-delta/check-container-delta-index.sh"
 cmp -s "$CHECK" "$WORK/gm/scripts/container-delta/check-container-delta-index.sh" && FAIL "CDI-05 mutant checker did not change the checker (extraction broke)"
-OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_OCI_DELTA_PINS="$WORK/pins.tsv" "$WORK/gm/scripts/container-delta/make-container-delta-index.sh" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o10" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
+OUT="$(FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.tsv" "$WORK/gm/scripts/container-delta/make-container-delta-index.sh" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$WORK/o10" --apply-tool "$WORK/bin/fakeapply" --create-tool "$WORK/bin/ga-oci-delta-create" --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$IMG_CORE" 2>&1)"; RC=$?
 ok "CDI-05 a generator whose own checker refuses publishes nothing (rc 1, status failed, no files)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'fails its own checker' && [ -z \"\$(find '$WORK/o10' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -2)"
 
 # ── CDI-06: no literal /tmp in the scripts ─────────────────────────────────
@@ -263,13 +315,31 @@ if [ -n "${GA_CDX_REAL_CREATE:-}" ] && [ -n "${GA_CDX_REAL_APPLY:-}" ]; then
   VER="$DIR/verify-container-delta-apply.sh"; SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo env TMPDIR=$TMPDIR PATH=$PATH"
   # the committed pair fixtures/apply-{from,to}.oci.tar: layers compressed with Go compress/gzip (default level) like the
   # registry's, so the decoder's recompression is comparable; made by mkoci.sh with GA_MKOCI_GZIP=<a Go gzip filter>
-  FXD="$(dirname "$0")/fixtures"; cp "$FXD/apply-from.oci.tar" "$WORK/vfrom.tar"; cp "$FXD/apply-to.oci.tar" "$WORK/vto.tar"
+  FXD="$(dirname "$0")/fixtures"; cp "$FXD/apply-from.oci.tar" "$WORK/vfrom.tar"; cp "$FXD/apply-to-go126.oci.tar" "$WORK/vto.tar"
   "$GA_CDX_REAL_CREATE" "$WORK/vfrom.tar" "$WORK/vto.tar" "$WORK/v.ocidelta" "$WORK" >/dev/null 2>&1
   VOUT="$($SUDO "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/v.ocidelta" --from "$WORK/vfrom.tar" --to "$WORK/vto.tar" 2>&1)"; rc=$?
   ok "CDI-08 apply proof: the real tools rebuild the target layer with the registry's compressed digest and diff_id" "[ $rc -eq 0 ] && echo \"\$VOUT\" | grep -q '^verify: VERIFIED' && echo \"\$VOUT\" | grep -q 'layers: 1 of 1 equal'" "rc=$rc $(echo "$VOUT" | tail -3)"
   VOUT="$($SUDO "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/v.ocidelta" --from "$WORK/vfrom.tar" --to "$WORK/vto.tar" --source "$WORK/vto.tar" 2>&1)"; rc=$?
   ok "CDI-08 a WRONG source root (the target's) is refused (rc 3 = decoder, rc 4 = digest verify; never 0)" "[ $rc -eq 3 ] || [ $rc -eq 4 ]" "rc=$rc $(echo "$VOUT" | tail -3)"
   echo "        wrong-source verdict: $(echo "$VOUT" | tail -1)"
+  # the generator with the REAL create and apply tools: the go1.26-packed target is published, the go1.27-packed one is NOT
+  cp "$FXD/apply-from.oci.tar" "$WORK/fx/g126-1"; cp "$FXD/apply-to-go126.oci.tar" "$WORK/fx/g126-2"
+  cp "$FXD/apply-from.oci.tar" "$WORK/fx/g127-1"; cp "$FXD/apply-to-go127.oci.tar" "$WORK/fx/g127-2"
+  printf 'aarch64\t%s\n' "$(SHA "$GA_CDX_REAL_APPLY")" > "$WORK/pins.apply.real"; printf 'amd64\t%s\n' "$(SHA "$GA_CDX_REAL_CREATE")" > "$WORK/pins.create.real"
+  realgen() {  # <script> <outdir> <image-spec> -> $OUT $RC   (root: the apply proof runs the decoder, which refuses non-root)
+    OUT="$($SUDO env -u GA_CDX_VERIFY TMPDIR="$TMPDIR" FX="$WORK/fx" PATH="$WORK/bin:$PATH" GA_SKOPEO="$WORK/bin/skopeo" GA_CDX_CREATE_PINS="$WORK/pins.create.real" GA_CDX_APPLY_PINS="$WORK/pins.apply.real" \
+      "$1" --board dsgw210 --arch aarch64 --os-version 18.0 --ga-release "$REL" --base-release "$PREV" --out "$2" --create-tool "$GA_CDX_REAL_CREATE" --apply-tool "$GA_CDX_REAL_APPLY" \
+      --key "$WORK/good.key" --cert "$WORK/good.crt" --image "$3" 2>&1)"; RC=$?
+  }
+  realgen "$GEN" "$WORK/q1" 'g126|ghcr.io/example/g126|1|2'
+  ok "CDI-08 generator, real tools, target packed with go1.26 gzip: delta published (built)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -f '$WORK/q1/$CD/g126-1-2.ocidelta' ]" "rc=$RC $(echo "$OUT" | tail -4)"
+  realgen "$GEN" "$WORK/q2" 'g127|ghcr.io/example/g127|1|2'
+  ok "CDI-08 generator, real tools, target packed with go1.27 gzip: NO delta (VERIFY FAILED, status failed, nothing published)" "[ $RC -eq 1 ] && echo \"\$OUT\" | grep -q 'VERIFY FAILED for g127' && [ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: failed' ] && [ -z \"\$(find '$WORK/q2' -type f 2>/dev/null)\" ]" "rc=$RC $(echo "$OUT" | tail -4)"
+  realgen "$WORK/gv/scripts/container-delta/make-container-delta-index.sh" "$WORK/q3" 'g127|ghcr.io/example/g127|1|2'
+  ok "CDI-08 MUTANT (verify step removed) publishes the go1.27 delta (red as intended)" "[ \"\$(echo \"\$OUT\" | tail -1)\" = 'status: built' ] && [ -f '$WORK/q3/$CD/g127-1-2.ocidelta' ]" "rc=$RC $(echo "$OUT" | tail -3)"
+  VOUT="$($SUDO env TMPDIR="$TMPDIR" "$VER" --apply "$GA_CDX_REAL_APPLY" --delta "$WORK/q3/$CD/g127-1-2.ocidelta" --from "$WORK/fx/g127-1" --to "$WORK/fx/g127-2" 2>&1)"; rc=$?
+  ok "CDI-08 the delta the mutant published really is broken: the apply proof refuses it (rc 4, digest mismatch)" "[ $rc -eq 4 ] && echo \"\$VOUT\" | grep -q 'DIFFERS'" "rc=$rc $(echo "$VOUT" | tail -2)"
+  $SUDO chown -R "$(id -u)" "$WORK" 2>/dev/null || true
 elif [ -n "${GA_CDX_REQUIRE_REAL:-}" ]; then FAIL "CDI-08 apply proof required but GA_CDX_REAL_APPLY is not set"; fi
 if [ -n "${GA_CDX_REAL_FIXTURE:-}" ]; then
   f="$GA_CDX_REAL_FIXTURE"; read -r rb ra rr < "$f/params"
