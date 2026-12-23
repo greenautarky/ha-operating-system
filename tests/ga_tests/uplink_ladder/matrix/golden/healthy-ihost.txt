@@ -1,0 +1,158 @@
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f GENERAL.CONNECTION device show wlan0
+00 nm  -t -f NAME,DEVICE connection show --active
+00 nm  -t -f CONNECTIVITY general status
+00 nm  -t -f connection.type connection show home-wifi
+00 nm  -t -f connection.autoconnect-priority connection show home-wifi
+00 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+00 nm  -t -f connection.autoconnect-priority connection show GA-5320
+00 nm  -t -f NAME,DEVICE connection show --active
+00 log warning|path wlan0 (home-wifi): unmeasured -> clean (sim)
+00 probe wlan0 3 home-wifi
+00 route prim
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f GENERAL.CONNECTION device show wlan0
+01 nm  -t -f NAME,DEVICE connection show --active
+01 nm  -t -f CONNECTIVITY general status
+01 nm  -t -f connection.type connection show home-wifi
+01 nm  -t -f connection.autoconnect-priority connection show home-wifi
+01 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+01 nm  -t -f connection.autoconnect-priority connection show GA-5320
+01 nm  -t -f NAME,DEVICE connection show --active
+01 route prim
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f GENERAL.CONNECTION device show wlan0
+02 nm  -t -f NAME,DEVICE connection show --active
+02 nm  -t -f CONNECTIVITY general status
+02 nm  -t -f connection.type connection show home-wifi
+02 nm  -t -f connection.autoconnect-priority connection show home-wifi
+02 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+02 nm  -t -f connection.autoconnect-priority connection show GA-5320
+02 nm  -t -f NAME,DEVICE connection show --active
+02 route prim
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f GENERAL.CONNECTION device show wlan0
+03 nm  -t -f NAME,DEVICE connection show --active
+03 nm  -t -f CONNECTIVITY general status
+03 nm  -t -f connection.type connection show home-wifi
+03 nm  -t -f connection.autoconnect-priority connection show home-wifi
+03 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+03 nm  -t -f connection.autoconnect-priority connection show GA-5320
+03 nm  -t -f NAME,DEVICE connection show --active
+03 route prim
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f GENERAL.CONNECTION device show wlan0
+04 nm  -t -f NAME,DEVICE connection show --active
+04 nm  -t -f CONNECTIVITY general status
+04 nm  -t -f connection.type connection show home-wifi
+04 nm  -t -f connection.autoconnect-priority connection show home-wifi
+04 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+04 nm  -t -f connection.autoconnect-priority connection show GA-5320
+04 nm  -t -f NAME,DEVICE connection show --active
+04 route prim
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f GENERAL.CONNECTION device show wlan0
+05 nm  -t -f NAME,DEVICE connection show --active
+05 nm  -t -f CONNECTIVITY general status
+05 nm  -t -f connection.type connection show home-wifi
+05 nm  -t -f connection.autoconnect-priority connection show home-wifi
+05 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+05 nm  -t -f connection.autoconnect-priority connection show GA-5320
+05 nm  -t -f NAME,DEVICE connection show --active
+05 probe wlan0 3 home-wifi
+05 route prim
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f GENERAL.CONNECTION device show wlan0
+06 nm  -t -f NAME,DEVICE connection show --active
+06 nm  -t -f CONNECTIVITY general status
+06 nm  -t -f connection.type connection show home-wifi
+06 nm  -t -f connection.autoconnect-priority connection show home-wifi
+06 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+06 nm  -t -f connection.autoconnect-priority connection show GA-5320
+06 nm  -t -f NAME,DEVICE connection show --active
+06 route prim
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f GENERAL.CONNECTION device show wlan0
+07 nm  -t -f NAME,DEVICE connection show --active
+07 nm  -t -f CONNECTIVITY general status
+07 nm  -t -f connection.type connection show home-wifi
+07 nm  -t -f connection.autoconnect-priority connection show home-wifi
+07 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+07 nm  -t -f connection.autoconnect-priority connection show GA-5320
+07 nm  -t -f NAME,DEVICE connection show --active
+07 route prim
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f GENERAL.CONNECTION device show wlan0
+08 nm  -t -f NAME,DEVICE connection show --active
+08 nm  -t -f CONNECTIVITY general status
+08 nm  -t -f connection.type connection show home-wifi
+08 nm  -t -f connection.autoconnect-priority connection show home-wifi
+08 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+08 nm  -t -f connection.autoconnect-priority connection show GA-5320
+08 nm  -t -f NAME,DEVICE connection show --active
+08 route prim
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f GENERAL.CONNECTION device show wlan0
+09 nm  -t -f NAME,DEVICE connection show --active
+09 nm  -t -f CONNECTIVITY general status
+09 nm  -t -f connection.type connection show home-wifi
+09 nm  -t -f connection.autoconnect-priority connection show home-wifi
+09 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+09 nm  -t -f connection.autoconnect-priority connection show GA-5320
+09 nm  -t -f NAME,DEVICE connection show --active
+09 route prim
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f GENERAL.CONNECTION device show wlan0
+10 nm  -t -f NAME,DEVICE connection show --active
+10 nm  -t -f CONNECTIVITY general status
+10 nm  -t -f connection.type connection show home-wifi
+10 nm  -t -f connection.autoconnect-priority connection show home-wifi
+10 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+10 nm  -t -f connection.autoconnect-priority connection show GA-5320
+10 nm  -t -f NAME,DEVICE connection show --active
+10 probe wlan0 3 home-wifi
+10 route prim
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f GENERAL.CONNECTION device show wlan0
+11 nm  -t -f NAME,DEVICE connection show --active
+11 nm  -t -f CONNECTIVITY general status
+11 nm  -t -f connection.type connection show home-wifi
+11 nm  -t -f connection.autoconnect-priority connection show home-wifi
+11 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+11 nm  -t -f connection.autoconnect-priority connection show GA-5320
+11 nm  -t -f NAME,DEVICE connection show --active
+11 route prim
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f GENERAL.CONNECTION device show wlan0
+12 nm  -t -f NAME,DEVICE connection show --active
+12 nm  -t -f CONNECTIVITY general status
+12 nm  -t -f connection.type connection show home-wifi
+12 nm  -t -f connection.autoconnect-priority connection show home-wifi
+12 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+12 nm  -t -f connection.autoconnect-priority connection show GA-5320
+12 nm  -t -f NAME,DEVICE connection show --active
+12 route prim
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f GENERAL.CONNECTION device show wlan0
+13 nm  -t -f NAME,DEVICE connection show --active
+13 nm  -t -f CONNECTIVITY general status
+13 nm  -t -f connection.type connection show home-wifi
+13 nm  -t -f connection.autoconnect-priority connection show home-wifi
+13 nm  -t -f NAME,TYPE,AUTOCONNECT connection show
+13 nm  -t -f connection.autoconnect-priority connection show GA-5320
+13 nm  -t -f NAME,DEVICE connection show --active
+13 route prim

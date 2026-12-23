@@ -2,9 +2,13 @@
 #
 # HAOS 18.3's buildroot shipped docker-engine 29.7.2, docker-cli 29.7.2 and
 # containerd 2.3.3. Security releases are out for all three:
-#   docker-engine / docker-cli 29.9.3   https://github.com/moby/moby/releases/tag/docker-v29.9.3
-#     (CVE-2026-115538, -115539, -116587, -116591; Odoo #1270)
-#   containerd 2.3.7                    https://github.com/containerd/containerd/releases/tag/v2.3.7
+#   docker-engine / docker-cli 29.10.2  https://github.com/moby/moby/releases/tag/docker-v29.10.2
+#     (29.9.3: CVE-2026-115538, -115539, -116587, -116591, Odoo #1270; 29.10.1: CVE-2026-135124
+#     GHSA-vfmq-r373-x89f docker cp race on read-only bind mounts, CVE-2026-135844, Odoo #2204)
+#   containerd 2.3.9                    https://github.com/containerd/containerd/releases/tag/v2.3.9
+#     (2.3.9, 2026-12-22: CVE-2026-53490 SSRF/token reflection on image pulls, CVE-2026-156993
+#     checkpoint restore executed a host binary named in the checkpoint, CVE-2026-156994 unbounded
+#     goroutines on repetitive manifests; 2.3.7 was the earlier floor)
 # expat (not a Go package, same mechanism): the buildroot submodule pins 2.9.0, inside
 # four published advisories fixed in 2.10.0 (CVE-2026-113351, -115506, -117610, -118370;
 # https://blog.hartwork.org/posts/expat-2-10-0-released/). 2.10.0 keeps SONAME libexpat.so.1
@@ -22,8 +26,8 @@
 # HAOS's bridge-subnet patch for docker-engine (0001, written for 29.7.2) does
 # NOT apply to 29.8.2 or later without fuzz, and buildroot applies patches with none:
 # buildroot-ihost/patches-haos/docker-engine/ carries the same patch rebased
-# onto 29.9.3 (scripts/ihost/check-haos-patch-mirror.sh pins the upstream one).
-# The same patch applies to 29.9.3 without fuzz (line offsets only, 2026-11-25).
+# onto 29.9.3, unchanged for 29.10.2 (scripts/ihost/check-haos-patch-mirror.sh pins the upstream one).
+# The same patch applies to 29.9.3 and 29.10.2 without fuzz (line offsets only, 2026-12-23).
 #
 # It is a FLOOR, not a pin: when the submodule moves to a version >= the floor
 # the override switches itself off (sort -V), so a submodule bump can never
@@ -33,9 +37,9 @@
 #
 # Format: <MAKE_PREFIX>:<buildroot package dir>:<floor version>
 GA_CONTAINER_FLOORS = \
-	DOCKER_ENGINE:docker-engine:29.9.3 \
-	DOCKER_CLI:docker-cli:29.9.3 \
-	CONTAINERD:containerd:2.3.7 \
+	DOCKER_ENGINE:docker-engine:29.10.2 \
+	DOCKER_CLI:docker-cli:29.10.2 \
+	CONTAINERD:containerd:2.3.9 \
 	EXPAT:expat:2.10.0
 
 define GA_CONTAINER_FLOOR

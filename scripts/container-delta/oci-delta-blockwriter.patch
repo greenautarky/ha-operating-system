@@ -1,0 +1,200 @@
+diff --git a/pkg/oci-delta/apply.go b/pkg/oci-delta/apply.go
+index 4e16751..f29b47c 100644
+--- a/pkg/oci-delta/apply.go
++++ b/pkg/oci-delta/apply.go
+@@ -186,14 +186,20 @@ func processLayerDiff(tmpDir string, log *slog.Logger, writer OCIWriter, tarDiff
+ 	gzWriter.Name = ""
+ 	gzWriter.ModTime = time.Unix(0, 0)
+ 
+-	// Chain: tar-patch → [diffIDHash, gzWriter] → [compressedHash, tmpFile]
+-	uncompressedMulti := io.MultiWriter(diffIDHash, gzWriter)
++	// Chain: tar-patch → blocks → [diffIDHash, gzWriter] → [compressedHash, tmpFile]
++	// The fixed write size makes the compressed output reproducible, see blockWriter.
++	uncompressed := newBlockWriter(io.MultiWriter(diffIDHash, gzWriter))
+ 
+-	if err := tarpatch.Apply(tarDiffReader, dataSource, uncompressedMulti); err != nil {
++	if err := tarpatch.Apply(tarDiffReader, dataSource, uncompressed); err != nil {
+ 		gzWriter.Close()
+ 		return "", 0, fmt.Errorf("tar-patch failed: %w", err)
+ 	}
+ 
++	if err := uncompressed.Flush(); err != nil {
++		gzWriter.Close()
++		return "", 0, fmt.Errorf("failed to write layer: %w", err)
++	}
++
+ 	if err := gzWriter.Close(); err != nil {
+ 		return "", 0, fmt.Errorf("failed to close gzip writer: %w", err)
+ 	}
+diff --git a/pkg/oci-delta/blockwriter.go b/pkg/oci-delta/blockwriter.go
+new file mode 100644
+index 0000000..990ae4d
+--- /dev/null
++++ b/pkg/oci-delta/blockwriter.go
+@@ -0,0 +1,53 @@
++package ocidelta
++
++import "io"
++
++// gzipBlockSize is half of the window that compress/flate works on, see blockWriter.
++const gzipBlockSize = 32 * 1024
++
++// blockWriter passes its input on in writes of exactly gzipBlockSize bytes; only
++// the last one, written by Flush, may be shorter.
++//
++// The output of compress/gzip is not a function of the input alone: it can
++// change with the way the input is split into writes. compress/flate works on a
++// 64 KiB window. If a write ends just before the window is full, the window can
++// move one step early, and a match that reaches back almost 32 KiB is lost.
++// Writes of exactly half a window always end where the window is full, so the
++// output is the same as for one single write.
++//
++// bufio.Writer does not guarantee this: it passes large writes on unchanged.
++type blockWriter struct {
++	w   io.Writer
++	buf [gzipBlockSize]byte
++	n   int
++}
++
++func newBlockWriter(w io.Writer) *blockWriter {
++	return &blockWriter{w: w}
++}
++
++func (b *blockWriter) Write(p []byte) (int, error) {
++	written := 0
++	for len(p) > 0 {
++		c := copy(b.buf[b.n:], p)
++		b.n += c
++		p = p[c:]
++		if b.n == len(b.buf) {
++			if err := b.Flush(); err != nil {
++				return written, err
++			}
++		}
++		written += c
++	}
++	return written, nil
++}
++
++// Flush writes what is left in the buffer. Call it once, after the last Write.
++func (b *blockWriter) Flush() error {
++	if b.n == 0 {
++		return nil
++	}
++	_, err := b.w.Write(b.buf[:b.n])
++	b.n = 0
++	return err
++}
+diff --git a/pkg/oci-delta/blockwriter_test.go b/pkg/oci-delta/blockwriter_test.go
+new file mode 100644
+index 0000000..7c5d7c3
+--- /dev/null
++++ b/pkg/oci-delta/blockwriter_test.go
+@@ -0,0 +1,107 @@
++package ocidelta
++
++import (
++	"bufio"
++	"bytes"
++	"compress/gzip"
++	"errors"
++	"io"
++	"math/rand"
++	"testing"
++)
++
++// gzipPieces compresses the pieces, one write each, through wrap.
++func gzipPieces(t *testing.T, wrap func(io.Writer) (io.Writer, func() error), pieces ...[]byte) []byte {
++	t.Helper()
++	var out bytes.Buffer
++	gz := gzip.NewWriter(&out)
++	w, flush := wrap(gz)
++	for _, p := range pieces {
++		if n, err := w.Write(p); err != nil || n != len(p) {
++			t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(p))
++		}
++	}
++	if err := flush(); err != nil {
++		t.Fatal(err)
++	}
++	if err := gz.Close(); err != nil {
++		t.Fatal(err)
++	}
++	return out.Bytes()
++}
++
++func TestBlockWriterMakesGzipIndependentOfWriteSizes(t *testing.T) {
++	// compress/flate moves its 64 KiB window once the read position reaches
++	// 64 KiB - 262. Random data, except for a repetition that starts right there
++	// and reaches back further than the window does after the move.
++	const windowMove = 2*gzipBlockSize - 262
++	data := make([]byte, 6*gzipBlockSize)
++	rand.New(rand.NewSource(1)).Read(data)
++	copy(data[windowMove:windowMove+250], data[windowMove-32600:])
++
++	plain := func(w io.Writer) (io.Writer, func() error) { return w, func() error { return nil } }
++	buffered := func(w io.Writer) (io.Writer, func() error) {
++		b := bufio.NewWriterSize(w, gzipBlockSize)
++		return b, b.Flush
++	}
++	blocks := func(w io.Writer) (io.Writer, func() error) {
++		b := newBlockWriter(w)
++		return b, b.Flush
++	}
++
++	want := gzipPieces(t, plain, data)
++	// A write that ends one byte before the window is full moves it early.
++	cut := 2*gzipBlockSize - 1
++	if bytes.Equal(gzipPieces(t, plain, data[:cut], data[cut:]), want) ||
++		bytes.Equal(gzipPieces(t, buffered, data[:cut], data[cut:]), want) {
++		t.Error("the test data does not trigger the problem, so this test proves nothing")
++	}
++	for cut := 1; cut < len(data); cut += 251 {
++		if !bytes.Equal(gzipPieces(t, blocks, data[:cut], data[cut:]), want) {
++			t.Errorf("split at %d: output differs from a single write", cut)
++		}
++	}
++	if !bytes.Equal(gzipPieces(t, blocks, data[:cut], data[cut:]), want) {
++		t.Errorf("split at %d: output differs from a single write", cut)
++	}
++
++	// Many writes of irregular size, as tar-patch produces them.
++	r := rand.New(rand.NewSource(2))
++	for i := 0; i < 50; i++ {
++		var pieces [][]byte
++		for rest := data; len(rest) > 0; {
++			n := min(1+r.Intn(5000), len(rest))
++			pieces = append(pieces, rest[:n])
++			rest = rest[n:]
++		}
++		if !bytes.Equal(gzipPieces(t, blocks, pieces...), want) {
++			t.Errorf("irregular writes, run %d: output differs from a single write", i)
++		}
++	}
++}
++
++type failingWriter struct{ left int }
++
++var errFull = errors.New("full")
++
++func (f *failingWriter) Write(p []byte) (int, error) {
++	if len(p) > f.left {
++		return 0, errFull
++	}
++	f.left -= len(p)
++	return len(p), nil
++}
++
++func TestBlockWriterReportsErrors(t *testing.T) {
++	b := newBlockWriter(&failingWriter{left: gzipBlockSize})
++	if _, err := b.Write(make([]byte, gzipBlockSize+1)); err != nil {
++		t.Fatalf("first block: %v", err)
++	}
++	if err := b.Flush(); !errors.Is(err, errFull) {
++		t.Errorf("Flush = %v, want %v", err, errFull)
++	}
++	b = newBlockWriter(&failingWriter{})
++	if _, err := b.Write(make([]byte, gzipBlockSize)); !errors.Is(err, errFull) {
++		t.Errorf("Write = %v, want %v", err, errFull)
++	}
++}

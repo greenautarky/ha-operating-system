@@ -19,6 +19,7 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OVL="$ROOT/buildroot-external/rootfs-overlay"
 MANAGE="${GA_ETHW_MANAGE:-$OVL/usr/sbin/ga-manage-ethernet}"
 REQH="${GA_ETHW_REQUEST:-$OVL/usr/libexec/ga-ethernet-request}"
+export GA_SHARE_READ="${GA_SHARE_READ:-$OVL/usr/libexec/ga-share-read}"   # the reader the scripts under test call
 WORK="$(mktemp -d -t eth-withdraw-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/share" "$WORK/cfg" "$WORK/stage"

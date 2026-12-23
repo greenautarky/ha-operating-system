@@ -59,8 +59,8 @@ else
     'grep -qxF "    iif \"lo\" accept" "$R" && grep -qF "iifname { \"wt0\", \"tailscale0\" } accept" "$R"'
   chk FWB-14 "$BOARD: no add-on port (InfluxDB 8086/8088, MQTT 1883/8883, ...) is accepted anywhere" \
     '! grep -E "tcp dport" "$R" | grep -qE "(^|[^0-9])(8086|8088|1883|8883|3000|5432|8099)([^0-9]|$)"'
-  chk FWB-15 "$BOARD: the chain policy stays accept (a truncated load fails OPEN, never locks out)" \
-    '[ "$(grep -c "policy accept;" "$R")" = 2 ]'
+  chk FWB-15 "$BOARD: the chain policy stays accept on input, forward and output (a truncated load fails OPEN, never locks out)" \
+    '[ "$(grep -c "policy accept;" "$R")" = 3 ]'
   # --- default-deny on every non-LAN interface (Odoo #1647). Walk the rendered input chain as the
   # kernel does for a NEW tcp connection; the verdicts below are pinned constants, not read from the gate.
   VERD() {  # <iface> <port> -> accept|drop (chain policy accept when no rule matches)

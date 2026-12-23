@@ -57,7 +57,7 @@ expect() {
 expect_detail() {
   local fixture="$1" want="$2"
   run "$fixture"; ran=$((ran + 1))
-  if printf '%s\n' "${OUT[$fixture]}" | grep -qF -- "$want"; then echo "  ok    $fixture says: $want"
+  if grep <<<"${OUT[$fixture]}" -qF -- "$want"; then echo "  ok    $fixture says: $want"
   else
     echo "  FAIL  $fixture does not say: $want"
     printf '%s\n' "${OUT[$fixture]}" | sed 's/^/          | /'; fails=$((fails + 1))
@@ -82,7 +82,7 @@ run base; ran=$((ran + 1))
 if grep -qxF 'db=ga_homeassistant_db' "$GA_HAIX_TMP/curl-args.base.log" \
    && grep -qxF 'q=SELECT * FROM "°C" ORDER BY time DESC LIMIT 1' "$GA_HAIX_TMP/curl-args.base.log" \
    && grep -qxF 'u=ga_ha_influx_user' "$GA_HAIX_TMP/curl-args.base.log" \
-   && ! printf '%s' "${OUT[base]}" | grep -qF 'CHANGEME-fixture-pw'; then
+   && ! grep <<<"${OUT[base]}" -qF 'CHANGEME-fixture-pw'; then
   echo "  ok    base/HAIX-02 asked ga_homeassistant_db.\"°C\" as ga_ha_influx_user; password not in the output"
 else
   echo "  FAIL  base/HAIX-02 query or credential handling wrong:"; sed 's/^/          | /' "$GA_HAIX_TMP/curl-args.base.log"; fails=$((fails + 1))

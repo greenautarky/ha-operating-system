@@ -69,8 +69,19 @@ else
     if grep -q '^BR2_PACKAGE_HASSIO_CHANNEL_BETA=y' "$_defconfig" 2>/dev/null; then _chan=beta
     elif grep -q '^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y' "$_defconfig" 2>/dev/null; then _chan=dev
     else _chan=stable; fi
+    # + the board's channel directory (Odoo #2176 B1b; one rule, board-channel-dir.sh)
+    _chdir=""
+    if [ -n "$_vbase" ] && [ "$BOARD" != ihost ] && [ ! -f "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" ]; then
+        echo "ERROR: board ${BOARD}: board-channel-dir.sh missing - cannot tell which channel file the bake reads" >&2; exit 1
+    fi
+    if [ -n "$_vbase" ] && [ -f "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" ]; then
+        if ! _chdir="$(sh "${SCRIPT_DIR}/../buildroot-external/package/hassio/board-channel-dir.sh" "$BOARD" "$_chan")"; then
+            echo "ERROR: board ${BOARD}: board-channel-dir.sh refuses channel ${_chan}" >&2; exit 1
+        fi
+        [ "$_chdir" = none ] && _chdir=""
+    fi
     if [ -n "$_vbase" ] && [ -r "$_defconfig" ]; then
-        STABLE_JSON_URL="${_vbase}${_chan}.json"
+        STABLE_JSON_URL="${_vbase}${_chdir}${_chan}.json"
     elif [ "$BOARD" = ihost ]; then
         STABLE_JSON_URL="$LEGACY_STABLE_URL"
         echo "NOTE: could not derive the ${BOARD} channel file (hassio.mk / defconfig) - falling back to ${LEGACY_STABLE_URL}" >&2
@@ -166,7 +177,7 @@ check_image() {
         # switched to private.)
         local token_resp token
         token_resp=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" 2>/dev/null || true)
-        if echo "$token_resp" | grep -qE '"code"[[:space:]]*:[[:space:]]*"(UNAUTHORIZED|DENIED|FORBIDDEN)"'; then
+        if grep <<<"$token_resp" -qE '"code"[[:space:]]*:[[:space:]]*"(UNAUTHORIZED|DENIED|FORBIDDEN)"'; then
             printf "${YELLOW}AUTH${NC}  %s (private — not authenticated, existence UNVERIFIED)\n" "$full"
             auth_count=$((auth_count + 1))
             return 1

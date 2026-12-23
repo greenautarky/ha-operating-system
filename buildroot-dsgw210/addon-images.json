@@ -2,7 +2,11 @@
   "addons": {
     "mosquitto": {
       "image": "ghcr.io/greenautarky/ga_mosquitto-{arch}",
-      "version": "7.2.7"
+      "version": "7.2.8",
+      "store_ahead": {
+        "reason": "Window extended 2026-12-20 until 2027-01-15 (the 1.6.3 candidates stay ahead of the store until the 1.6.3 release; no version change). 7.2.8 = Mosquitto 2.1.4 security update (websocket frame out-of-bounds/potential RCE, FIPS auth bypass, will-delay; greenautarky/MQTT #21), published 2026-12-15; the field store keeps 7.2.7 until the store sync (vibe_addons #453, with Store #444).",
+        "until": "2027-01-15"
+      }
     },
     "ga_influxdbv1": {
       "image": "ghcr.io/greenautarky/ga_influxdbv1-{arch}",
@@ -10,34 +14,34 @@
     },
     "ga_zigbee2mqtt": {
       "image": "ghcr.io/greenautarky/ga_zigbee2mqtt-{arch}",
-      "version": "2.12.1-13",
+      "version": "2.14.4-1",
       "store_ahead": {
-        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 2.12.1-13 = TRVZB timer converter (Odoo #2121, Z2M #14) plus the publish immutability gate (Z2M #13). Pinned for the BOSv1.6.2-rc2 bake; the field store keeps 2.12.1-12 until the store sync (Manager 2026-12-02).",
-        "until": "2026-12-18"
+        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 2.14.4-1 = Zigbee2MQTT 2.14.4 (herdsman 11.3.0, converters 26.139.0; adds the SONOFF TP-WGZBA definition), CANDIDATE for BOSv1.6.3, Odoo #2379 (WP1 of #2378); N68 review in greenautarky/Zigbee2MQTT#16. PREVIOUS 2.12.1-13 = TRVZB timer converter (Odoo #2121). Bench/dev bakes only: the field store keeps 2.12.1-12 until a store sync with Thomas' go.",
+        "until": "2027-01-15"
       }
     },
     "ga_manager": {
       "image": "ghcr.io/greenautarky/ga_manager-{arch}",
-      "version": "0.285.0",
+      "version": "0.290.0",
       "store_ahead": {
-        "reason": "Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.285.0 = 0.284.2 plus the GA frontend theme as desired state (ga_manager #449, ADR-0057: green bar #406C4D, a modes block so dark mode stays dark, white active tab; one Core restart on the first sweep; off switch theme.enabled=false; the tab fill needs ga-frontend-bundle >= 1.30.0 and is inert without it). PREVIOUS 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
-        "until": "2026-12-18"
+        "reason": "Window extended 2026-12-20 until 2027-01-15 (the 1.6.3 candidates stay ahead of the store until the 1.6.3 release; no version change). Same pin as the iHost line, both boards bake one state (Odoo #2182). 0.290.0 = 0.288.0 plus four versions published 2026-12-21, reviewed against each (N68): 0.288.1 converge accepts only a validated mesh host address from the services bridge (ga_manager #460; behaviour change: a hand-set non-mesh address in ga-services.conf is no longer a trusted proxy - no script of ours writes one); 0.289.0 shared files are read/written without blocking the event loop (ga_manager #461, Odoo #2295; a symlinked config file such as secrets.yaml is refused and ha.config_startable reads warn, not crit); 0.289.1 rooms-sync reports placed/pending/dropped and a partial verdict (ga_manager #463, Odoo #2325; job still succeeds on partial); 0.290.0 zigbee-ota-update reports the truth: a failed or not-advanced device fails the job, per-device gates and budgets battery 3600 s / mains 600 s (ga_manager #462, Odoo #2323 #1079; the fm REST form still sends 600, its own PR). 0.289.1 needs greenautarky_site 2.18.3 to hold pending members; with the pinned 2.18.1 every unplaced member counts as dropped, partial=true, WARNING logged, the job still succeeds (no regression). 0.290.0 also: MQTTClient.unsubscribe, did-not-start grace 300 s battery/unknown and 120 s mains, error prefixes still_running: / all_skipped:. No migration, no security fix; the store (vibe_addons) is NOT moved. PREVIOUS 0.288.0 = 0.285.0 plus three read-only health checks, reviewed 2026-12-18 against every version in between (N68): 0.286.0 system.emmc_health with a Storage card (ga_manager #457, Odoo #2275; iHost: not_applicable); 0.287.0 watchdog.actions and system.tmp checks plus the option link_repair.reboot_enabled, default true = unchanged behaviour, a marker file is written only when set false (ga_manager #458, Odoo #2112; inert until OS #1282/#1283 land, a missing file reads ok); 0.288.0 system.power and the real modem radio/roaming/network code for the DSGW (ga_manager #459, Odoo #2176; iHost: not_applicable). No breaking change, no migration, no security fix; published 2026-12-14, the store (vibe_addons) is NOT moved. PREVIOUS 0.285.0 = 0.284.2 plus the GA frontend theme as desired state (ga_manager #449, ADR-0057: green bar #406C4D, a modes block so dark mode stays dark, white active tab; one Core restart on the first sweep; off switch theme.enabled=false; the tab fill needs ga-frontend-bundle >= 1.30.0 and is inert without it). PREVIOUS 0.284.2 = 0.284.1 plus a forced profile-apply must name its device (ga_manager #455). 0.284.1 = 0.284.0 (building heating profile worker, feature off) plus the backup job runs in the Supervisor background and verifies that the backup exists (Odoo #2120, ga_manager #454). The store is not moved.",
+        "until": "2027-01-15"
       }
     },
     "ga_default_addon": {
       "image": "ghcr.io/greenautarky/ga_default_addon-{arch}",
       "version": "2.4.0",
       "store_ahead": {
-        "reason": "2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225), same pin as the iHost line (tests/gates/check_images_board keeps both boards' ga_default_addon in step). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
-        "until": "2026-12-18"
+        "reason": "Window extended 2026-12-20 until 2027-01-15 (the 1.6.3 candidates stay ahead of the store until the 1.6.3 release; no version change). 2.4.0 = model-aware radiator_data /get (SONOFF TRV-ZBT, Odoo #2225), same pin as the iHost line (tests/gates/check_images_board keeps both boards' ga_default_addon in step). The field store keeps 2.3.1 until the store sync (Manager 2026-12-02); the bench store carries 2.4.0.",
+        "until": "2027-01-15"
       }
     },
     "ga_hmvapp_addon": {
       "image": "ghcr.io/greenautarky/ga_hmvapp_addon-{arch}",
       "version": "2.6.3",
       "hold": {
-        "reason": "2.6.4 (Odoo #1969: no build toolchain, no unused scikit-learn/joblib) is published but not proven: Nuitka/obfuscation check and runtime-module check #2192 pending, device proof pending. Pin stays 2.6.3 until both (Thomas/Manager 2026-11-23, BOSv1.6.1-rc3).",
-        "until": "2026-12-18"
+        "reason": "Hold extended 2026-12-20 until 2027-01-15 (proofs below still pending; no version change). 2.6.4 (Odoo #1969: no build toolchain, no unused scikit-learn/joblib) is published but not proven: Nuitka/obfuscation check and runtime-module check #2192 pending, device proof pending. Pin stays 2.6.3 until both (Thomas/Manager 2026-11-23, BOSv1.6.1-rc3).",
+        "until": "2027-01-15"
       }
     }
   }

@@ -22,7 +22,7 @@ index c8e11dcfe..0b8f307d7 100755
 +            # verified (and undone) if the next tick turns out bad. The anti-flap
 +            # guards of return_check (ticks / dwell / gap) are untouched.
 +            IFS='|' read -r _rp _rc _rat < "$SWITCH_REC"
-+            case "$_rat" in ''|*[!0-9]*) _rat=0 ;; esac
++            _rat=$(dec "$_rat")
 +            if [ $((NOW - _rat)) -ge "$SETTLE_S" ]; then
 +                log notice "switch to '${_rc:-?}' is ${SETTLE_S}s old and '$_active' is full - verified, switch record cleared"
 +                rm -f "$SWITCH_REC"

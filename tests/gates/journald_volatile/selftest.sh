@@ -99,7 +99,7 @@ check_tree() {
   fi
 
   { grep -qE '^ExecStop=.*ga-journal-dump' "$unit" 2>/dev/null \
-    && grep -E '^After=' "$unit" | grep -q 'mnt-data.mount'; } || echo UNIT_STOP
+    && grep -q 'mnt-data.mount' <<<"$(grep -E '^After=' "$unit")"; } || echo UNIT_STOP
   [ -L "$(f_ etc/systemd/system/sysinit.target.wants/ga-journal-dump-shutdown.service)" ] || echo UNIT_ENABLED
 
   l_h="$(grep -nE '^[^#]*ga-journal-dump|^[^#]*JOURNAL_DUMP_BIN" ' "$rin" 2>/dev/null | head -1 | cut -d: -f1)"
@@ -107,7 +107,7 @@ check_tree() {
   { [ -n "$l_h" ] && [ -n "$l_r" ] && [ "$l_h" -lt "$l_r" ]; } || echo HOOK_RAUC
   grep -qE '^[^#]*ga-journal-dump' "$bc" 2>/dev/null || echo HOOK_BOOT
 
-  if [ "$#" -gt 0 ] && grep -hE '^[[:space:]]*Path[[:space:]]+.*/var/log/journal' "$@" 2>/dev/null | grep -q .; then echo FB_PATH; fi
+  if [ "$#" -gt 0 ] && grep <<<"$(grep -hE '^[[:space:]]*Path[[:space:]]+.*/var/log/journal' "$@" 2>/dev/null)" -q .; then echo FB_PATH; fi
 }
 
 fx_roots() { if [ -d "$1/overlay-board" ]; then echo "$1/overlay:$1/overlay-board"; else echo "$1/overlay"; fi; }

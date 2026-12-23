@@ -65,6 +65,7 @@ gm_dir() {
 # clean <value> — true when the value holds no control character (CR, LF, TAB, ...).
 clean() { [ "$(printf '%s' "$1" | tr -d '[:cntrl:]')" = "$1" ]; }
 LEGACY_CRED=/mnt/data/supervisor/share/ga-fleet-influx.yaml
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 
 mkdir -p "$TG_DIR" "$TG_DIR/buffer"
 
@@ -84,8 +85,8 @@ case "$TENV" in
         ;;
 esac
 
-UUID=$(grep -oE '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}' \
-       /mnt/data/supervisor/homeassistant/.storage/core.uuid 2>/dev/null | head -1)
+UUID=$("$SHARE_READ" "${GA_HA_UUID_FILE:-/mnt/data/supervisor/homeassistant/.storage/core.uuid}" 2>/dev/null \
+       | grep -oE '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}' | head -1)
 LABEL=$(cat /mnt/data/ga-device-label 2>/dev/null)
 # Fallback (2026-07-15): derive from the canonical per-device identity when the
 # legacy /mnt/data/ga-device-label is absent — ADR-0010 single source of truth.
@@ -156,8 +157,8 @@ if [ -z "$CRED_FILE" ]; then
     exit 0
 fi
 
-U=$(sed -n 's/^username: *//p' "$CRED_FILE" | head -1)
-P=$(sed -n 's/^password: *//p' "$CRED_FILE" | head -1)
+U=$("$SHARE_READ" "$CRED_FILE" | sed -n 's/^username: *//p' | head -1)
+P=$("$SHARE_READ" "$CRED_FILE" | sed -n 's/^password: *//p' | head -1)
 
 if ! clean "$U" || ! clean "$P"; then
     warn "cred file $CRED_FILE holds a control character in username/password — credential treated as absent, writes will 401"

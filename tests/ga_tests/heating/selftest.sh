@@ -89,7 +89,7 @@ expect_detail() {
   local fixture="$1" want="$2"
   run "$fixture"
   ran=$((ran + 1))
-  if printf '%s\n' "${OUT[$fixture]}" | grep -qF -- "$want"; then
+  if grep <<<"${OUT[$fixture]}" -qF -- "$want"; then
     echo "  ok    $fixture says: $want"
   else
     echo "  FAIL  $fixture does not say: $want"
@@ -310,7 +310,7 @@ mutate() {
   SUITE_OVERRIDE="$dir/heating/test.sh" run "$key"
   local v; v="$(verdict "$key" HEAT-12)"
   local fin; fin="$(final_modes "$key")"
-  if [[ "$v" == FAIL ]] && printf '%s\n' "${OUT[$key]}" | grep -qF -- "$want_detail" && [[ "$fin" == "$want_final" ]]; then
+  if [[ "$v" == FAIL ]] && grep <<<"${OUT[$key]}" -qF -- "$want_detail" && [[ "$fin" == "$want_final" ]]; then
     echo "  ok    mutation $name → HEAT-12 FAIL ($want_detail), rooms end as: $fin"
   else
     echo "  FAIL  mutation $name not caught by HEAT-12: verdict=$v, rooms end as: $fin"
@@ -345,7 +345,7 @@ mutate_suite() {
   unset "OUT[$fx]"
   SUITE_OVERRIDE="$dir/heating/test.sh" run "$fx"
   local v; v="$(verdict "$fx" "$id")"
-  if [[ "$v" == "$want" ]] && printf '%s\n' "${OUT[$fx]}" | grep -qF -- "$detail"; then
+  if [[ "$v" == "$want" ]] && grep <<<"${OUT[$fx]}" -qF -- "$detail"; then
     echo "  ok    suite mutation $name -> $fx/$id $v ($detail)"
   else
     echo "  FAIL  suite mutation $name not caught: $fx/$id verdict=$v (want $want / $detail)"

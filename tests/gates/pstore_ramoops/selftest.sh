@@ -141,8 +141,8 @@ check_overlay() {
   [ -x "$r/usr/libexec/ga-pstore-collect" ] || echo OV_SCRIPT
   { [ -f "$u" ] \
     && grep -qE '^ExecStart=/usr/libexec/ga-pstore-collect' "$u" \
-    && grep -E '^After=' "$u" | grep -q 'mnt-data.mount' \
-    && grep -E '^After=' "$u" | grep -q 'ga-boot-check.service' \
+    && grep -q 'mnt-data.mount' <<<"$(grep -E '^After=' "$u")" \
+    && grep -q 'ga-boot-check.service' <<<"$(grep -E '^After=' "$u")" \
     && ! grep -qE '^ConditionDirectoryNotEmpty' "$u" \
     && [ "$(readlink "$r/etc/systemd/system/sysinit.target.wants/ga-pstore-collect.service" 2>/dev/null)" = /usr/lib/systemd/system/ga-pstore-collect.service ]; } || echo OV_UNIT
   c="$(ls "$r"/usr/lib/systemd/pstore.conf.d/*.conf 2>/dev/null | sort)"

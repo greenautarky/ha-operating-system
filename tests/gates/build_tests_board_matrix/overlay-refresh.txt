@@ -32,3 +32,5 @@ usr/sbin/ga-uplink-ladder
 new:usr/libexec/ga-recover
 new:usr/libexec/ga-watchdog-log
 usr/sbin/ga-wifi-watchdog
+# telegraf reads the root-only staging dir, not /share (#1305; fixtures predate it)
+package/telegraf/telegraf.conf=etc/telegraf/telegraf.conf

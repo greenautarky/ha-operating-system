@@ -19,6 +19,7 @@
 #   PSD-07  nothing is left in /sys/fs/pstore once the collector has run
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 
 suite_start "pstore / ramoops crash evidence (Odoo #2101)"
 
@@ -26,13 +27,13 @@ STATUS="${GA_PSD_STATUS:-/run/ga-pstore.json}"
 IS_IHOST=0; grep -qi 'sonoff' /proc/device-tree/model 2>/dev/null && IS_IHOST=1
 
 # PSD-01
-LINE="$(dmesg 2>/dev/null | grep 'ramoops: using 0x' | head -1)"
-BASE="$(echo "$LINE" | sed -n 's/.*using 0x\([0-9a-f]*\)@0x\([0-9a-f]*\).*/\2/p')"
-SIZE="$(echo "$LINE" | sed -n 's/.*using 0x\([0-9a-f]*\)@0x\([0-9a-f]*\).*/\1/p')"
+# The line is read from dmesg AND the journal's kernel lines of this boot: the dmesg ring (128 KiB) loses
+# the boot-time line as soon as anything floods the kernel log (rc2: IOD-06 writes ~4,300 lines).
+LINE="$(ck_ramoops_line)"
 _rc=1
-if [ -n "$BASE" ] && [ $((0x$SIZE)) -eq 1048576 ] && [ $((0x$BASE)) -ge $((0x10000000)) ] && [ $((0x$BASE + 0x$SIZE)) -le $((0x38000000)) ] \
+if ck_ramoops_window_ok "$LINE" \
    && [ ! -d /sys/module/ramoops/holders ] && ! lsmod 2>/dev/null | grep -q '^ramoops '; then _rc=0; fi
-show_verdict "PSD-01" "ramoops registered, built in, 1 MiB inside the pinned window" "$_rc" "${LINE:-no 'ramoops: using' line in dmesg}"
+show_verdict "PSD-01" "ramoops registered, built in, 1 MiB inside the pinned window" "$_rc" "${LINE:-no 'ramoops: using' line in dmesg or the kernel journal}"
 
 # PSD-02
 if mount 2>/dev/null | grep -q ' /sys/fs/pstore '; then _rc=0; else _rc=1; fi

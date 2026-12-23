@@ -5,6 +5,7 @@
 # connection before and after. It never brings anything up or down.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 suite_start "uplink one owner (device)"
 
 CONN=openstick-auto
@@ -38,8 +39,10 @@ if [ -n "$BEFORE" ] && [ "$BEFORE" != "$CONN" ] && [ "$(nmcli -t -f CONNECTIVITY
   run_test "OWN-06" "running the timer service keeps wlan0 on '$BEFORE' (got '$AFTER')" "[ '$AFTER' = '$BEFORE' ]"
   run_test "OWN-07" "internet still full after the timer run" \
     "[ \"\$(nmcli networking connectivity check)\" = full ]"
+  # "Deactivated successfully." (systemd, every service run) contains "activated": ck_unit_log_activation
+  # matches an activation, not that. NetworkManager's own journal is read too: it names every activation.
   run_test "OWN-08" "the timer never activated $CONN since the test started" \
-    "! journalctl -u ga-openstick-autoconnect --since @$T0 2>/dev/null | grep -qi 'activated\\|connection successfully activated'"
+    "! journalctl -u ga-openstick-autoconnect --since @$T0 2>/dev/null | ck_unit_log_activation && ! journalctl -u NetworkManager --since @$T0 2>/dev/null | ck_nm_activated '$CONN'"
 else
   skip_test "OWN-06" "timer keeps a healthy uplink" "wlan0 not on a full non-dongle uplink (now: '${BEFORE:-none}')"
   skip_test "OWN-07" "internet after timer" "see OWN-06"

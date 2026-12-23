@@ -17,7 +17,10 @@
 #   k31_reflash_last_step=11           the run reached step 11 (N66: one
 #                                      uninterrupted invocation)
 #   k31_reflash_at=<ISO time>          k31_reflash_run_log=<path>
-#   onboarding=PASS <date> ...         tenant onboarding with a test user
+#   onboarding=PASS <date> ...         tenant onboarding with a test user. iHost releases
+#                                      >= BOSv1.6.2: the line of tests/e2e/run-onboarding-gate.sh
+#                                      (browser walk of the wizard, backup + verified restore),
+#                                      which must also name sha256=<image sha>
 #   ui_hand_test_thomas=SIGNED <date> by <name>   (DONE <date> also accepted)
 #   signoff_ahmad=SIGNED <date> by <name>
 #   signoff_ramin=SIGNED <date> by <name>
@@ -36,6 +39,16 @@
 #   soak_k7=PASS <date> ... bundle_sha256=<bundle sha>   same scope: the 24 h K7 soak passed
 #                                         on THIS bundle (sha must equal bundle_sha256)
 #   gate_override=<ts> by <user>: <reason>   (appended by --override-gate only)
+#
+# DSGW-210 (BOARD=dsgw210, Odoo #2176 B2): the K31 keys do NOT apply (K31 flashes iHost
+# images; a DSGW image can never have them) and do NOT count. Instead:
+#   dsgw_fresh_flash=PASS <date> ... sha256=<image sha>   dsgw-fresh-flash-gate.sh (ga-flasher-py)
+#                                         passed on a bench DSGW for THIS image
+#   dsgw_fresh_flash_last_step=12         the gate ran to its last stage (12 store-versions)
+#   bundle_sha256=<64 hex>                the RAUC bundle baked with this image
+#   soak_dut3=PASS <date> ... bundle_sha256=<bundle sha>   24 h DUT3 soak on THIS bundle
+# plus the board-neutral keys (release image image_sha256 onboarding ui_hand_test_thomas
+# signoff_ahmad signoff_ramin). vccio5_* are iHost-only and never asked of a DSGW.
 # Any other key is free-form evidence and is ignored by the gate.
 #
 # The gate is held to this by tests/gates/release_evidence/selftest.sh, which
@@ -54,7 +67,16 @@ GA_GATE_PASS_POINTER_RE='^PASS [^[:space:]]'
 # Switch point = the first release of the sprint, BOSv1.6.2 (rc included). Releases
 # below it (BOSv1.6.1 and its rcs) were gated by hand and stay valid without them.
 GA_GATE_AUTO_FROM="1.6.2"
-GA_GATE_AUTO_FIELDS="auto_gate bundle_sha256 soak_k7"
+# resident_pin_reset_ui (Thomas 2026-12-16): the resident password reset driven through the BROWSER on K31
+# (tests/e2e/run-pin-reset-ui-gate.sh) is a REQUIRED step; fail or skip = not releasable.
+# onboarding (Thomas 2026-12-21; rule 69): for these releases the key is not a hand-typed "PASS <date> ..." but
+# the line tests/e2e/run-onboarding-gate.sh prints after a real browser walk of the wizard (backup, reset, walk,
+# completed=true, non-admin resident, stored consent, restore verified): it must name sha256=<image sha>.
+GA_GATE_AUTO_FIELDS="auto_gate bundle_sha256 soak_k7 resident_pin_reset_ui onboarding"
+# DSGW-210 (Odoo #2176 B2). Board-neutral keys + the DSGW's own machine keys.
+GA_GATE_COMMON_KEYS="release image image_sha256 onboarding ui_hand_test_thomas signoff_ahmad signoff_ramin"
+GA_GATE_DSGW_KEYS="dsgw_fresh_flash dsgw_fresh_flash_last_step bundle_sha256 soak_dut3"
+GA_GATE_DSGW_LAST_STEP=12
 
 # ga_gate_version_ge RELEASE X.Y.Z — rc 0 when the base version of RELEASE
 # (BOSvA.B.C[-rcN], rc ignored) is >= X.Y.Z. Unparsable = rc 1.
@@ -155,7 +177,7 @@ ga_gate_auto_check() {
 	for k in $GA_GATE_AUTO_FIELDS; do
 		rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
 		if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
-		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv${GA_GATE_AUTO_FROM} needs it: automated K31 gate + K7 soak)"; bad=1; continue; fi
+		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv${GA_GATE_AUTO_FROM} needs it: automated K31 gate + K7 soak + resident PIN-reset UI test + onboarding browser walk)"; bad=1; continue; fi
 		case "$k" in
 			bundle_sha256)
 				if [[ "$v" =~ ^[0-9a-f]{64}$ ]]; then bsha="$v"; else echo "  - bundle_sha256 is '$v' (want 64 lowercase hex)"; bad=1; fi
@@ -163,21 +185,62 @@ ga_gate_auto_check() {
 					echo "  - bundle_sha256 mismatch: evidence says ${bsha}, the bundle being rolled is ${want_b}"; bad=1
 				fi ;;
 			auto_gate)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - auto_gate is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - auto_gate is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
 				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - auto_gate does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
+			resident_pin_reset_ui)
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - resident_pin_reset_ui is '$v' (want 'PASS <date> ... sha256=<image sha>'; FAIL or SKIP does not release)"; bad=1
+				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - resident_pin_reset_ui does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
+			onboarding)
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - onboarding is '$v' (want 'PASS <date> ... sha256=<image sha>' from run-onboarding-gate.sh; FAIL or SKIP does not release)"; bad=1
+				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - onboarding does not name sha256=${isha:-<no image sha>} (the browser walk passed for another image, or names none)"; bad=1; fi ;;
 			soak_k7)
-				if ! printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_k7 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_k7 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
 				elif [ -z "$bsha" ] || [[ " $v " != *" bundle_sha256=$bsha "* ]]; then echo "  - soak_k7 does not name bundle_sha256=${bsha:-<none recorded>} (it soaked another bundle, or names none)"; bad=1; fi ;;
 		esac
 	done
 	return "$bad"
 }
 
-# ga_release_gate_check EVIDENCE_FILE RELEASE IMAGE_FILE
+# ga_gate_dsgw_check EVIDENCE_FILE IMAGE_SHA — the DSGW-210 machine keys (Odoo #2176 B2).
+# Prints every reason, one per line; rc 0 = all hold. Each pass is bound to its sha.
+ga_gate_dsgw_check() {
+	local ev="$1" isha="$2" k v rc bsha="" bad=0
+	for k in $GA_GATE_DSGW_KEYS; do
+		rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
+		if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
+		if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (DSGW-210 release: bench fresh-flash gate + DUT3 soak)"; bad=1; continue; fi
+		case "$k" in
+			dsgw_fresh_flash)
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - dsgw_fresh_flash is '$v' (want 'PASS <date> ... sha256=<image sha>')"; bad=1
+				elif ! [[ "$isha" =~ ^[0-9a-f]{64}$ ]] || [[ " $v " != *" sha256=$isha "* ]]; then echo "  - dsgw_fresh_flash does not name sha256=${isha:-<no image sha>} (it passed for another image, or names none)"; bad=1; fi ;;
+			dsgw_fresh_flash_last_step)
+				[ "$v" = "$GA_GATE_DSGW_LAST_STEP" ] || { echo "  - dsgw fresh-flash gate stopped at stage '$v', not $GA_GATE_DSGW_LAST_STEP (no verdict was reached)"; bad=1; } ;;
+			bundle_sha256)
+				if [[ "$v" =~ ^[0-9a-f]{64}$ ]]; then bsha="$v"; else echo "  - bundle_sha256 is '$v' (want 64 lowercase hex)"; bad=1; fi ;;
+			soak_dut3)
+				if ! grep <<<"$v" -Eq "$GA_GATE_PASSED_RE"; then echo "  - soak_dut3 is '$v' (want 'PASS <date> ... bundle_sha256=<bundle sha>')"; bad=1
+				elif [ -z "$bsha" ] || [[ " $v " != *" bundle_sha256=$bsha "* ]]; then echo "  - soak_dut3 does not name bundle_sha256=${bsha:-<none recorded>} (it soaked another bundle, or names none)"; bad=1; fi ;;
+		esac
+	done
+	return "$bad"
+}
+
+# ga_release_gate_check EVIDENCE_FILE RELEASE IMAGE_FILE [BOARD]
 # Prints every reason the release is blocked, one per line, on stdout.
 # rc 0 = complete evidence for this exact image; rc 1 = blocked.
+# BOARD: empty = the iHost gate exactly as before the board existed (golden-ihost.txt);
+# ihost = the same plus the image must be an iHost image; dsgw210 = the DSGW keys
+# (ga_gate_dsgw_check) instead of the K31/vccio5/auto keys, image must be a DSGW image.
+# Any other BOARD is refused. The board argument and the image name must agree.
 ga_release_gate_check() {
-	local ev="$1" rel="$2" img="$3" bad=0 v rc actual k n=0
+	local ev="$1" rel="$2" img="$3" board="${4:-}" bad=0 v rc actual k n=0 keys="$GA_GATE_REQUIRED_KEYS"
+	case "$board" in
+		"") case "$(basename -- "$img")" in bos_ihost-*) ;; bos_*) echo "  - '$(basename -- "$img")' is not an iHost image: name the board (create-release.sh --board), the board-less gate checks iHost evidence only"; return 1 ;; esac ;;
+		ihost)   case "$(basename -- "$img")" in bos_ihost-*) ;; *) echo "  - board ihost, but '$(basename -- "$img")' is not an iHost image (bos_ihost-*)"; return 1 ;; esac ;;
+		dsgw210) case "$(basename -- "$img")" in bos_dsgw210-*) ;; *) echo "  - board dsgw210, but '$(basename -- "$img")' is not a DSGW-210 image (bos_dsgw210-*)"; return 1 ;; esac
+		         keys="$GA_GATE_COMMON_KEYS" ;;
+		*)       echo "  - unknown board '$board' (ihost or dsgw210)"; return 1 ;;
+	esac
 
 	if [ -z "$rel" ]; then echo "  - no --release given (the full label, e.g. BOSv1.6.1-rc2)"; return 1; fi
 	ga_release_line_check "$rel" || return 1
@@ -189,7 +252,7 @@ ga_release_gate_check() {
 	actual="$(sha256sum -- "$img" | awk '{print $1}')"
 	if [ "${#actual}" -ne 64 ]; then echo "  - could not hash $img"; return 1; fi
 
-	for k in $GA_GATE_REQUIRED_KEYS; do
+	for k in $keys; do
 		n=$((n + 1))
 		rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
 		if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
@@ -206,11 +269,17 @@ ga_release_gate_check() {
 			k31_reflash_last_step)
 				[ "$v" = "11" ] || { echo "  - k31 run stopped at step '$v', not 11 (no verdict was reached)"; bad=1; } ;;
 			onboarding)
-				printf '%s' "$v" | grep -Eq "$GA_GATE_PASSED_RE" || { echo "  - onboarding is '$v' (want 'PASS <date> ...')"; bad=1; } ;;
+				grep <<<"$v" -Eq "$GA_GATE_PASSED_RE" || { echo "  - onboarding is '$v' (want 'PASS <date> ...')"; bad=1; } ;;
 			ui_hand_test_thomas|signoff_ahmad|signoff_ramin)
-				printf '%s' "$v" | grep -Eq "$GA_GATE_SIGNED_RE" || { echo "  - $k is '$v' (want 'SIGNED <date> by <name>') - not signed"; bad=1; } ;;
+				grep <<<"$v" -Eq "$GA_GATE_SIGNED_RE" || { echo "  - $k is '$v' (want 'SIGNED <date> by <name>') - not signed"; bad=1; } ;;
 		esac
 	done
+	# DSGW-210: its own machine keys, and nothing of the iHost path below.
+	if [ "$board" = dsgw210 ]; then
+		n=$((n + 4))
+		ga_gate_dsgw_check "$ev" "$actual" || bad=1
+		return "$bad"
+	fi
 	# Option B (Odoo #1981): both vccio5 paths, iHost >= BOSv1.6.1 only.
 	if ga_gate_needs_vccio5 "$rel" "$img"; then
 		for k in $GA_GATE_VCCIO5_FIELDS; do
@@ -218,12 +287,12 @@ ga_release_gate_check() {
 			rc=0; v="$(ga_gate_get "$ev" "$k")" || rc=$?
 			if [ "$rc" -eq 2 ]; then echo "  - $k appears more than once in $ev (ambiguous)"; bad=1; continue; fi
 			if [ "$rc" -ne 0 ] || [ -z "$v" ]; then echo "  - $k is missing or empty (iHost >= BOSv1.6.1 needs 'PASS <evidence pointer>')"; bad=1; continue; fi
-			printf '%s' "$v" | grep -Eq "$GA_GATE_PASS_POINTER_RE" || { echo "  - $k is '$v' (want 'PASS <evidence pointer>')"; bad=1; }
+			grep <<<"$v" -Eq "$GA_GATE_PASS_POINTER_RE" || { echo "  - $k is '$v' (want 'PASS <evidence pointer>')"; bad=1; }
 		done
 	fi
 	# Weekly sprint (KB #381): automated K31 gate + K7 soak, each bound to its sha.
 	if ga_gate_needs_auto "$rel" "$img"; then
-		n=$((n + 3))
+		n=$((n + 4))
 		ga_gate_auto_check "$ev" "$actual" "" || bad=1
 	fi
 	# Fail closed on a gate that inspected nothing.

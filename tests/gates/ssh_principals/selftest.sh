@@ -251,7 +251,7 @@ ran=$((ran + 1))
 if grep -qE '^SRC="\$\{GA_SSH_LABEL_BRIDGE:-\$GM_DATA_DIR/ga-ssh-principal-label\}"$' "$LABELER" && grep -qE '^ID_FILE="\$\{GA_IDENTITY_FILE:-\$GM_DATA_DIR/ga-identity.json\}"$' "$LABELER"; then ok "script defaults come from the resolved data dir (no literal path)"
 else bad "script's default sources no longer come from \$GM_DATA_DIR (script changed shape)"; fi
 ran=$((ran + 1))
-if grep -vE '^\s*#' "$LABELER" "$UNITS/ga-ssh-principal-label.path" "$UNITS/ga-ssh-principal-label.service" | grep -q 'supervisor/share\|\*_ga_manager'; then
+if grep <<<"$(grep -vE '^\s*#' "$LABELER" "$UNITS/ga-ssh-principal-label.path" "$UNITS/ga-ssh-principal-label.service")" -q 'supervisor/share\|\*_ga_manager'; then
   bad "the label plumbing still names /share or globs *_ga_manager"
 else ok "no /share path and no *_ga_manager glob in the label plumbing"; fi
 ran=$((ran + 1))

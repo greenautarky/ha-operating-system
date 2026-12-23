@@ -198,13 +198,14 @@ else
   _fail "CFG-24: 'files =' is set but there is no [[inputs.file]] section to use it"
 fi
 
-# CFG-25: it must point at the host view of the /share bridge, AND it must be a
+# CFG-25: it must point at the root-only staging copy of the /share bridge
+# (ga-telegraf-share-stage fills it from the host view of /share), AND it must be a
 # DIRECTORY pattern. A single filename is what #346 removed, so this asserts the
 # property that change established rather than the string it happened to use.
 if [[ -z "$_tg_files" ]]; then
   _fail "CFG-25: no 'files =' setting to check"
-elif [[ "$_tg_files" != *"/mnt/data/supervisor/share/telegraf/"* ]]; then
-  _fail "CFG-25: file input is not on the /share addon->host bridge: ${_tg_files##*=}"
+elif [[ "$_tg_files" != *"/run/ga-telegraf-share/"* ]]; then
+  _fail "CFG-25: file input is not the root-only staging copy of the /share bridge: ${_tg_files##*=}"
 elif [[ "$_tg_files" != *"*"* ]]; then
   _fail "CFG-25: file input names ONE file instead of the drop directory — a second writer would be collected by nothing: ${_tg_files##*=}"
 else
@@ -3127,8 +3128,28 @@ if [[ -n "$SRC" ]]; then
   # falling back to a guess — a guess is what created this.
   _HASSIO_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
   _VER_BASE="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$_HASSIO_MK" 2>/dev/null | head -1)"
+  # The board's channel directory below that URL (Odoo #2176 B1b): the DSGW-210 on channel stable
+  # reads and polls line/1.6/dsgw210/. Asked of the ONE rule (board-channel-dir.sh, called by patch
+  # 0138 in hassio.mk). A tree without the rule has no directory; a rule that refuses = XVER-00 FAIL.
+  _rbt_chdir=""
+  _rbt_chan_for_dir="stable"
+  grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_BETA=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="beta"
+  grep -q "^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y" "$_RBT_DEFCONFIG" 2>/dev/null && _rbt_chan_for_dir="dev"
+  _rbt_bcd="${_RBT_ROOT:-${SRC:-.}}/${GA_LAYER_DIR:-buildroot-external}/package/hassio/board-channel-dir.sh"
+  if [[ "$_RBT_BOARD" != ihost && -n "$_VER_BASE" && ! -f "$_rbt_bcd" ]]; then
+    _fail "XVER-00: board ${_RBT_BOARD} needs ${_rbt_bcd} (the board's channel directory) and it is missing"
+    _VER_BASE=""
+  elif [[ -f "$_rbt_bcd" && -n "$_VER_BASE" ]]; then
+    if _rbt_chdir="$(sh "$_rbt_bcd" "$_RBT_BOARD" "$_rbt_chan_for_dir" 2>&1)"; then
+      [[ "$_rbt_chdir" == none ]] && _rbt_chdir=""
+      _VER_BASE="${_VER_BASE}${_rbt_chdir}"
+    else
+      _fail "XVER-00: board-channel-dir.sh refuses board ${_RBT_BOARD} channel ${_rbt_chan_for_dir}: ${_rbt_chdir}"
+      _rbt_chdir=""; _VER_BASE=""
+    fi
+  fi
   if [[ -z "$_VER_BASE" ]]; then
-    _fail "XVER-00: cannot read HASSIO_VERSION_URL from hassio.mk — the version chain cannot be checked against the source the build actually uses"
+    _fail "XVER-00: cannot read HASSIO_VERSION_URL from hassio.mk (or the board's channel directory) — the version chain cannot be checked against the source the build actually uses"
     STABLE_JSON=""
   else
     _pass "XVER-00: version source derived from hassio.mk: ${_VER_BASE}"
@@ -3304,7 +3325,9 @@ if [[ -n "$SRC" ]]; then
   _GVU_PROBE_DIR="$(mktemp -d 2>/dev/null || echo "/tmp/gvu_probe_$$")"
   _GVU_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
   _GVU_URL="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$_GVU_MK" 2>/dev/null | head -1)"
-  if ! "${SRC}/scripts/probe-ga-version-url.sh" "$_GVU_MK" "$_GVU_PROBE_DIR" >/dev/null 2>"$_GVU_PROBE_DIR.err"; then
+  # + the board's channel directory (Odoo #2176 B1b; the same answer XVER-00 used)
+  [[ -n "$_GVU_URL" ]] && _GVU_URL="${_GVU_URL}${_rbt_chdir:-}"
+  if ! PROBE_BOARD="$_RBT_BOARD" PROBE_CHANNEL="${_rbt_chan_for_dir:-stable}" "${SRC}/scripts/probe-ga-version-url.sh" "$_GVU_MK" "$_GVU_PROBE_DIR" >/dev/null 2>"$_GVU_PROBE_DIR.err"; then
     _fail "XVER-09: hassio.mk's install recipe could not be evaluated: $(head -c 300 "$_GVU_PROBE_DIR.err")"
   elif [[ ! -f "$_GVU_PROBE_DIR/etc/ga-version-url" ]]; then
     _fail "XVER-09: hassio.mk installs no /etc/ga-version-url — a device would poll main whatever the image was baked from"
@@ -4075,6 +4098,8 @@ echo "--- Version URL (/etc/ga-version-url) ---"
 GVU_FILE="${TARGET}/etc/ga-version-url"
 GVU_MK="${HAOS_EXT_SRC}/package/hassio/hassio.mk"
 GVU_DECLARED="$(sed -n 's/^HASSIO_VERSION_URL[[:space:]]*?\?=[[:space:]]*"\([^"]*\)".*/\1/p' "$GVU_MK" 2>/dev/null | head -1)"
+# + the board's channel directory (Odoo #2176 B1b, board-channel-dir.sh via XVER-00)
+[[ -n "$GVU_DECLARED" ]] && GVU_DECLARED="${GVU_DECLARED}${_rbt_chdir:-}"
 if [[ -f "$GVU_FILE" ]]; then
   GVU_BAKED="$(cat "$GVU_FILE")"
   _pass "GVU-01: /etc/ga-version-url present in the rootfs: '$GVU_BAKED'"
@@ -5310,6 +5335,39 @@ rm -f "$NM_CONF"
 # version embedded in every Go binary in target/ (artefact). The verdict logic
 # is scripts/lib/go-toolchain.sh, held to its fixtures by
 # tests/ga_tests/build/go_toolchain/selftest.sh.
+echo ""
+echo "--- Shared libraries: every NEEDED library exists in the rootfs ---"
+# ELF-01 (BOSv1.6.3-dev2, 2026-12-21): an `update` bake after a package removal shipped iproute2
+# needing libtirpc.so.3, which the image no longer had (`ip` dead on the device, build tests green).
+# The verdict logic is scripts/lib/needed-libs.sh, held to its fixtures by
+# tests/ga_tests/build/needed_libs/selftest.sh. readelf: the build's cross readelf, else the host's.
+_nl_lib="${SRC:-$(cd "$(dirname "$0")/../.." && pwd)}/scripts/lib/needed-libs.sh"
+if [[ ! -d "$TARGET" ]]; then
+  _skip "ELF-01: every NEEDED library exists" "no target/ under $OUT"
+elif [[ ! -f "$_nl_lib" ]]; then
+  _fail "ELF-00: needed-libs lib missing at $_nl_lib - the check cannot run"
+else
+  # shellcheck source=../../scripts/lib/needed-libs.sh
+  . "$_nl_lib"
+  _nl_re="$(ls "${OUT}"/host/bin/*-readelf 2>/dev/null | head -n 1)"
+  "$_nl_re" --version >/dev/null 2>&1 || _nl_re=""
+  _nl_out="$(ga_needed_libs_scan "$TARGET" "$_nl_re")"; _nl_rc=$?
+  _nl_sum="$(tail -n 1 <<<"$_nl_out")"
+  _nl_elf="$(sed -n 's/^#SCAN elf=\([0-9]*\).*/\1/p' <<<"$_nl_sum")"
+  _nl_empty="$(sed -n 's/.* empty=\([0-9]*\).*/\1/p' <<<"$_nl_sum")"
+  if [[ "$_nl_rc" == 2 ]]; then
+    _fail "ELF-01: cannot check the rootfs libraries: ${_nl_sum#\#SCAN }"
+  elif [[ "${_nl_elf:-0}" == 0 && "${_nl_empty:-0}" -gt 0 ]]; then
+    _skip "ELF-01: every NEEDED library exists" "stripped fixture: ${_nl_empty} executables are zero-byte stand-ins, no ELF to read (tests/gates/build_tests_board_matrix)"
+  elif [[ "${_nl_elf:-0}" == 0 ]]; then
+    _fail "ELF-01: zero ELF files inspected under $TARGET - the scan saw nothing (fail closed)"
+  elif [[ "$_nl_rc" == 0 ]]; then
+    _pass "ELF-01: every NEEDED library of ${_nl_elf} ELF files exists in the rootfs"
+  else
+    _fail "ELF-01: ELF files need libraries the rootfs does not have (a stale build dir? rebuild the package or bake mode=full): $(grep '^MISSING' <<<"$_nl_out" | head -n 8 | tr '\n' ';')"
+  fi
+fi
+
 echo ""
 echo "--- Go toolchain consistency ---"
 _gotc_lib="${SRC:-$(cd "$(dirname "$0")/../.." && pwd)}/scripts/lib/go-toolchain.sh"

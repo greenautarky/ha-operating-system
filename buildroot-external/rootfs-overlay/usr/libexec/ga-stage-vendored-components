@@ -63,6 +63,7 @@ SRC="${GA_STAGE_SRC:-/usr/share/ga/custom_components}"
 # Host path for the Supervisor "share" folder; the ga_manager addon sees this
 # same directory mounted as /share.
 SHARE_DST="${GA_STAGE_SHARE_DST:-/mnt/data/supervisor/share/ga-custom-components}"
+SHARE_READ="${GA_SHARE_READ:-/usr/libexec/ga-share-read}"   # the one reader of add-on-writable folders
 # The addon's private data dir. The slug carries a per-device repository hash
 # prefix, hence the glob.
 if [ -n "${GA_STAGE_PRIV_GLOB:-}" ]; then
@@ -194,7 +195,7 @@ stage_tree() {
 			elif [ -e "$dst" ]; then
 				log "WARN $label: staged $name has no readable version — restaging baked ${baked_v:-?}"
 			fi
-		elif [ -f "$dst/manifest.json" ] && cmp -s "$comp/manifest.json" "$dst/manifest.json"; then
+		elif [ -f "$dst/manifest.json" ] && "$SHARE_READ" "$dst/manifest.json" 2>/dev/null | cmp -s "$comp/manifest.json" -; then
 			current=$((current + 1))
 			continue
 		fi

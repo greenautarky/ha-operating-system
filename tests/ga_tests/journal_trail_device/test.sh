@@ -25,6 +25,7 @@
 # Both boards (the script and units are shared).
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/../lib/test_helpers.sh"
+. "$SCRIPT_DIR/../lib/rc2_checks.sh"
 
 suite_start "ga-journal-trail on the device (Odoo #2230)"
 
@@ -90,8 +91,9 @@ run_test "JTD-09a" "Migration unit enabled and its last run succeeded" \
 run_test "JTD-09b" "No legacy persistent journal file left under /var/log/journal" \
   "[ -z \"\$(find /var/log/journal -maxdepth 2 -name '*.journal*' 2>/dev/null)\" ]"
 
+# systemd prints the number (notice = 5); see ck_loglevel_is_notice
 run_test "JTD-10" "Trail service capped at LogLevelMax=notice" \
-  "[ \"\$(systemctl show -p LogLevelMax --value ga-journal-trail.service)\" = notice ]"
+  "ck_loglevel_is_notice \"\$(systemctl show -p LogLevelMax --value ga-journal-trail.service)\""
 
 if [ "$(cut -d. -f1 /proc/uptime)" -gt 240 ]; then
   run_test "JTD-11" "This boot's boot-check verdict is in the trail (host event at warning)" \

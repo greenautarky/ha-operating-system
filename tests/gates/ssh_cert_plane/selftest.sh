@@ -109,7 +109,7 @@ expect_hook accept "$GOOD" "$d" "BOSv1.4.0-rc1 with two CA keys + break-glass"
 ran=$((ran+1)); [[ "$(grep -c . "$d/target/etc/ssh/ga_user_ca.pub")" == 2 ]] && ok "both CA keys baked" || bad "CA file does not hold both keys"
 ran=$((ran+1)); if [[ "$(awk '{print $1" "$2}' "$d/target/usr/share/ga-ssh/authorized_keys")" == "$(awk '{print $1" "$2}' "$W/bg.pub")" ]]; then ok "authorized_keys = break-glass only"; else bad "authorized_keys is not exactly the break-glass key"; fi
 for c in SSH-05 SSH-06 SSH-07 SSH-09 SSH-10; do expect_gate PASS "$d" "$c" "hook output"; done
-ran=$((ran+1)); if ssh-keygen -lf "$d/target/etc/ssh/ga_revoked_keys" 2>/dev/null | grep -qF "$(ssh-keygen -lf "$LEGACY_KEY" | awk '{print $2}')"; then ok "revocation list baked with the pre-cut fleet key"; else bad "baked revocation list lacks the pre-cut fleet key"; fi
+ran=$((ran+1)); if grep <<<"$(ssh-keygen -lf "$d/target/etc/ssh/ga_revoked_keys" 2>/dev/null)" -qF "$(ssh-keygen -lf "$LEGACY_KEY" | awk '{print $2}')"; then ok "revocation list baked with the pre-cut fleet key"; else bad "baked revocation list lacks the pre-cut fleet key"; fi
 
 echo "── an image that would NOT hold on an OTA-updated overlay must fail SSH-10 ──"
 # mutate <name> <sed-expression> <file under target/>  -> dir (a copy of the good hook output)

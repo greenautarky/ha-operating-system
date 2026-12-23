@@ -36,16 +36,24 @@ done
 [[ -n "$HOST" && -n "$CERT" && -n "$OTHER" ]] || { sed -n '6,15p' "$0"; exit 64; }
 fails=0; unverified=0
 unset SSH_AUTH_SOCK
-try() {  # <key> [known_hosts]
+try() {  # <key> [known_hosts] -> 0 login, 1 refused by the server/host check, 2 could not connect
   local kh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
   [[ -n "${2:-}" ]] && kh_opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$2")
   local cert=(); [[ -f "$1-cert.pub" ]] && cert=(-o CertificateFile="$1-cert.pub")
-  ssh -F /dev/null -p "$PORT" -i "$1" "${cert[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
+  local out err
+  err="$(mktemp)"
+  out=$(ssh -F /dev/null -p "$PORT" -i "$1" "${cert[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
       -o BatchMode=yes -o ConnectTimeout=10 -o PasswordAuthentication=no "${kh_opts[@]}" \
-      -o LogLevel=ERROR "$LOGIN_USER@$HOST" 'echo LOGIN-OK' 2>/dev/null | grep -q LOGIN-OK
+      -o LogLevel=ERROR "$LOGIN_USER@$HOST" 'echo LOGIN-OK' 2>"$err")
+  local e; e="$(cat "$err")"; rm -f "$err"
+  grep -q LOGIN-OK <<<"$out" && return 0
+  # A refusal is only a refusal when the server (or the host-key check) said so.
+  grep -qE 'Permission denied|Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED' <<<"$e" && return 1
+  echo "    (no login and no refusal: ${e:-no client output})" >&2
+  return 2
 }
 check() {  # <accept|refuse> <desc> <key> [kh]
-  if try "$3" "${4:-}"; then r=accept; else r=refuse; fi
+  try "$3" "${4:-}"; case $? in 0) r=accept ;; 1) r=refuse ;; *) skip "$2: could not connect - cannot tell"; return ;; esac
   if [[ "$r" == "$1" ]]; then echo "  ok    $1  $2"; else echo "  FAIL  wanted $1, got $r — $2"; fails=$((fails+1)); fi
 }
 skip() { echo "  UNVERIFIED  $1"; unverified=$((unverified+1)); }

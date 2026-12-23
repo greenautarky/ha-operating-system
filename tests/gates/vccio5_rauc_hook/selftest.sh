@@ -119,7 +119,7 @@ cases "$T/hook"
 
 echo "== structure"
 grep -qE '^hooks=install-check;?$' "$T/manifest" && ok "bundle manifest declares the install-check hook" || bad "manifest has no hooks=install-check"
-awk '/^ *install-check\)/{f=1} f&&/;;/{exit} f&&/ga_vccio5_pin \|\| exit 11/{print "y"; exit}' "$T/hook" | grep -q y \
+grep <<<"$(awk '/^ *install-check\)/{f=1} f&&/;;/{exit} f&&/ga_vccio5_pin \|\| exit 11/{print "y"; exit}' "$T/hook")" -q y \
   && ok "ga_vccio5_pin is called in the install-check branch (before every slot install)" || bad "ga_vccio5_pin is not called in install-check"
 
 echo "== mutations of the live hook (each must turn the cases red)"

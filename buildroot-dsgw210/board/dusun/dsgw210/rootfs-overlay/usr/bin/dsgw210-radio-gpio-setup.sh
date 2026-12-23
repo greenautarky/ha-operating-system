@@ -3,7 +3,8 @@
 # /usr/bin/export_zigbee_zwave_ble_gpio.sh).
 #
 # Exports the radio reset+power GPIOs via sysfs and drives them HIGH so
-# Zigbee + Bluetooth (and optionally Z-Wave) come up at boot. Idempotent
+# Zigbee (and optionally Z-Wave) come up at boot; Bluetooth is held off
+# until ga-bluetooth-gate decides (consent). Idempotent
 # — re-running it is a no-op if pins are already exported.
 #
 # Note: the vendor script's "zigbee"/"ble" labels are swapped relative to
@@ -12,6 +13,17 @@
 # GPIO set is kept. The comments below use the corrected mapping.
 
 set -e
+
+export_low() {
+	n=$1
+	if [ ! -e /sys/class/gpio/gpio$n/value ]; then
+		echo "$n" > /sys/class/gpio/export 2>/dev/null || true
+	fi
+	if [ -e /sys/class/gpio/gpio$n/direction ]; then
+		echo out > /sys/class/gpio/gpio$n/direction 2>/dev/null || true
+		echo 0 > /sys/class/gpio/gpio$n/value 2>/dev/null || true
+	fi
+}
 
 export_high() {
 	n=$1
@@ -24,10 +36,13 @@ export_high() {
 	fi
 }
 
-# Bluetooth (SiLabs EFR32 BG NCP, /dev/bluetooth, hub port 4-1.2)
+# Bluetooth (SiLabs EFR32 BG NCP, /dev/bluetooth, hub port 1.2)
 # The vendor script labels these "zigbee"; they are the BT chip.
-export_high 80   # BT reset deassert (active-high run)
-export_high 101  # BT power enable
+# Held OFF here (unpowered + in reset): Bluetooth needs consent. ga-bluetooth-gate
+# (ga-bluetooth.service) powers it only when the device is enabled for it - the
+# DSGW counterpart of the iHost's default-off ga-bluetooth-gate (GDPR).
+export_low 80    # BT reset asserted
+export_low 101   # BT power off
 
 # Zigbee (SiLabs EFR32 EZSP / EmberZNet, /dev/zigbee, hub port 4-1.3)
 # The vendor script labels these "ble"; they are the Zigbee chip.
@@ -44,4 +59,4 @@ export_high 82   # Z-Wave power enable
 # NB: the front push button is NOT handled here (see the gpio-keys and
 # adc-keys nodes in the device tree).
 
-echo "dsgw210-radio-gpio: exported zigbee/bt/zwave reset+power lines"
+echo "dsgw210-radio-gpio: zigbee/zwave lines up, bt held off (ga-bluetooth-gate decides)"

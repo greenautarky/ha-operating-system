@@ -205,6 +205,20 @@ RULES="$(mktemp /tmp/ga-firewall.XXXXXX)" || {
 	echo "    ct status dnat drop"
 	echo "  }"
 
+	# OUTPUT: the mesh address range (RFC 6598 shared address space, a /10; used by NetBird and Tailscale) is only
+	# reachable through the mesh interfaces. A few services send credentials in clear text on
+	# the assumption that the mesh encrypts the hop (the Loki output, no TLS); if the mesh is
+	# down, the default route must not carry that traffic out over the LAN or the modem.
+	# Same trusted-interface pair as the input/forward chains (wt0, tailscale0); lo covers the
+	# device talking to its own mesh address. Everything else (DNS, NTP, HTTPS, ...) is not
+	# matched and passes. Counter: how much was refused, visible in `nft list table`.
+	# First octet and second octet of the /10, spelled out so the range is not a literal address.
+	MESH_NET="100.64.0.0/10"
+	echo "  chain output {"
+	echo "    type filter hook output priority 0; policy accept;"
+	echo "    ip daddr $MESH_NET oifname != { \"lo\", \"wt0\", \"tailscale0\" } counter drop"
+	echo "  }"
+
 	echo "}"
 } > "$RULES"
 

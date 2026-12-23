@@ -106,7 +106,7 @@ out="$(ga_release_gate_check "$T/old.gate.txt" BOSv1.6.0 "$IMG")"; rc=$?
 IMGD="$T/bos_dsgw210-18.4.1.6_dev_20261117100010.img.xz"; cp "$IMG" "$IMGD"
 strip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/dsgw.gate.txt"
 out="$(ga_release_gate_check "$T/dsgw.gate.txt" "$REL" "$IMGD")"; rc=$?
-[[ $rc -eq 0 ]] && ok "non-iHost image without vccio5 fields -> released (iHost only)" || bad "dsgw image refused: $out"
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "non-iHost image, board-less -> refused (was released before B2: fail-open)" || bad "dsgw image board-less: rc=$rc $out"
 for r in BOSv1.6.1 BOSv1.6.2-rc1 BOSv1.7.0 BOSv2.0.0; do
   line_for "$r"
   strip | sed "s/^release=.*/release=$r/" > "$T/v.gate.txt"
@@ -117,8 +117,8 @@ GA_RELEASE_LINE_FILE_DEFAULT="$LIVE_LINE_FILE"
 
 echo "== weekly sprint (KB #381): auto_gate / bundle_sha256 / soak_k7, driven by the LIVE field list"
 # Pinned constants (rule 7), never read back from the lib they guard.
-[[ "${GA_GATE_AUTO_FIELDS:-}" == "auto_gate bundle_sha256 soak_k7" ]] \
-  && ok "live auto field list is exactly the pinned triple" || bad "live auto field list is '${GA_GATE_AUTO_FIELDS:-<unset>}'"
+[[ "${GA_GATE_AUTO_FIELDS:-}" == "auto_gate bundle_sha256 soak_k7 resident_pin_reset_ui onboarding" ]] \
+  && ok "live auto field list is exactly the pinned five" || bad "live auto field list is '${GA_GATE_AUTO_FIELDS:-<unset>}'"
 [[ "${GA_GATE_AUTO_FROM:-}" == "1.6.2" ]] && ok "switch point is pinned BOSv1.6.2" || bad "switch point is '${GA_GATE_AUTO_FROM:-<unset>}'"
 AUTO="$HERE/auto/complete-162.gate.txt"; AREL=BOSv1.6.2-rc1
 out="$(ga_release_gate_check "$AUTO" "$AREL" "$IMG")"; rc=$?
@@ -146,13 +146,22 @@ for k in ${GA_GATE_AUTO_FIELDS:-}; do
     [[ $rc -ne 0 && "$out" == *"$k"* ]] && ok "$k $mut -> refused, names $k" || bad "$k $mut: rc=$rc out=$out"
   done
 done
-[[ $na -ge 3 ]] || bad "only $na live auto keys inspected (zero-coverage guard)"
+[[ $na -ge 5 ]] || bad "only $na live auto keys inspected (zero-coverage guard)"
 # A changed bundle_sha256 (soak line untouched) means the soak was for another bundle.
 sed -E "s/^bundle_sha256=.*/bundle_sha256=$OTHER/" "$AUTO" > "$T/a.gate.txt"
 out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
 [[ $rc -ne 0 && "$out" == *"soak_k7 does not name bundle_sha256=$OTHER"* ]] && ok "soak for another bundle -> refused" || bad "soak/bundle mismatch: rc=$rc $out"
+# onboarding (rule 69): from BOSv1.6.2 the hand-typed line of the old gate is no longer evidence; it must be
+# the browser walk's line naming THIS image. (Names the key, so a different check cannot be what refuses it.)
+sed -E 's/^onboarding=.*/onboarding=PASS 2026-11-17 ~12:45 testbewohner1116/' "$AUTO" > "$T/a.gate.txt"
+out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"onboarding does not name sha256="* ]] && ok "1.6.2 hand-typed onboarding (no image sha) -> refused" || bad "hand-typed onboarding on 1.6.2: rc=$rc $out"
+sed -E 's/^onboarding=PASS/onboarding=FAIL/' "$AUTO" > "$T/a.gate.txt"
+out="$(ga_release_gate_check "$T/a.gate.txt" "$AREL" "$IMG")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"onboarding is 'FAIL"* ]] && ok "1.6.2 onboarding=FAIL from the runner -> refused" || bad "onboarding FAIL on 1.6.2: rc=$rc $out"
 # Scope: below 1.6.2 not required; non-iHost not required; 1.6.2 rc/final and later required.
-astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7)=/d' "$AUTO"; }
+# onboarding is also a generic key: below the switch point it is the hand-typed line, so its value is replaced instead of the line being dropped.
+astrip() { sed -E '/^(auto_gate|bundle_sha256|soak_k7|resident_pin_reset_ui)=/d; s/^onboarding=.*/onboarding=PASS 2026-11-17 ~12:45 testbewohner1116/' "$AUTO"; }
 for r in BOSv1.6.1 BOSv1.6.1-rc5; do
   line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
@@ -161,7 +170,7 @@ for r in BOSv1.6.1 BOSv1.6.1-rc5; do
 done
 astrip | sed "s/^image=.*/image=$(basename "$IMGD")/" > "$T/s.gate.txt"
 out="$(ga_release_gate_check "$T/s.gate.txt" "$AREL" "$IMGD")"; rc=$?
-[[ $rc -eq 0 ]] && ok "non-iHost $AREL without auto fields -> released (iHost only)" || bad "dsgw 1.6.2 refused: $out"
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "non-iHost $AREL, board-less -> refused (was released before B2: fail-open)" || bad "dsgw 1.6.2 board-less: rc=$rc $out"
 for r in BOSv1.6.2-rc1 BOSv1.6.2 BOSv1.6.10 BOSv1.7.0 BOSv2.0.0; do
   line_for "$r"
   astrip | sed "s/^release=.*/release=$r/" > "$T/s.gate.txt"
@@ -241,6 +250,96 @@ else bad "complete evidence: rc=$rc"; sed 's/^/        /' "$T/cr.out"; fi
 # Evidence for rc2 must not release a different label.
 run_cr "$T/o9" --release BOSv1.6.1-rc3 --evidence-dir "$EV"; rc=$?
 [[ $rc -ne 0 && ! -e "$T/o9" ]] && ok "rc2 evidence does not release rc3" || bad "rc3 released on rc2 evidence: rc=$rc"
+
+# --- --board (Odoo #2176 B3): the board picks the image, never "newest of any board" ---
+echo "== create-release.sh --board (mixed images directory, live script)"
+MIX="$T/mix"; mkdir -p "$MIX/images"
+cp "$IMG" "$MIX/images/$IMGNAME"                                   # iHost 18.4.1.6, older
+DIMG=bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz              # DSGW, newer version AND timestamp
+printf 'ga-release-gate-fixture-dsgw-v1' > "$MIX/images/$DIMG"
+printf 'gaos_release_dsgw210: BOSv1.6.3-rc1  # fixture marker\n' > "$T/ver.yaml"
+run_mix() { local out="$1"; shift; GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$out" --evidence-dir "$EV" "$@" >"$T/cr.out" 2>&1; }
+picked() { sed -nE 's/^Release gate: [^ ]+ \/ ([^ ]+) <-.*/\1/p' "$T/cr.out" | head -n 1; }
+run_mix "$T/b1" --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$IMGNAME" ]] && ok "default board ihost: mixed dir -> the iHost image, not the newer DSGW one" \
+  || { bad "default board picked '$(picked)'"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b2" --board ihost --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$IMGNAME" ]] && ok "--board ihost: mixed dir -> the iHost image" || bad "--board ihost picked '$(picked)'"
+run_mix "$T/b3" --board dsgw210 --release BOSv1.6.3-rc1
+[[ "$(picked)" == "$DIMG" ]] && ok "--board dsgw210: mixed dir -> the DSGW image" || { bad "--board dsgw210 picked '$(picked)'"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b4" --board dsgw210 --release BOSv1.6.3-rc2; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b4" ]] && grep -q 'is not the dsgw210 marker' "$T/cr.out" \
+  && ok "--board dsgw210 with a label that is not the DSGW marker -> refused" || { bad "dsgw wrong label: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+run_mix "$T/b5" --board tinker --release BOSv1.6.3-rc1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b5" ]] && grep -q -- '--board must be ihost or dsgw210' "$T/cr.out" \
+  && ok "unknown board -> refused" || bad "unknown board: rc=$rc"
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$BUILD" --output-dir "$T/b6" --evidence-dir "$EV" --board dsgw210 --release BOSv1.6.3-rc1 >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b6" ]] && grep -q 'No bos_dsgw210-' "$T/cr.out" \
+  && ok "--board dsgw210 with only an iHost image -> refused, the iHost image is not used" || { bad "dsgw no image: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+printf 'release_line: "1.6"\n' > "$T/nomarker.yaml"
+GA_VERSION_YAML="$T/nomarker.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/b7" --evidence-dir "$EV" --board dsgw210 --release BOSv1.6.3-rc1 >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/b7" ]] && grep -q 'has no gaos_release_dsgw210 marker' "$T/cr.out" \
+  && ok "--board dsgw210 and no DSGW marker -> refused" || bad "no marker: rc=$rc"
+
+# --- DSGW-210 gate (Odoo #2176 B2): its own keys, bound to its own image ---------------
+echo "== gate function, board dsgw210: must-fail fixtures (each refused for its OWN reason)"
+DIMGF="$T/dsgwimg/bos_dsgw210-18.4.1.9_prod_20261218100000.img.xz"; mkdir -p "$T/dsgwimg"
+printf 'ga-release-gate-fixture-dsgw-v1' > "$DIMGF"
+DPINNED=6a7cac96431a3187a9867855c823dece496045bef509d6bacb506d84c9ece9c3
+[[ "$(sha256sum "$DIMGF" | cut -d' ' -f1)" == "$DPINNED" ]] || { echo "FAIL: DSGW fixture image hash drifted from the pinned constant" >&2; exit 1; }
+DREL=BOSv1.6.3-rc1
+n=0
+for f in "$HERE"/dsgw/must-fail/*.gate.txt; do
+  [[ -f "$f" ]] || continue; n=$((n + 1))
+  want="$(sed -n 's/^# EXPECT: //p' "$f" | head -n 1)"
+  out="$(ga_release_gate_check "$f" "$DREL" "$DIMGF" dsgw210)"; rc=$?
+  if [[ -z "$want" ]]; then bad "dsgw/$(basename "$f"): fixture has no '# EXPECT:' line"
+  elif [[ $rc -ne 0 && "$out" == *"$want"* ]]; then ok "dsgw/$(basename "$f") -> refused: $want"
+  else bad "dsgw/$(basename "$f"): rc=$rc, wanted refusal containing '$want', got: $out"; fi
+done
+[[ $n -ge 10 ]] || bad "only $n DSGW must-fail fixtures found (zero-coverage guard)"
+n=0
+for f in "$HERE"/dsgw/must-pass/*.gate.txt; do
+  [[ -f "$f" ]] || continue; n=$((n + 1))
+  out="$(ga_release_gate_check "$f" "$DREL" "$DIMGF" dsgw210)"; rc=$?
+  [[ $rc -eq 0 ]] && ok "dsgw/$(basename "$f") -> passes" || bad "dsgw/$(basename "$f") refused: $out"
+done
+[[ $n -ge 1 ]] || bad "no DSGW must-pass fixture (zero-coverage guard)"
+DOK="$HERE/dsgw/must-pass/complete-dsgw-rc1.gate.txt"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "DSGW image WITHOUT the board -> refused (board-less = iHost only)" || bad "dsgw image board-less: rc=$rc $out"
+cat "$HERE/must-pass/complete-rc2.gate.txt" > "$T/dk31.txt"; sed -i "s/^image=.*/image=$(basename "$DIMGF")/; s/^image_sha256=.*/image_sha256=$DPINNED/; s/^release=.*/release=$DREL/" "$T/dk31.txt"
+out="$(ga_release_gate_check "$T/dk31.txt" "$DREL" "$DIMGF")"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "DSGW image + complete K31 evidence, board-less -> refused (review finding 1)" || bad "dsgw k31 board-less: rc=$rc $out"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF" ihost)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not an iHost image"* ]] && ok "board ihost with a DSGW image -> refused" || bad "ihost board dsgw image: rc=$rc $out"
+out="$(ga_release_gate_check "$HERE/must-pass/complete-rc2.gate.txt" "$REL" "$IMG" dsgw210)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"is not a DSGW-210 image"* ]] && ok "board dsgw210 with an iHost image -> refused" || bad "dsgw board ihost image: rc=$rc $out"
+out="$(ga_release_gate_check "$DOK" "$DREL" "$DIMGF" tinker)"; rc=$?
+[[ $rc -ne 0 && "$out" == *"unknown board 'tinker'"* ]] && ok "unknown board -> refused" || bad "unknown board: rc=$rc $out"
+out="$(ga_release_gate_check "$HERE/must-pass/complete-rc2.gate.txt" "$REL" "$IMG" ihost)"; rc=$?
+[[ $rc -eq 0 ]] && ok "board ihost: complete iHost evidence still passes" || bad "ihost board complete refused: $out"
+
+echo "== create-release.sh --board dsgw210 end to end (live script, fake DSGW image)"
+cp "$DOK" "$EV/$DREL.gate.txt"; echo '{"bomFormat":"CycloneDX"}' > "$MIX/images/sbom-cyclonedx.json"   # a _prod_ image needs its SBOM (#772)
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/d1" --evidence-dir "$EV" --board dsgw210 --release "$DREL" >"$T/cr.out" 2>&1; rc=$?
+if [[ $rc -eq 0 && -f "$T/d1/bos_dsgw210-18.4.1.9_prod_20261218100000_release.tar.gz" ]] && grep -q 'gate evidence complete' "$T/cr.out"; then
+  ok "complete DSGW evidence -> create-release --board dsgw210 releases the DSGW image"
+else bad "dsgw e2e: rc=$rc"; sed 's/^/        /' "$T/cr.out"; fi
+cp "$HERE/dsgw/must-fail/k31-keys-only.gate.txt" "$EV/$DREL.gate.txt"
+GA_VERSION_YAML="$T/ver.yaml" bash "$CR" --build-dir "$MIX" --output-dir "$T/d2" --evidence-dir "$EV" --board dsgw210 --release "$DREL" >"$T/cr.out" 2>&1; rc=$?
+[[ $rc -ne 0 && ! -e "$T/d2" ]] && grep -q 'dsgw_fresh_flash is missing' "$T/cr.out" \
+  && ok "K31 keys only -> create-release --board dsgw210 refuses and names the DSGW key" || { bad "dsgw k31-only e2e: rc=$rc"; sed 's/^/        /' "$T/cr.out"; }
+rm -f "$EV/$DREL.gate.txt"
+
+# --- iHost golden transcript (Odoo #2176 B2): the board-aware gate must reproduce, byte for
+# byte, what the gate printed for every iHost fixture x label BEFORE the board existed.
+echo "== iHost golden transcript (golden-ihost.txt, recorded on the pre-board gate)"
+for b in "" ihost; do
+  if BOARD="$b" bash "$HERE/golden.sh" > "$T/golden.out" 2>"$T/golden.err" && cmp -s "$T/golden.out" "$HERE/golden-ihost.txt"; then
+    ok "gate transcript identical to golden-ihost.txt (board '${b:-<none>}', $(tail -n 1 "$T/golden.out"))"
+  else bad "gate transcript differs from golden-ihost.txt (board '${b:-<none>}')"; diff "$HERE/golden-ihost.txt" "$T/golden.out" | head -n 20 | sed 's/^/        /'; sed 's/^/        /' "$T/golden.err"; fi
+done
 
 echo
 echo "release-evidence gate selftest: $PASS passed, $FAIL failed"

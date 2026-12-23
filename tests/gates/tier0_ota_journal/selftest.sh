@@ -229,7 +229,7 @@ verdict() {
     c="$(grep -c "\"MESSAGE\":\"FIXTURE-$id\"" "$W/out.$name")"
     if [ "$c" != 1 ]; then
       echo "  FAIL  $id shipped $c times (want 1)"; FAILED="$FAILED $id"
-    elif ! grep "\"MESSAGE\":\"FIXTURE-$id\"" "$W/out.$name" | grep -q '"tier":"0"'; then
+    elif ! grep <<<"$(grep "\"MESSAGE\":\"FIXTURE-$id\"" "$W/out.$name")" -q '"tier":"0"'; then
       # the included stamp FILTER must reach it: same tier/identity as tier-0
       echo "  FAIL  $id shipped without the tier-0 stamp"; FAILED="$FAILED $id"
     else

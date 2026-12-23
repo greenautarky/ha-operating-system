@@ -65,6 +65,24 @@ OUT="$(env -i PATH="$PATH" HOME="$t" GOPATH="$t/gopath" GOMODCACHE="$t/mod" GOCA
    "$HOOK" "$GO" "$t/pkg" "$FX/floors.mk" "$FX/sums-missing-transitive.sum" 2>&1)"; RC=$?; chmod -R u+w "$t" 2>/dev/null
 [ "$RC" -eq 0 ] && grep -q 'example.test/a v1.2.0 >= floor v1.2.0 - kept' <<<"$OUT" && _pass "MH-4: a package already at the floor is kept and needs no extra pins" || _fail "MH-4: rc=$RC :: $OUT"
 
+# MH-5 (Thomas 2026-12-16): the same module in two floor files (NetBird: global otel 1.41 +
+# go-modfloor-netbird.mk otel 1.44). Both reaching `go get` makes it fail; one entry per
+# module, the highest floor wins. Floors f1 a@v1.1.5 (does not even exist) + f2 a@v1.2.0.
+_run5() {  # HOOK -> RC OUT TREE
+  local t; t="$(mktemp -d -p "$W")"; cp -a "$FX/pkg" "$t/pkg"; TREE="$t/pkg"
+  printf 'GA_GO_MODFLOOR += example.test/a@v1.1.5\n' > "$t/f1.mk"; printf 'GA_GO_MODFLOOR += example.test/a@v1.2.0\n' > "$t/f2.mk"
+  OUT="$(env -i PATH="$PATH" HOME="$t" GOPATH="$t/gopath" GOMODCACHE="$t/mod" GOCACHE="$t/cache" \
+      GOPROXY="file://$FX/proxy" GOFLAGS=-mod=vendor GO111MODULE=on GOSUMDB=' ' GOTOOLCHAIN=local \
+      "$1" "$GO" "$TREE" "$t/f1.mk:$t/f2.mk" "$FX/sums-complete.sum" 2>&1)"; RC=$?
+  chmod -R u+w "$t" 2>/dev/null
+}
+_ok5() { [ "$RC" -eq 0 ] && grep -q 'example.test/a v1.2.0' "$TREE/go.mod" && grep -q 'floor v1.1.5 raised to v1.2.0' <<<"$OUT"; }
+_run5 "$HOOK"
+_ok5 && _pass "MH-5: a module floored in two files -> one entry, the highest (v1.2.0) is lifted" || _fail "MH-5: rc=$RC :: $OUT"
+m5="$W/mut-nodedupe.sh"; sed '/^FL=(); for mod in "\${ORDER\[@\]}"; do FL+=/d' "$HOOK" > "$m5"; chmod +x "$m5"
+if cmp -s "$m5" "$HOOK"; then _fail "MH-5X: dedupe mutant did not apply - update it"; else
+  _run5 "$m5"; if _ok5; then _fail "MH-5X: hook without the dedupe still passes MH-5 - not guarded"; else _pass "MH-5X: hook without the dedupe fails MH-5 (rc=$RC)"; fi; fi
+
 # --- mutants of the LIVE hook ---------------------------------------------------
 _mut() {  # $1 label, $2 sed expr, $3 judgment (_ok1|_ok2) the mutant must FAIL, $4 sums file
   local m="$W/mut-hook.sh"; sed "$2" "$HOOK" > "$m"; chmod +x "$m"

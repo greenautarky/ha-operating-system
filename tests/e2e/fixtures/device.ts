@@ -34,15 +34,19 @@ export function sshJump(): string {
   return jump ? `-J ${jump} ` : '';
 }
 
-export function sshCmd(cmd: string): string {
+export function sshCmd(cmd: string, timeoutMs = 60_000): string {
   const ip = process.env.DEVICE_IP;
   if (!ip) throw new Error('DEVICE_IP not set');
-  const key =
-    process.env.SSH_KEY ||
-    process.env.HOME + '/Nextcloud2/GreenAutarky/security_store/HomeassistantGreen0.pem';
-  const port = process.env.SSH_PORT || '22222';
-  const sshPrefix = `ssh ${sshJump()}-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${key} -p ${port} root@${ip}`;
-  return execSync(`${sshPrefix} '${cmd}'`, { timeout: 60_000 }).toString().trim();
+  // E2E_SSH_ARGS (whitespace-split ssh options + target, no secrets; the same shape as
+  // PINRESET_SSH_ARGS) replaces the key/port/target below: a device on short-lived SSH
+  // certificates (ADR-0019) is not reachable with a static key.
+  const args = (process.env.E2E_SSH_ARGS || '').split(/\s+/).filter(Boolean);
+  const sshPrefix = args.length
+    ? `ssh -o BatchMode=yes ${args.join(' ')}`
+    : `ssh ${sshJump()}-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${
+        process.env.SSH_KEY || process.env.HOME + '/Nextcloud2/GreenAutarky/security_store/HomeassistantGreen0.pem'
+      } -p ${process.env.SSH_PORT || '22222'} root@${ip}`;
+  return execSync(`${sshPrefix} '${cmd}'`, { timeout: timeoutMs }).toString().trim();
 }
 
 export const test = base.extend<DeviceFixtures>({

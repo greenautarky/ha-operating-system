@@ -192,7 +192,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=10 "$FM_SSH" true \
 # The pairing must already exist, or the release can never fire and the run
 # would time out 25 minutes later reporting the wrong cause.
 LABEL_HTTP="$(fm GET "/api/label-credentials/$DEVICE_ID" | head -c 400)"
-echo "$LABEL_HTTP" | grep -q '"url_prefix"' \
+grep <<<"$LABEL_HTTP" -q '"url_prefix"' \
   || die "no label credentials for $DEVICE_ID in the fleet-manager — scan/generate the label first ($LABEL_HTTP)"
 log "label credentials present for $DEVICE_ID"
 
@@ -254,7 +254,7 @@ if [[ $SKIP_FLASH -eq 0 ]]; then
   # gated. A promise in a comment is not a check.
   FLASH_OUT="$(ssh "$BENCH" "bash -c 'set -o pipefail; xzcat $IMAGE | sudo -n dd of=/dev/sda bs=4M conv=fsync status=progress 2>&1 | tail -3; \
     echo PIPESTATUS=\${PIPESTATUS[*]}; sync; /sbin/blockdev --getsize64 /dev/sda 2>/dev/null || lsblk -bno SIZE /dev/sda | head -1'")"
-  echo "$FLASH_OUT" | grep -q 'PIPESTATUS=0 0' \
+  grep <<<"$FLASH_OUT" -q 'PIPESTATUS=0 0' \
     || { fail "flash did not complete cleanly: $FLASH_OUT"; exit 1; }
 
   WROTE_BYTES="$(bytes_written "$FLASH_OUT")"
@@ -370,7 +370,7 @@ while :; do
         log "console did not answer this round — retrying (this is NOT a device verdict)"
         sleep 20; continue
       }
-  if echo "$facts" | grep -q '^FULL=1'; then converged=1; fi
+  if grep <<<"$facts" -q '^FULL=1'; then converged=1; fi
   if [[ $converged -eq 1 ]]; then mark converged; break; fi
   sleep 20
 done
