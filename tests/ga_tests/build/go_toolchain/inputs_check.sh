@@ -88,7 +88,10 @@ MK
   out="$(make -s -C "$d" all 2>&1)" && printf '%s\n' "$out" || printf 'ERR\n'
   rm -rf "$d"
 }
-for c in "1.26.8:$floor" "$floor:$floor" "1.26.10:1.26.10" "1.27.0:1.27.0" ":ERR"; do
+# The cases above the floor are derived from it, so a floor bump cannot make them stale. _above has a
+# two-digit patch level: greater than the floor as a version, smaller as text (1.27.15 / 1.27.5).
+_above="${floor%.*}.1${floor##*.}"; _minor="${floor%.*}"; _next="${_minor%.*}.$(( ${_minor##*.} + 1 )).0"
+for c in "1.26.8:$floor" "$floor:$floor" "$_above:$_above" "$_next:$_next" ":ERR"; do
   in="${c%%:*}"; want="${c#*:}"
   got="$(_mk_eval "$in")"
   [ "$got" = "$want" ] && _pass "GOTC-IN-04: submodule go.mk '${in:-<unreadable>}' -> GO_VERSION ${got}" \
