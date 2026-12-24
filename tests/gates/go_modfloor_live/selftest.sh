@@ -13,6 +13,9 @@
 #        hooked package (read from go-modfloor.mk, not listed here)
 #   ML-6 the same check over a filter without telegraf's package dir -> red, names it
 #   ML-7 the workflow runs the live script and is pull_request-only with a filter
+#   MG-* the script's guards through the LIVE script with a stand-in for buildroot's make
+#        (fake-make): one good run, one red case per guard, the count guard via a mutant,
+#        and the NO_HASH_OK exemptions pinned
 #   ML-8 the filter fires on a haos submodule bump (exact gitlink path), container-floor.mk,
 #        runc-floor.mk and runc-floor/: dropping or widening each entry is red and named
 set -uo pipefail
@@ -63,7 +66,9 @@ inputs() {
     scripts/lib/go-toolchain.sh scripts/lib/tree-paths.sh buildroot-external/go-modfloor.mk \
     buildroot-external/go-modfloor.sum buildroot-external/go-modfloor-netbird.mk buildroot-external/go-floor.mk \
     buildroot-external/container-floor.mk buildroot-external/runc-floor.mk haos \
-    buildroot-ihost/local.mk buildroot-ihost/configs/ga_ihost_full_defconfig
+    buildroot-ihost/local.mk buildroot-ihost/configs/ga_ihost_full_defconfig \
+    buildroot-external/external.mk buildroot-ihost/external.mk
+  git -C "$repo" ls-files buildroot-external/patches-haos patches/haos
   local pkg
   for pkg in $(awk '{print $2}' <<<"$out"); do
     git -C "$repo" ls-files "buildroot-external/package/$pkg" "buildroot-external/patches/$pkg" \
@@ -98,5 +103,50 @@ filt_case "ML-8e no runc-floor/** entry (runc patches + hash)" '\#^      - build
 if grep -q 'scripts/check-go-modfloor-live.sh "\$RUNNER_TEMP/modfloor"' "$wf" && ! grep -qE '^  push:' "$wf" \
    && [ "$(filter_paths "$wf" | wc -l)" -gt 5 ]; then ok "ML-7 the workflow runs the live script, pull_request with a path filter, no push trigger"
 else nok "ML-7 workflow wiring changed"; fi
+
+# ── MG: the script's own guards, through the LIVE script with buildroot replaced ─────────
+# tests/gates/go_modfloor_live/fake-make stands in for buildroot's make; everything else is
+# the live script and the live floor files, copied into a scratch tree (the script finds
+# its tree from its own path). One good run must pass; each broken input must fail with
+# THAT guard's message.
+R="$tmp/repo"; mkdir -p "$R/scripts/lib" "$R/buildroot-external" "$R/haos/buildroot/package/go" "$tmp/bin"
+cp "$gate" "$R/scripts/"; cp "$repo/scripts/lib/tree-paths.sh" "$repo/scripts/lib/go-toolchain.sh" "$R/scripts/lib/"
+cp "$floors" "$repo/buildroot-external/go-modfloor-netbird.mk" "$repo/buildroot-external/go-floor.mk" "$R/buildroot-external/"
+touch "$R/haos/buildroot/Makefile"; echo "GO_VERSION = 1.27.3" > "$R/haos/buildroot/package/go/go.mk"
+cp "$here/fake-make" "$tmp/bin/make"; chmod +x "$tmp/bin/make"
+mg_n=0
+mg() { # label want(pass|fail) message-substring [script] [VAR=value ...]
+  local label="$1" want="$2" msg="$3" script="$4" o r; shift 4; mg_n=$((mg_n+1))
+  o="$(env "$@" PATH="$tmp/bin:$PATH" bash "$script" "$tmp/out.$mg_n" 2>&1)"; r=$?
+  if { [ "$want" = pass ] && [ "$r" = 0 ]; } || { [ "$want" = fail ] && [ "$r" != 0 ]; }; then
+    if grep -qF -- "$msg" <<<"$o"; then ok "$label (rc=$r)"; else nok "$label: rc=$r but '$msg' not in :: $(tail -n 4 <<<"$o")"; fi
+  else nok "$label: rc=$r, want $want :: $(tail -n 4 <<<"$o")"; fi
+}
+S="$R/scripts/check-go-modfloor-live.sh"
+mg "MG-0  a good run passes, 7 inspected" pass "OK, 7 package(s) inspected" "$S"
+mg "MG-1  no hash-check OK line -> red" fail "docker-cli 1.0: tarball not checked against a .hash file" "$S" FAKE_NOHASH=docker-cli
+mg "MG-1b another file's OK line does not count" fail "docker-cli 1.0: tarball not checked" "$S" FAKE_NOHASH=docker-cli FAKE_OTHERHASH=docker-cli
+mg "MG-1c netbird without a hash line passes (written exemption)" pass "netbird: no hash file, accepted" "$S" FAKE_NOHASH=netbird
+mg "MG-2  host-go of another version -> red" fail "host-go is 'go1.27.2', the image builds with go1.27.3" "$S" FAKE_GOVER=go1.27.2
+mg "MG-2b host-go never installed -> red" fail "host-go was never installed" "$S" FAKE_NOGO=1
+mg "MG-3  no patched build dir -> red" fail "runc 1.0: no patched build dir runc-1.0" "$S" FAKE_NOSTAMP=runc
+mg "MG-4  the hook did not run -> red" fail "telegraf 1.0: the hook did not run" "$S" FAKE_NOHOOK=telegraf
+mg "MG-4b the hook skipped every module -> red" fail "containerd 1.0: the hook found none of the floored modules" "$S" FAKE_ALLSKIP=containerd
+mg "MG-4c NetBird without its extra floor file -> red" fail "netbird 1.0: the hook did not read the package's extra floor file" "$S" FAKE_NOEXTRA=netbird
+mg "MG-5  make <pkg>-patch fails -> red" fail "make os-agent-patch failed (rc 2)" "$S" FAKE_FAIL=os-agent
+mg "MG-6  a version that cannot be read -> red" fail "runc: cannot read RUNC_VERSION" "$S" FAKE_NOVERSION=RUNC
+mg "MG-7  a hooked package not enabled -> red" fail "os-agent: hooked in go-modfloor.mk but BR2_PACKAGE_OS_AGENT is not enabled" "$S" FAKE_DISABLE=OS_AGENT
+# MG-8 the final count guard on its own: a mutant whose "not enabled" branch forgets to count
+# the failure; only "inspected N, at least 7" may stop it.
+sed 's/^    failed=\$((failed+1)); ROWS+=("\$pkg | - | not enabled"); continue$/    ROWS+=("$pkg | - | not enabled"); continue/' "$S" > "$R/scripts/mutant-count.sh"
+if cmp -s "$S" "$R/scripts/mutant-count.sh"; then nok "MG-8  mutant not made (the not-enabled branch changed shape)"
+else mg "MG-8  fewer than 7 inspected, nothing else red -> the count guard fires" fail "inspected 6 package(s), at least 7 expected" "$R/scripts/mutant-count.sh" FAKE_DISABLE=OS_AGENT; fi
+# MG-9 the NO_HASH_OK exemptions are pinned here: exactly netbird. A new key needs this line changed.
+nohash_keys() { sed -n '/^declare -A NO_HASH_OK=(/,/^)/{ s/^  \[\([^]]*\)\]=.*/\1/p }' "$1" | sort | tr '\n' ' ' | sed 's/ $//'; }
+k="$(nohash_keys "$gate")"
+[ "$k" = netbird ] && ok "MG-9  NO_HASH_OK keys pinned: '$k'" || nok "MG-9  NO_HASH_OK keys are '$k', pinned: netbird"
+sed 's/^declare -A NO_HASH_OK=($/&\n  [os-agent]="no reason"/' "$gate" > "$tmp/nohash-mutant.sh"
+k="$(nohash_keys "$tmp/nohash-mutant.sh")"
+[ "$k" = "netbird os-agent" ] && ok "MG-9b an extra exemption is seen by the pin ('$k' != netbird)" || nok "MG-9b pin did not see the extra key: '$k'"
 
 [ "$bad" = 0 ] && echo "go-modfloor-live self-test: all cases passed" || { echo "go-modfloor-live self-test: FAILED"; exit 1; }

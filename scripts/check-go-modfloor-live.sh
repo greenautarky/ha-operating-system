@@ -21,8 +21,13 @@
 #     tree's .hash files, the patches and the LIVE hook, exactly as in a bake;
 #   - the Go is buildroot's host-go, and it must be the version
 #     scripts/lib/go-toolchain.sh (ga_go_expected_version) says the image builds with.
+# LIMITS: the iHost configuration only (the DSGW-210 has its own local.mk, defconfig and
+# docker-engine patch copy, which this does not read); nothing is compiled, so a floor bump
+# that breaks the BUILD still passes here; Go packages without a hook (tempio, for example)
+# are not seen.
 # FAIL when: a version cannot be read, a package is not enabled in the defconfig,
-# fewer than the minimum were inspected, the hook did not run or failed, a tarball
+# fewer than the minimum were inspected, the hook did not run, failed, judged none of the
+# floored modules or (NetBird) did not read its extra floor file, a tarball
 # that has a hash file was not checked OK, or host-go is not the expected version.
 # --list-only prints the hooked packages (PREFIX pkg) and checks the minimum only
 # (used by the fixtures, tests/gates/go_modfloor_live/selftest.sh).
@@ -53,8 +58,20 @@ if (( ${#HOOKED[@]} < GA_MODFLOOR_MIN_PKGS )); then
   die "only ${#HOOKED[@]} package(s) hooked in $(basename "$FLOORS") (${HOOKED[*]:-none}), at least $GA_MODFLOOR_MIN_PKGS expected"
 fi
 pkg_of() { local p="${1,,}"; echo "${p//_/-}"; }
+# A package with its own extra floor file (GA_GO_MODBUMP_FLOORS_<P> = ...:<file>, NetBird):
+# the modules ONLY that file names. Its log must judge at least one of them, otherwise the
+# hook ran without the extra file. Read from the wiring, like the package list.
+declare -A EXTRA_ONLY=()
+FL_DIR="$(dirname "$FLOORS")"
+base_mods="$(sed -n -E 's/^GA_GO_MODFLOOR[[:space:]]*\+?=[[:space:]]*([^[:space:]@]+)@.*/\1/p' "$FLOORS" | sort -u)"
+while read -r P f; do
+  [[ -f "$FL_DIR/$f" ]] || die "$P: extra floor file $f named in $(basename "$FLOORS") is missing"
+  only="$(sed -n -E 's/^GA_GO_MODFLOOR[[:space:]]*\+?=[[:space:]]*([^[:space:]@]+)@.*/\1/p' "$FL_DIR/$f" | sort -u | comm -23 - <(printf '%s\n' "$base_mods"))"
+  [[ -n "$only" ]] || die "$P: extra floor file $f names no module of its own"
+  EXTRA_ONLY[$P]="$(paste -sd'|' <<<"$only" | sed 's/\./\\./g')"
+done < <(sed -n -E 's#^GA_GO_MODBUMP_FLOORS_([A-Z0-9_]+)[[:space:]]*=.*:\$\(BR2_EXTERNAL_GA_HAOS_PATH\)/([^[:space:]:]+)[[:space:]]*$#\1 \2#p' "$FLOORS")
 if (( LIST_ONLY )); then
-  for P in "${HOOKED[@]}"; do echo "$P $(pkg_of "$P")"; done
+  for P in "${HOOKED[@]}"; do echo "$P $(pkg_of "$P")${EXTRA_ONLY[$P]:+ extra-floor-only: ${EXTRA_ONLY[$P]}}"; done
   exit 0
 fi
 
@@ -124,6 +141,10 @@ for P in "${HOOKED[@]}"; do
     grep -q 'go-modbump: FATAL' "$log" || { echo "--- last lines of $log"; tail -n 25 "$log"; }
   elif ! grep -q '^go-modbump: ' "$log"; then
     why="the hook did not run (no go-modbump line in the log)"
+  elif ! grep -qE '^go-modbump: [^ ]+ [^ ]+ (-> |>= floor )' "$log"; then
+    why="the hook found none of the floored modules (every one skipped) - it did not judge this package"
+  elif [[ -n "${EXTRA_ONLY[$P]:-}" ]] && ! grep -qE "^go-modbump: (${EXTRA_ONLY[$P]}) " "$log"; then
+    why="the hook did not read the package's extra floor file (no module only that file names: ${EXTRA_ONLY[$P]//|/, })"
   elif [[ ! -f "$OUT/build-out/build/$pkg-$ver/.stamp_patched" ]]; then
     why="no patched build dir $pkg-$ver (the version built is not the one read)"
   elif ! grep -qF "$src: OK (sha256" "$log"; then

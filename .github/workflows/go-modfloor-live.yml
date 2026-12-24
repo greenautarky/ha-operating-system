@@ -14,6 +14,8 @@ name: Go module floor hook on the real packages
 # A PR that changes an input gets this check; merge only on `gh pr checks`.
 # tests/gates/go_modfloor_live/selftest.sh (lint.yml) holds this filter to the inputs:
 # every hooked package's .mk/.hash files in this repo, the floors, the hook, the submodule.
+# iHost configuration only: the DSGW-210 files (its local.mk, defconfig, patches-haos) do
+# not trigger it, because the job does not configure that board.
 on:
   pull_request:
     branches: [master, 'release/**', 'feat/**']
@@ -36,6 +38,10 @@ on:
       - buildroot-external/patches/go-bin/**
       - buildroot-external/patches/go-src/**
       - buildroot-external/patches/os-agent/**
+      - buildroot-external/external.mk
+      - buildroot-external/patches-haos/**
+      - patches/haos/**
+      - buildroot-ihost/external.mk
       - buildroot-ihost/local.mk
       - buildroot-ihost/configs/ga_ihost_full_defconfig
       - buildroot-ihost/patches-haos/docker-engine/**
