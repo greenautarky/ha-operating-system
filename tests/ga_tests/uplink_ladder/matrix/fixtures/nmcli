@@ -10,7 +10,8 @@
 #     lowest metric first (device metric overridden by `device modify ... ipv4.route-metric`)
 # Every call is logged to nm.log (the ladder's mutations are the audit trail).
 W="$SIM_W/world"; RUNGS="$W/rungs"; rc=0
-case "$1" in __*) ;; *) echo "${GA_LADDER_NOW:-0} $*" >> "$SIM_W/nm.log" ;; esac
+# timing scenarios keep a simulated clock in $SIM_W/clock (tests/ga_tests/uplink_ladder/matrix/timing.py); without it the tick's own time is logged
+case "$1" in __*) ;; *) _ts="${GA_LADDER_NOW:-0}"; [ -r "$SIM_W/clock" ] && read -r _ts < "$SIM_W/clock"; echo "$_ts $*" >> "$SIM_W/nm.log" ;; esac
 fld() { # name field-index -> value (pure shell, no fork)
     while IFS='|' read -r _n _t _d _i _m _p; do
         [ "$_n" = "$1" ] || continue
@@ -66,7 +67,17 @@ up() { # name
 # strip -t -f/-g field selectors and -w N, keep the verb words
 case "$1" in -w) shift 2;; esac
 case "$*" in
-  "-t -f CONNECTIVITY general status"|"networking connectivity check") read -r _v < "$W/verdict"; echo "$_v" ;;
+  "-t -f CONNECTIVITY general status")
+      # SIM_NM_INTERVAL: NetworkManager's CACHED verdict is only as fresh as its last periodic check ([connectivity] interval=600 on the device)
+      if [ -n "${SIM_NM_INTERVAL:-}" ] && [ -r "$SIM_W/clock" ]; then
+          read -r _now < "$SIM_W/clock"; read -r _lt < "$SIM_W/vcache.t"
+          if [ $((_now - _lt)) -ge "$SIM_NM_INTERVAL" ]; then   # the periodic check ran at the last interval boundary
+              read -r _v < "$W/verdict"; echo "$_v" > "$SIM_W/vcache"; echo $((_lt + (_now - _lt) / SIM_NM_INTERVAL * SIM_NM_INTERVAL)) > "$SIM_W/vcache.t"
+          fi
+          read -r _v < "$SIM_W/vcache"; echo "$_v"
+      else read -r _v < "$W/verdict"; echo "$_v"; fi ;;
+  "networking connectivity check") read -r _v < "$W/verdict"; echo "$_v"
+      [ -n "${SIM_NM_INTERVAL:-}" ] && [ -r "$SIM_W/clock" ] && echo "$_v" > "$SIM_W/vcache" ;;
   "-t -f NAME,DEVICE connection show --active")
       while IFS='|' read -r _n _t _d _i _m _p; do actv "$_n" && echo "$_n:$_d"; done < "$RUNGS" ;;
   "-t -f NAME connection show --active")
@@ -119,4 +130,6 @@ case "$*" in
   *) : ;;
 esac
 case "$*" in "connection up "*|"connection down "*|"connection modify "*|"device modify "*|"device reapply "*) refresh ;; esac
+# a connection that comes up takes time (carrier, DHCP, the first probe): the simulated clock moves
+case "$*" in "connection up "*) [ -n "${SIM_UP_S:-}" ] && "$SIM_SLEEP_BIN" "$SIM_UP_S" ;; esac
 exit $rc

@@ -2982,6 +2982,20 @@ fi
 log_build_step "Build integrity checks"
 verify_build_integrity
 
+# 11e) The uplink ladder's carrier trigger (NetworkManager dispatcher script, Odoo #2373) needs the whole nm-dispatcher chain in THIS
+# image; a missing link would never be noticed on a device (the trigger just does not fire). scripts/check-nm-dispatcher.sh;
+# self-test: tests/gates/nm_dispatcher/selftest.sh (lint.yml).
+echo ""
+echo "Checking the NetworkManager dispatcher chain for the uplink ladder..."
+set +e
+bash "${SCRIPT_DIR:-/build/scripts}/check-nm-dispatcher.sh" "${OUT}/target" 2>&1 | tee "${OUT}/images/reports/nm-dispatcher.txt"
+_nd_rc=${PIPESTATUS[0]}
+set -e
+if [[ "$_nd_rc" -ne 0 ]]; then
+  echo "ERROR: NetworkManager dispatcher gate exit ${_nd_rc}: the uplink ladder would not start on a pulled cable"
+  exit 1
+fi
+
 # RAUC keyring audit — assert the trust anchors that actually landed in the
 # image, not the ones rauc.sh intended to put there.
 #
