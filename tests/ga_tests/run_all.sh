@@ -93,6 +93,7 @@ SUITES_EXCLUDED="
   ota_trust       on demand, device-only: needs a throwaway-signed bundle staged first (make-throwaway-bundle.sh); verdict logic runs in CI host-suites
   ota_delta       host suite: CI lint.yml host-suites — OS delta bundle generator + install hook, armv7 decoder under qemu-user (ADR-0056)
   oci_delta_pin   host suite: CI lint.yml host-suites — pin machinery of the static ga-oci-delta-apply decoder (WP6 container delta)
+  container_delta_index  host suite: CI lint.yml host-suites — container-delta index generator + checker + must-flag fixtures (WP6 W1b/c)
 "
 
 selftest() {

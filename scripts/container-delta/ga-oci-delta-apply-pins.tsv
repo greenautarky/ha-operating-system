@@ -2,10 +2,10 @@
 # upstream containers/oci-delta commit 15c02d0356635b40687523e20b5dadd34222cc83 (tree 8557bd6de3b64d72da8424ff638dda2e9c5f26c1)
 # + oci-delta-blockwriter.patch (sha256 1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545; containers/oci-delta#97).
 # arch<TAB>sha256 of the file build-ga-oci-delta-apply.sh <arch> produces from this commit's pinned golang
-# image digest (go1.27.5) + git-verified source + patch + ga-oci-delta-apply/{main.go,go.mod,go.sum}.
-# Measured 2026-12-23 on the builder, two builds each, byte-identical. amd64 is for host tests only.
+# image digest (go1.26.12) + git-verified source + patch + ga-oci-delta-apply/{main.go,go.mod,go.sum}.
+# Re-built 2026-12-23 with the pinned script (toolchain moved to go1.26.12, see the build script); each pin was built twice and the two results are byte-identical. amd64 is for host tests only.
 # A new build that hashes differently is a NEW decoder: review it, then change this file.
 # check a built file: build-ga-oci-delta-apply.sh --verify <arch> <file>
-amd64	c454b4a3697efccbb378af51d57f4c068d988a3a4f6bb8e8087f93b46be117d6
-aarch64	ac6e42f65c042604687f1420c90c431264bf26acb924fe03fb91ac279d63338b
-armv7	8f46543ce3cc441fc7187b67d339a91adabb6386a194d62e0fe09c1eb5166514
+amd64	a91b618251c463090d85022aa1f6ba775b257c078a9b39fed8c36492cc439bde
+aarch64	8c27765b5b82b4e9314f7de93edf1c5b5c42f3da007cb096dc13cc8a2041a3f7
+armv7	1df7877fdaf3d8ac02d633843f1391138916534701584ed62c98c2a2ec0b427d

@@ -48,7 +48,9 @@ EXCLUDED = {
     # build-host only: jq with oniguruma on the builder, never installed into the image
     "buildroot-external/package/hassio",
 }
-PATCHES = ["buildroot-external/patches-haos/0130-ga-supervisor-launcher.patch"]
+# 0114 is the RAUC bundle hook: it runs on the DEVICE (as root, from the bundle), so it is scanned like an overlay script
+PATCHES = ["buildroot-external/patches-haos/0130-ga-supervisor-launcher.patch",
+           "buildroot-external/patches-haos/0114-ga-rauc-hook-skip-identical-bootloader.patch"]
 
 # Everything else in the repo that mentions jq, and why it is not device-side. Prefix match.
 NOT_DEVICE = {
@@ -76,6 +78,7 @@ ALLOW_NONSHELL: dict[str, str] = {}
 # Pinned per-file jq program counts in the scanned set (measured 2026-11-10).
 EXPECTED_PROGRAMS: dict[str, int] = {
     "buildroot-external/patches-haos/0130-ga-supervisor-launcher.patch": 4,
+    "buildroot-external/patches-haos/0114-ga-rauc-hook-skip-identical-bootloader.patch": 1,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-enroll": 9,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-ethernet-request": 4,
     "buildroot-external/rootfs-overlay/usr/libexec/ga-gm-host-fleet": 2,

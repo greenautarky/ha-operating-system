@@ -2496,6 +2496,7 @@ elif [[ "$MODE" == "partial" ]]; then
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean hassio-dirclean
 
 elif [[ "$MODE" == "kernel" ]]; then
@@ -2503,6 +2504,7 @@ elif [[ "$MODE" == "kernel" ]]; then
   ga_go_rebuild_if_toolchain_changed "$OUT" "$BR2_EXTERNAL_PATH" "$GO_STAMP"
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" linux-dirclean
 
 elif [[ "$MODE" == "update" ]]; then
@@ -2518,6 +2520,7 @@ elif [[ "$MODE" == "update" ]]; then
   # Buildroot tracks neither (scripts/lib/pkg-inputs.sh).
   ga_pkg_inputs_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches" || exit 1
   ga_pkg_inputs_kernel_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+  ga_pkg_inputs_uboot_rebuild_if_changed "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
   # Force rebuild of GA config packages so changed configs/services are picked up
   # (Buildroot doesn't track overlay/config file changes as package dependencies)
   make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" \
@@ -2629,6 +2632,16 @@ make O="$OUT" BR2_EXTERNAL="$BR2_EXTERNAL_PATH" "${MAKE_OVERRIDES[@]}" -j"$(npro
 ga_go_record_toolchain "$OUT" "$GO_STAMP"
 ga_pkg_inputs_record "$OUT" "$BR2_EXTERNAL_PATH" "${BR2EXT_NETBIRD}/patches"
 ga_pkg_inputs_kernel_record "$OUT" || exit 1
+ga_pkg_inputs_uboot_record "$OUT" "$BR2_EXTERNAL_PATH" || exit 1
+
+# 2a) The bootloader that goes into the bundle is the one the repo says it is (Odoo #1277, ADR-0047):
+#     its sha256 is a per-board constant (<board dir>/uboot-rockchip.sha256). A stale tree (the pin, a
+#     patch, a fragment or a blob changed and U-Boot was not rebuilt) or a bootloader that really
+#     changed fails HERE, before any image is made; the message says which.
+log_build_step "Bootloader hash check"
+"${SCRIPT_DIR}/check-bootloader-hash.sh" --out "$OUT" --expected "${BOARD_BASE_DIR}/uboot-rockchip.sha256" \
+  --pin-file "${BR2EXT_IHOST}/external.mk" --pin-file "${BR2EXT_NETBIRD}/uboot-reproducible.mk" 2>&1 | tee -a "$BUILD_LOG"
+[[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the bootloader hash check failed -- see above" >&2; exit 1; }
 
 # 3) Inject build ID and regenerate final artifacts
 log_build_step "Write build ID"
@@ -2658,6 +2671,16 @@ log_build_step "Rootfs size gate"
 log_build_step "Rename images"
 rename_images_with_build_id
 
+# 6b) The FINISHED artifacts carry the bootloader the repo pins (Odoo #1277, ADR-0047): the bundle manifest's
+#     [image.spl] sha256, spl.img in the bundle and bytes [32 KiB, 16 MiB) of the disk image must equal one pinned
+#     sha256 of spl.img per board (<board dir>/spl-img.sha256). Runs in EVERY mode (this flow is linear); a
+#     missing bundle, image or constant is a failure, never a pass.
+log_build_step "Shipped bootloader check (bundle + image)"
+"${SCRIPT_DIR}/check-bootloader-shipped.sh" --expected "${BOARD_BASE_DIR}/spl-img.sha256" \
+  --bundle "${GA_IMAGE_BASENAME}.raucb" --image "$( [[ -f "${GA_IMAGE_BASENAME}.img.xz" ]] && echo "${GA_IMAGE_BASENAME}.img.xz" || echo "${GA_IMAGE_BASENAME}.img" )" \
+  --unsquashfs "${OUT}/host/bin/unsquashfs" --work "${OUT}/build/shipped-bootloader-check" 2>&1 | tee -a "$BUILD_LOG"
+[[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the shipped bootloader check failed -- see above" >&2; exit 1; }
+
 # 6a) Verify /etc/ga-release was actually stamped with what we resolved
 log_build_step "Post-bake assertion: /etc/ga-release stamped"
 assert_ga_release_stamped
@@ -2673,6 +2696,14 @@ if [[ "${GA_PROVISIONING:-false}" == "true" ]]; then
   ensure_host_genimage
   log_build_step "Create provisioning image"
   create_provisioning_image
+  # the factory image carries the same bootloader at 32 KiB (only checked when it is a plain or xz image here)
+  for _prov in "${GA_IMAGE_BASENAME}_provisioning.img.xz" "${GA_IMAGE_BASENAME}_provisioning.img"; do
+    [[ -f "$_prov" ]] || continue
+    "${SCRIPT_DIR}/check-bootloader-shipped.sh" --expected "${BOARD_BASE_DIR}/spl-img.sha256" --bundle "${GA_IMAGE_BASENAME}.raucb" \
+      --image "$_prov" --unsquashfs "${OUT}/host/bin/unsquashfs" --work "${OUT}/build/shipped-bootloader-check" 2>&1 | tee -a "$BUILD_LOG"
+    [[ "${PIPESTATUS[0]}" -eq 0 ]] || { echo "ERROR: the shipped bootloader check failed for ${_prov} -- see above" >&2; exit 1; }
+    break
+  done
 else
   echo "Skipping provisioning image (set GA_PROVISIONING=true to enable)"
 fi
