@@ -969,6 +969,13 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
+      - name: uplink ladder carrier guards (each guard broken once in a copy of the live script; its own check must go red)
+        # Odoo #2373 review: CARRIER_GAP_S, the empty-default-route and readable-carrier conditions of the shortcut, the tried-bar /
+        # score / park drops on a carrier return, the trial block, the strike reset when no spare was found, RECHECK_MAX and the
+        # end-of-run carrier look. A mutant that survives, or one that no longer applies, is red.
+        run: python3 tests/ga_tests/uplink_ladder/carrier_mutants.py
+      - name: NetworkManager dispatcher chain for the uplink ladder (static check + its self-test + the build step 11e)
+        run: bash tests/gates/nm_dispatcher/selftest.sh
       - name: uplink ladder scenario matrix (real ladder, 6 h of simulated ticks per scenario, invariants I0-I9, mutants)
         # Drives the REAL ga-uplink-ladder (only nmcli/ip/probe/mmcli/logger/clock are stubs) through a stateful
         # world: iHost (Wi-Fi + dongle) and DSGW (Ethernet + built-in modem), every rung in full / limited 3/3 /

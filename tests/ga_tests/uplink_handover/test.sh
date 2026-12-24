@@ -224,15 +224,17 @@ fi
 # ---------------------------------------------------------------- counter-tests
 if want HO-C1; then
 echo "--- HO-C1: a drop below the threshold must NOT switch ---"
-fresh c1 wifiB; sim_ticks 3; w_net NetA limited
-sim_until 'o_journal_has "strike 1/3"' 1500
-w_net NetA full; sim_ticks 6
-ok HO-C1a "one bad reading, then healthy: no switch, nothing parked, no connection change" '[ "$(o_switches)" = 0 ] && [ -z "$(o_parked)" ] && [ "$(o_conn)" = wifiA ] && ! grep -q "connection up\|connection down" "$W/nm.all"' "switches=$(o_switches) parked='$(o_parked)'"
+# The shipped configuration: the ladder re-checks 60 s after a failed tick INSIDE the same run. A blip is therefore healed during the
+# in-run wait (world.sh: sleep.script), not between ticks.
+fresh c1 wifiB; sim_ticks 3; w_net NetA limited; w_sleep_script "NetA full"
+sim_until 'o_journal_has "healthy again after 1 strike"' 1500
+sim_ticks 5
+ok HO-C1a "one bad reading, healed during the 60 s re-check: no switch, nothing parked, no connection change" '[ "$(o_switches)" = 0 ] && [ -z "$(o_parked)" ] && [ "$(o_conn)" = wifiA ] && ! grep -q "connection up\|connection down" "$W/nm.all"' "switches=$(o_switches) parked='$(o_parked)'"
 ok HO-C1b "the strike counter went back to zero (a later blip does not inherit it)" 'o_journal_has "healthy again after 1 strike" && [ "$(cat "$W/run/state" 2>/dev/null)" = 0 ]'
-fresh c1b wifiB; sim_ticks 3; w_net NetA limited
-sim_until 'o_journal_has "strike 2/3"' 1500
-w_net NetA full; sim_ticks 6
-ok HO-C1c "two bad readings, then healthy: still no switch" '[ "$(o_switches)" = 0 ] && [ -z "$(o_parked)" ] && [ "$(o_conn)" = wifiA ]'
+fresh c1b wifiB; sim_ticks 3; w_net NetA limited; w_sleep_script "-" "NetA full"
+sim_until 'o_journal_has "healthy again after 2 strike"' 1500
+sim_ticks 5
+ok HO-C1c "two bad readings 60 s apart, healed before the third: still no switch" '[ "$(o_switches)" = 0 ] && [ -z "$(o_parked)" ] && [ "$(o_conn)" = wifiA ] && o_journal_has "strike 2/3"'
 fresh c1c wifiB; sim_ticks 3; w_net NetA limited; sim_ticks 1; w_net NetA full; sim_ticks 12
 ok HO-C1d "a drop shorter than NM's own probe interval is invisible by construction: no strike at all" '[ "$(o_switches)" = 0 ] && ! o_journal_has "strike"' "$(grep strike "$W/journal" | head -1)"
 fi
