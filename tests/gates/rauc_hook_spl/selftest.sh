@@ -61,7 +61,27 @@ REAL_DD="$(command -v dd)"
 REAL_SYNC="$(command -v sync)"
 BB="$(command -v busybox || true)"
 
-TMPBASE="${GA_GATE_TMP:-${TMPDIR:-/tmp}}"
+# The scratch dir must support O_DIRECT, otherwise every case would test the fallback.
+# GA_GATE_TMP is used as given (and must support it). Without it the first candidate that
+# does is taken: on some GitHub runners /tmp is a tmpfs (no O_DIRECT), RUNNER_TEMP is on disk.
+odirect_ok() { # DIR -> 0 when a file in DIR can be read with O_DIRECT
+  local d; d="$(mktemp -d -p "$1" odirect-probe.XXXXXX 2> /dev/null)" || return 1
+  head -c 4096 /dev/zero > "$d/probe"
+  "$REAL_DD" if="$d/probe" iflag=direct bs=512 count=1 of=/dev/null 2> /dev/null; local rc=$?
+  rm -rf "$d"; return "$rc"
+}
+if [[ -n "${GA_GATE_TMP:-}" ]]; then
+  TMPBASE="$GA_GATE_TMP"
+  odirect_ok "$TMPBASE" || { echo "FATAL: GA_GATE_TMP=$TMPBASE does not support O_DIRECT (tmpfs?) - use a directory on a disk filesystem"; exit 1; }
+else
+  TMPBASE=""
+  for c in "${TMPDIR:-/tmp}" "${RUNNER_TEMP:-}" "${HOME:-}/.cache" /var/tmp; do
+    [[ -n "$c" && -d "$c" ]] || continue
+    if odirect_ok "$c"; then TMPBASE="$c"; break; fi
+    echo "  note  $c does not support O_DIRECT - trying the next scratch dir"
+  done
+  [[ -n "$TMPBASE" ]] || { echo "FATAL: no scratch dir supports O_DIRECT (TMPDIR, RUNNER_TEMP, ~/.cache, /var/tmp) - set GA_GATE_TMP to a directory on a disk filesystem"; exit 1; }
+fi
 T="$(mktemp -d -p "$TMPBASE" rauc-hook-spl.XXXXXX)"
 LOOPS=()
 cleanup() {
@@ -100,10 +120,8 @@ PY
 }
 variant "$T/hook.live" "$T/hook" || { echo "FATAL: cannot derive the test copy of the hook (literal missing or an environment seam in the production hook)"; exit 1; }
 
-# O_DIRECT must work in the scratch dir, otherwise every case would test the fallback
-head -c 4096 /dev/zero > "$T/probe"
-"$REAL_DD" if="$T/probe" iflag=direct bs=512 count=1 of=/dev/null 2> /dev/null \
-  || { echo "FATAL: $TMPBASE does not support O_DIRECT (tmpfs?) - set GA_GATE_TMP to a directory on a disk filesystem"; exit 1; }
+# O_DIRECT must work in the scratch dir itself (checked again: the dir chosen above)
+odirect_ok "$T" || { echo "FATAL: $T does not support O_DIRECT (tmpfs?) - set GA_GATE_TMP to a directory on a disk filesystem"; exit 1; }
 
 # --- shim -------------------------------------------------------------------
 # dd: logs every call, then behaves per GA_T_MODE (a write = of=$GA_T_DISK without count=0,
