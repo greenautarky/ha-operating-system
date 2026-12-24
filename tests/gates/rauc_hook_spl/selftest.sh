@@ -74,14 +74,42 @@ if [[ -n "${GA_GATE_TMP:-}" ]]; then
   TMPBASE="$GA_GATE_TMP"
   odirect_ok "$TMPBASE" || { echo "FATAL: GA_GATE_TMP=$TMPBASE does not support O_DIRECT (tmpfs?) - use a directory on a disk filesystem"; exit 1; }
 else
+  # what is under DIR: filesystem type and the logical sector size of its block device
+  # (a 512-byte O_DIRECT read is refused on a disk with 4096-byte logical sectors)
+  fs_info() {
+    local src fst ss
+    read -r src fst < <(findmnt -no SOURCE,FSTYPE -T "$1" 2> /dev/null)
+    src="${src%%\[*}"   # a bind mount shows as /dev/X[/subdir]
+    ss="$(lsblk -ndo LOG-SEC "$src" 2> /dev/null | tr -d ' ')"
+    echo "fs ${fst:-?} on ${src:-?}, logical sector ${ss:-n/a}"
+  }
   TMPBASE=""
   for c in "${TMPDIR:-/tmp}" "${RUNNER_TEMP:-}" "${HOME:-}/.cache" /var/tmp; do
     [[ -n "$c" && -d "$c" ]] || continue
     if odirect_ok "$c"; then TMPBASE="$c"; break; fi
-    echo "  note  $c does not support O_DIRECT - trying the next scratch dir"
+    echo "  note  $c does not support a 512-byte O_DIRECT read ($(fs_info "$c")) - trying the next scratch dir"
   done
-  [[ -n "$TMPBASE" ]] || { echo "FATAL: no scratch dir supports O_DIRECT (TMPDIR, RUNNER_TEMP, ~/.cache, /var/tmp) - set GA_GATE_TMP to a directory on a disk filesystem"; exit 1; }
+  if [[ -z "$TMPBASE" ]]; then
+    # No candidate: build one. The hook writes with oflag=direct bs=512, so the scratch dir needs
+    # 512-byte logical sectors; a bigger probe would only move the failure into the cases.
+    # A file-backed loop device with 512-byte sectors, ext4, owned by this user; removed on exit.
+    MKFS="$(command -v mkfs.ext4 || ls /usr/sbin/mkfs.ext4 /sbin/mkfs.ext4 2> /dev/null | head -n 1)"
+    if ! sudo -n true 2> /dev/null || [[ -z "$MKFS" ]]; then
+      echo "FATAL: no scratch dir supports O_DIRECT (TMPDIR, RUNNER_TEMP, ~/.cache, /var/tmp) - set GA_GATE_TMP to a directory on a disk filesystem"; exit 1
+    fi
+    SCRATCH_BASE="$(mktemp -d -p "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" rauc-spl-scratch.XXXXXX)" || { echo "FATAL: cannot create a dir for the scratch image"; exit 1; }
+    truncate -s 1G "$SCRATCH_BASE/img" \
+      && SCRATCH_DEV="$(sudo -n losetup -f --show --sector-size 512 "$SCRATCH_BASE/img")" \
+      && sudo -n "$MKFS" -q -F "$SCRATCH_DEV" \
+      && mkdir "$SCRATCH_BASE/mnt" && sudo -n mount "$SCRATCH_DEV" "$SCRATCH_BASE/mnt" \
+      && sudo -n chown "$(id -u):$(id -g)" "$SCRATCH_BASE/mnt" && odirect_ok "$SCRATCH_BASE/mnt" \
+      || { echo "FATAL: no scratch dir supports O_DIRECT and building a 512-byte-sector loop filesystem failed (dev=${SCRATCH_DEV:-none})"
+           mountpoint -q "$SCRATCH_BASE/mnt" 2> /dev/null && sudo -n umount "$SCRATCH_BASE/mnt"
+           [[ -n "${SCRATCH_DEV:-}" ]] && sudo -n losetup -d "$SCRATCH_DEV"; rm -rf "$SCRATCH_BASE"; exit 1; }
+    TMPBASE="$SCRATCH_BASE/mnt"
+  fi
 fi
+echo "  scratch dir: $TMPBASE${SCRATCH_DEV:+ (built: loop $SCRATCH_DEV, 512-byte sectors, ext4)}"
 T="$(mktemp -d -p "$TMPBASE" rauc-hook-spl.XXXXXX)"
 LOOPS=()
 cleanup() {
@@ -89,6 +117,9 @@ cleanup() {
   for l in "${LOOPS[@]:-}"; do [[ -n "$l" ]] && sudo -n losetup -d "$l" 2> /dev/null; done
   chmod -R u+w "$T" 2> /dev/null
   rm -rf "$T"
+  if [[ -n "${SCRATCH_DEV:-}" ]]; then
+    sudo -n umount "$SCRATCH_BASE/mnt" 2> /dev/null; sudo -n losetup -d "$SCRATCH_DEV" 2> /dev/null; rm -rf "$SCRATCH_BASE"
+  fi
 }
 trap cleanup EXIT
 
