@@ -35,6 +35,7 @@ on:
       - buildroot-external/patches/docker-engine/**
       - buildroot-external/patches/go-bin/**
       - buildroot-external/patches/go-src/**
+      - buildroot-external/patches/os-agent/**
       - buildroot-ihost/local.mk
       - buildroot-ihost/configs/ga_ihost_full_defconfig
       - buildroot-ihost/patches-haos/docker-engine/**
