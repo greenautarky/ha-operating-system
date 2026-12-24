@@ -35,7 +35,8 @@ for f in "${FILES[@]}"; do
   n=$((n+1))
   if [[ -n "${ALLOW[$f]:-}" ]]; then SEEN[$f]=1; continue; fi
   # a CALL, not a mention: a comment, a test of the file or a variable name does not ask the guard
-  if grep -vE '^[[:space:]]*#' "$p" 2> /dev/null | grep -qE 'ga-bootloader-guard[[:space:]]+active'; then continue; fi
+  code="$(grep -vE '^[[:space:]]*#' "$p" 2> /dev/null || true)"   # captured first: grep -q in a pipe under pipefail can hide a hit
+  if grep -qE 'ga-bootloader-guard[[:space:]]+active' <<<"$code"; then continue; fi
   echo "ERROR: $f reboots or powers off the device and does not ask ga-bootloader-guard (rule: header of buildroot-external/rootfs-overlay/usr/libexec/ga-bootloader-guard). First call: $(head -n 1 <<<"$hits" | cut -c1-120)" >&2
   rc=1
 done
