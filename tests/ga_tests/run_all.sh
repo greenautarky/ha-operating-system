@@ -64,6 +64,7 @@ SUITES_EXCLUDED="
   device_run_lock host suite: CI lint.yml host-suites — the runner's one-run-per-device lock
   uplink_ladder   host suite: CI lint.yml host-suites
   link_repair     host suite: CI lint.yml host-suites — the ladder's last rung, ga-recover, action log (#2112)
+  wifi_watchdog   host suite: CI lint.yml host-suites — the real ga-wifi-watchdog escalation against a stub ga-recover (#2112)
   watchdog_log    host suite: CI lint.yml host-suites — ga-watchdog-log (#2112)
   disk_guard_tmp  host suite: CI lint.yml host-suites — needs bubblewrap; on-device checks are disk_guard (#2112)
   ethernet_withdraw host suite: CI lint.yml host-suites — the resident's Ethernet withdrawal guard + request bridge (#2226); on-device half is ethernet_withdraw_device

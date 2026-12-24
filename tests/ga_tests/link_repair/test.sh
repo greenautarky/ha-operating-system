@@ -16,6 +16,9 @@ CASE=0; pass=0; fail=0
 # ga-recover reads two paths that no environment variable may change (the bootloader guard of #1351 and
 # the time-server marker). The test drives the live script with exactly those two literals pointed into the
 # case directory (the same way the #1351 gates do); the guard literal must occur as ONE call, or this suite fails.
+# the log helper runs with a no-op sync: only the sync of ga-recover itself may start an "install" in the tests
+mkdir -p "$W/nosync"; printf '#!/bin/sh\nexit 0\n' > "$W/nosync/sync"; chmod +x "$W/nosync/sync"
+printf '#!/bin/sh\nPATH="%s/nosync:$PATH" exec sh "%s/libexec/ga-watchdog-log" "$@"\n' "$W" "$OV" > "$W/wdlog"; chmod +x "$W/wdlog"
 REC="$W/ga-recover"
 sed -e 's#/usr/libexec/ga-bootloader-guard#$S/guard#g' -e 's#^CLOCK_SET=/run/systemd/timesync/synchronized#CLOCK_SET="$S/timesync"#' "$OV/libexec/ga-recover" > "$REC"; chmod +x "$REC"
 [ "$(grep -c '/usr/libexec/ga-bootloader-guard active' "$OV/libexec/ga-recover")" = 1 ] && ! grep -q '/usr/libexec/ga-bootloader-guard' "$REC" \
@@ -77,8 +80,9 @@ esac; exit 0'
 stub systemctl 'case "$1" in reboot) ev REBOOT; : > "$S/rebooted" ;; is-active) cat "$S/ota" ;; esac; exit 0'
 stub busctl 'echo "s \"idle\""'
 stub lsmod 'cat "$S/mods"'
-stub rmmod '[ ! -f "$S/rmmod_fails" ] || exit 1; [ -z "${SLOW:-}" ] || /bin/sleep "$SLOW"; sed -i "/^$1 /d" "$S/mods"; ev "rmmod:$1"'
-stub modprobe 'echo "$1 1 0" >> "$S/mods"; ev "RELOAD:$1"; [ ! -f "$S/reload_heals" ] || : > "$S/radio_ok"; exit 0'
+stub rmmod '[ ! -f "$S/rmmod_fails" ] || exit 1; [ -z "${SLOW:-}" ] || /bin/sleep "$SLOW"; rm -f "$S/net/wlan0/device/driver/module"; sed -i "/^$1 /d" "$S/mods"; ev "rmmod:$1"'
+stub modprobe 'if [ -f "$S/modprobe_fails" ] && [ "$(cat "$S/modprobe_fails")" -gt 0 ]; then echo $(( $(cat "$S/modprobe_fails") - 1 )) > "$S/modprobe_fails"; ev "modprobe-failed:$1"; exit 1; fi
+echo "$1 1 0" >> "$S/mods"; ev "RELOAD:$1"; [ ! -d "$S/mod/$1" ] || ln -sfn "$S/mod/$1" "$S/net/wlan0/device/driver/module"; [ ! -f "$S/reload_heals" ] || : > "$S/radio_ok"; exit 0'
 stub date 'case "$*" in *%s*) cat "$S/clock" ;; *) echo 2027-01-15T08:00:00Z ;; esac'
 stub path-probe 'for i; do printf "{\"iface\":\"%s\",\"verdict\":\"clean\",\"ok\":3,\"of\":3,\"ms_median\":1,\"reason\":\"stub\"}\n" "$i"; done'
 for c in sleep logger netbird mmcli; do stub "$c" 'exit 0'; done
@@ -104,10 +108,10 @@ live() {   # run a live script with every path inside $S
     GA_LTE_APN_FILE="$S/none" GA_LADDER_STATE="$RUNDIR/state" GA_LADDER_BOOT_MARK="$RUNDIR/booted" GA_LADDER_PARK_DIR="$RUNDIR/parked" \
     GA_LADDER_STATUS="$S/share/u.json" GA_SHARE_PUBLISH="$OV/libexec/ga-share-publish" GA_SHARE_STAGE_DIR="$S/data/stage" \
     GA_UPLINK_PATH_PROBE="$B/path-probe" GA_UPLINK_PATHS_DIR="$RUNDIR/paths" GA_UPLINK_HIST_DIR="$S/data/ga-uplink.d" GA_UPLINK_STRIKE_GAP_S=0 \
-    GA_UPLINK_ETH_IF="$ETHIF" GA_LADDER_NOW="$(cat "$S/clock")" GA_LADDER_UPTIME="$S/uptime" GA_RECOVER="${RECOVER_BIN:-$REC}" SLOW="${SLOW:-}" GA_SUPERVISOR_DIR="$S/sup" \
+    GA_UPLINK_ETH_IF="$ETHIF" GA_LADDER_NOW="$(cat "$S/clock")" GA_LADDER_UPTIME="$S/uptime" GA_RECOVER="${RECOVER_BIN:-$REC}" SLOW="${SLOW:-}" GA_RECOVER_MOD_S="${MOD_S:-20}" GA_RECOVER_SLEEP="${RSLEEP:-/bin/sleep}" GA_SUPERVISOR_DIR="$S/sup" \
     GA_RECOVER_KEEP="$S/data/ga-recover" GA_RECOVER_RUN="$RUNDIR/rec" GA_RECOVER_DATA="$S/data" GA_RECOVER_LAST_ACTION="$RUNDIR/last" \
     GA_RECOVER_SYS_NET="$S/net" GA_RECOVER_UPTIME="$S/uptime" GA_RECOVER_CONF="$S/none" GA_SERVICES_CONF_LIB="$OV/libexec/ga-services-conf.sh" \
-    GA_GM_DATA_DIR="${GMDIR-$S/gm}" GA_DATA_ROOT_LIB="$OV/libexec/ga-data-root.sh" GA_WDLOG_BIN="$OV/libexec/ga-watchdog-log" GA_WDLOG_DIR="$S/data/wdlog" GA_WDLOG_SHARE="$S/share/w.json" \
+    GA_GM_DATA_DIR="${GMDIR-$S/gm}" GA_DATA_ROOT_LIB="$OV/libexec/ga-data-root.sh" GA_WDLOG_BIN="$W/wdlog" GA_WDLOG_DIR="$S/data/wdlog" GA_WDLOG_SHARE="$S/share/w.json" \
       sh "$@" >> "$S/out" 2>&1
 }
 run() {   # MINUTES [minutes per tick: 2 as on the device, 10 for the day-long cases]
@@ -242,7 +246,7 @@ chk "LR-61 a damaged record is dropped when the uplink is healthy again" '[ ! -e
 
 echo "== bootloader guard (#1351) and the last look before the reboot"
 new; printf '#!/bin/sh\necho "a bootloader write is not verified in this boot"; exit 0\n' > "$S/guard"; chmod +x "$S/guard"; : > "$S/reboot_heals"; run 120
-chk "LR-62 guard active: reload yes, never a reboot, no record, no log entry for it" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ] && grep -q "not verified" "$S/out" && [ ! -e "$S/data/.ga-wifi-recover-reboots" ] && ! log | grep -q reboot'
+chk "LR-62 guard active: reload yes, never a reboot, no record, no log entry for it" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ] && grep -q "not verified" "$S/out" && [ ! -e "$S/data/.ga-wifi-recover-reboots" ] && ! log | grep -q " reboot device"'
 new; : > "$S/reboot_heals"; run 120
 chk "LR-63 NO guard file on this system (before #1351): the reboot works as before" '[ "$(n REBOOT)" = 1 ] && [ ! -e "$S/guard" ]'
 new; printf '#!/bin/sh\nexit 1\n' > "$S/guard"; chmod +x "$S/guard"; : > "$S/reboot_heals"; run 120
@@ -308,6 +312,31 @@ chk "LR-97 a repair that ga-recover holds (exit 3) does not count: the reload is
 new; printf '#!/bin/sh\necho "$*" >> "$S/rec.calls"; exit 1\n' > "$W/failed-recover"; chmod +x "$W/failed-recover"; RECOVER_BIN="$W/failed-recover"; run 40; unset RECOVER_BIN
 chk "LR-98 a repair that was tried and failed (exit 1) counts: the reboot is asked 10 min later" '[ "$(grep -c wifi-driver "$S/rec.calls")" = 1 ] && grep -q reboot "$S/rec.calls"'
 
+echo "== review round 2026-12-24: reboot only after a hard attempt, hung modules, held reboots in the log"
+new; : > "$S/radio_ok"; echo limited > "$S/internet"; run 36; rm "$S/radio_ok"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 60
+chk "LR-100 a soft reconnect, the radio dies later: the driver reload comes first, the reboot 10 min after IT (not after the reconnect)" '[ "$(n "up:u-home")" -ge 2 ] && [ "$(n RELOAD)" -ge 1 ] && [ "$(n REBOOT)" = 1 ] && [ "$(at RELOAD)" -lt "$(at REBOOT)" ] && [ $(( $(at REBOOT) - $(at RELOAD) )) -ge 10 ]'
+new; rm "$S/timesync"; run 120; ls "$S/data/wdlog" >/dev/null 2>&1
+chk "LR-101 a reboot held because the clock is not set: ONE log entry for the whole episode, closed as failed, not a reboot" '[ "$(jq "[.entries[]|select(.action==\"reboot-held\")]|length" "$S/share/w.json")" = 1 ] && [ "$(jq "[.entries[]|select(.action==\"reboot\")]|length" "$S/share/w.json")" = 0 ] && jq -e "[.entries[]|select(.kind==\"result\" and .result==\"failed\" and (.detail|test(\"held\")))]|length >= 1" "$S/share/w.json" >/dev/null'
+recd
+new; GMDIR=; rec act t reboot why; rec act t reboot why; unset GMDIR
+chk "LR-102 the switch cannot be read: one log entry, not two for the same episode" '[ "$(jq "[.entries[]|select(.action==\"reboot-held\")]|length" "$S/share/w.json")" = 1 ]'
+recd; GMDIR=; rec act t reboot why; unset GMDIR
+chk "LR-103 ... and a new episode after the uplink was healthy in between: a second entry" '[ "$(jq "[.entries[]|select(.action==\"reboot-held\")]|length" "$S/share/w.json")" = 2 ]'
+new; : > "$S/gm/ga-no-auto-reboot"; rec act t reboot why
+chk "LR-104 switched off on purpose: held, but NOT written to the log (it is not a fault)" '[ $RC = 3 ] && [ ! -e "$S/share/w.json" ]'
+new; : > "$S/reload_heals"; SLOW=30; MOD_S=2; export SLOW MOD_S; _t0=$(/bin/date +%s); rec act t wifi-driver why u-home; _t1=$(/bin/date +%s); unset SLOW MOD_S
+chk "LR-105 an unload that hangs: ga-recover gives up after its bound (2 s here), exit 1, and goes on" '[ $RC = 1 ] && [ $((_t1 - _t0)) -lt 12 ] && grep -q "could not unload" "$S/out"'
+chk "LR-106 ... and the child that survives does not hold the recovery lock" '[ -e "$RUNDIR/rec/lock" ] && flock -n "$RUNDIR/rec/lock" true'
+new; : > "$S/reload_heals"; echo 1 > "$S/modprobe_fails"; rec act t wifi-driver why u-home
+chk "LR-107 modprobe fails once: tried again at once, the module is back" '[ $RC = 0 ] && [ "$(n modprobe-failed)" = 1 ] && [ "$(n RELOAD)" = 1 ]'
+new; : > "$S/reload_heals"; echo 2 > "$S/modprobe_fails"; rec act t wifi-driver why u-home; r1=$RC
+echo "9000.5 1" > "$S/uptime"; : > "$S/out"; live "$REC" act t wifi-driver why u-home; r2=$?
+chk "LR-108 unloaded, then both loads failed (the interface is gone, lsmod is empty): the next attempt knows the module name and loads it" '[ $r1 = 1 ] && [ $r2 = 0 ] && [ "$(n RELOAD)" = 1 ] && [ "$(n "RELOAD:rtw88_8723ds")" = 1 ]'
+new; L="$S/data/.ga-wifi-recover-reboots"; printf '1799744400\n' > "$L"; recd
+chk "LR-109 a reboot 2 days 23 h ago: the record stays (the 3 days are not over)" '[ -e "$L" ]'
+new; L="$S/data/.ga-wifi-recover-reboots"; printf '1799737200\n' > "$L"; recd
+chk "LR-110 a reboot 3 days 1 h ago and healthy: the record is forgotten" '[ ! -e "$L" ]'
+
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -eq 71 ] || { echo "FAIL: expected 71 checks"; exit 1; }
+[ $((pass+fail)) -eq 82 ] || { echo "FAIL: expected 82 checks"; exit 1; }
 [ "$fail" = 0 ]

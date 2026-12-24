@@ -70,6 +70,12 @@ for f in usr/libexec/ga-recover usr/sbin/ga-mesh-watchdog; do   # ga-wifi-watchd
   o="$("$CHK" --root "$T/r" 2>&1)"; r=$?
   [[ $r -eq 1 && "$o" == *"${f##*/}"* ]] && ok "must-fail: the guard call removed from ${f##*/}" || bad "$f without the guard: rc=$r $o"
 done
+# only the CALLS removed: function body, path tests and comments stay, so the name is still in the file
+for f in usr/libexec/ga-recover usr/sbin/ga-mesh-watchdog; do
+  mkcopy; sed -i 's#ga-bootloader-guard active#ga-bootloader-guard status#' "$T/r/$OV/$f"
+  o="$("$CHK" --root "$T/r" 2>&1)"; r=$?
+  [[ $r -eq 1 && "$o" == *"${f##*/}"* ]] && ok "must-flag: ${f##*/} with the guard CALL removed but its name kept" || bad "${f##*/} call removed, name kept: rc=$r $o"
+done
 # a stale allow-list entry: the listed script has no reboot call any more
 mkcopy; sed -i 's#systemctl reboot#true#' "$T/r/$OV/usr/sbin/ga-rauc-install"
 o="$("$CHK" --root "$T/r" 2>&1)"; r=$?

@@ -9,7 +9,7 @@
 # buildroot-dsgw210 board trees) for: `systemctl reboot|poweroff|halt|kexec`, a bare `reboot|poweroff|halt|shutdown`
 # command, writes to /proc/sysrq-trigger, quoted "reboot"/"poweroff" arguments (python), and the unit settings
 # FailureAction= / SuccessAction= / StartLimitAction= with a reboot or poweroff value. A file with such a call must
-# contain a call of ga-bootloader-guard, or be on ALLOW below with a reason. A stale ALLOW entry (the file has no
+# contain a CALL of `ga-bootloader-guard active` (a comment or a bare mention does not count), or be on ALLOW below with a reason. A stale ALLOW entry (the file has no
 # reboot call any more, or does not exist) is a failure too: the list stays short and true.
 # Exit 0 clean, 1 findings, 2 could not scan (no files found).
 set -uo pipefail
@@ -34,7 +34,8 @@ for f in "${FILES[@]}"; do
   [[ -n "$hits" ]] || continue
   n=$((n+1))
   if [[ -n "${ALLOW[$f]:-}" ]]; then SEEN[$f]=1; continue; fi
-  if grep -q 'ga-bootloader-guard' "$p" 2> /dev/null; then continue; fi
+  # a CALL, not a mention: a comment, a test of the file or a variable name does not ask the guard
+  if grep -vE '^[[:space:]]*#' "$p" 2> /dev/null | grep -qE 'ga-bootloader-guard[[:space:]]+active'; then continue; fi
   echo "ERROR: $f reboots or powers off the device and does not ask ga-bootloader-guard (rule: header of buildroot-external/rootfs-overlay/usr/libexec/ga-bootloader-guard). First call: $(head -n 1 <<<"$hits" | cut -c1-120)" >&2
   rc=1
 done

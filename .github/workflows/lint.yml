@@ -970,6 +970,7 @@ jobs:
         run: |
           sh tests/ga_tests/watchdog_log/test.sh
           sh tests/ga_tests/link_repair/test.sh
+          sh tests/ga_tests/wifi_watchdog/test.sh
 
       - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
         # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB

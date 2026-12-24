@@ -192,7 +192,7 @@ WHY="Wi-Fi connected but not sending ($delta new tx errors, ${rssi} dBm)"
 reload_stack() {
     logw "degraded WiFi confirmed (tx=$degraded_tx beacon=$degraded_beacon) — reloading the Wi-Fi driver"
     _uuid=$(nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$IFACE" '$2==d {print $1; exit}')
-    "$RECOVER" act wifi-watchdog wifi-driver "$WHY" "$_uuid" || true
+    RELOAD_RC=0; "$RECOVER" act wifi-watchdog wifi-driver "$WHY" "$_uuid" || RELOAD_RC=$?
     # Reset the error baseline so the NEXT tick measures errors produced AFTER the
     # reload — that's how we tell whether the reload actually fixed the TX path.
     printf '%s\n' "$(dmesg 2>/dev/null | grep -c 'failed to get tx report' || true)" > "$ERR_STATE"
@@ -214,7 +214,8 @@ if [ "$degraded_tx" -eq 1 ]; then
         guarded_reboot
     else
         reload_stack
-        touch "$RELOADED_MARK"
+        # exit 3 = held (OS install, minimum gap, lock): the reload was NOT done, so no reboot is due for it
+        case "$RELOAD_RC" in 0|1) touch "$RELOADED_MARK" ;; esac
     fi
 else
     # ---- Mode C: beacon-loss ONLY — DETECT + REPORT, never touch the radio ----

@@ -273,7 +273,8 @@ RECOVER_KEEP="${GA_RECOVER_KEEP:-/mnt/data/ga-recover}"
 UPTIME_FILE="${GA_LADDER_UPTIME:-/proc/uptime}"
 NO_ROUTE_SINCE="$STATE.noroute"    # uptime of the first tick without any default route
 NO_NET_SINCE="$STATE.nonet"        # uptime of the first tick connected, but without internet
-REPAIRED="$STATE.repaired"         # uptime of the last repair
+REPAIRED="$STATE.repaired"         # uptime of the last repair of any kind (paces the soft reconnect)
+HARD_DONE="$STATE.hard"            # uptime of the last driver reload / Ethernet reset: the reboot round only follows THIS
 REPAIR_AFTER_S="${GA_LADDER_REPAIR_AFTER_S:-900}"
 REBOOT_AFTER_S="${GA_LADDER_REBOOT_AFTER_S:-600}"
 RECONNECT_AFTER_S="${GA_LADDER_RECONNECT_AFTER_S:-1800}"
@@ -1270,6 +1271,8 @@ radio_verdict() {
 repair() {   # ACTION REASON [UUID]
     "$RECOVER" act uplink-ladder "$@"; _rr=$?
     [ "$_rr" -eq 3 ] || echo "$UP" > "$REPAIRED"
+    # a soft reconnect says nothing about a radio that dies later: only a hard attempt for THIS fault makes a reboot due
+    case "$1:$_rr" in wifi-driver:3|eth-relink:3|reconnect:*) ;; wifi-driver:*|eth-relink:*) echo "$UP" > "$HARD_DONE" ;; esac
     return "$_rr"
 }
 
@@ -1291,8 +1294,8 @@ last_rung() {   # VERDICT
     _off=$(age_of "$NO_ROUTE_SINCE")
     [ "$_off" -ge "$REPAIR_AFTER_S" ] || return 0
     _round=repair
-    if [ -f "$REPAIRED" ] && [ "$(age_of "$REPAIRED")" -lt "$REPAIR_EVERY_S" ]; then
-        [ "$(age_of "$REPAIRED")" -ge "$REBOOT_AFTER_S" ] || return 0
+    if [ -f "$HARD_DONE" ] && [ "$(age_of "$HARD_DONE")" -lt "$REPAIR_EVERY_S" ]; then
+        [ "$(age_of "$HARD_DONE")" -ge "$REBOOT_AFTER_S" ] || return 0
         _round=reboot
     fi
     rescan_wait
@@ -1319,7 +1322,7 @@ last_rung() {   # VERDICT
 }
 # Healthy again: closes the open log entry and lets ga-recover forget old reboots.
 last_rung_healthy() {
-    rm -f "$NO_ROUTE_SINCE" "$NO_NET_SINCE" "$REPAIRED"
+    rm -f "$NO_ROUTE_SINCE" "$NO_NET_SINCE" "$REPAIRED" "$HARD_DONE"
     if [ -f "$RECOVER_KEEP/pending.uplink-ladder" ] || [ -f "${RECOVER_KEEP%/*}/.ga-wifi-recover-reboots" ]; then
         "$RECOVER" recovered uplink-ladder
     fi
