@@ -306,6 +306,16 @@ jobs:
         timeout-minutes: 5
         run: bash tests/ga_tests/oci_delta_pin/test.sh
 
+      - name: container_delta_index - container-delta index generator, checker and must-flag fixtures (WP6 W1b/c)
+        # Throwaway test keys only (made per run, deleted with the work dir). Every red case
+        # (unsigned, wrong key, index.json changed after signing, base diff_id mismatch, wrong
+        # arch, wrong board, previous release, OS compatible, ratio >= 0.9 as built, release
+        # mismatch, ...) must be refused BY THE CHECK it names; mutants of the live checker must
+        # let their case through. The generator runs with a fake skopeo and a fake create tool
+        # here; the job oci-delta-build runs it with the real, pinned ga-oci-delta-create.
+        timeout-minutes: 10
+        run: bash tests/ga_tests/container_delta_index/test.sh
+
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
         # then cd'd to the repo root. So it worked from the repo root — how every
@@ -2035,3 +2045,41 @@ jobs:
           echo "$out" | tail -3
           if ! { [ "$rc" -ne 0 ] && echo "$out" | grep -q 'smoke test failed: as root with no arguments'; }; then echo "::error::the inverted-root mutant was not caught by the smoke run"; exit 1; fi
           if [ -e "$RUNNER_TEMP/gcd.mut" ]; then echo "::error::the mutant produced an output file"; exit 1; fi
+
+      - name: amd64 - build ga-oci-delta-create twice, verify against its pin, run the container-delta index test with the REAL tool
+        # The builder-side create tool is built by the SAME script as the decoder (GA_OCI_DELTA_TOOL),
+        # pinned for amd64 only. The host test then runs the generator with it on a tiny real image
+        # pair (REQUIRE_REAL: the run FAILS if the real-tool case is not executed).
+        if: matrix.arch == 'amd64'
+        run: |
+          set -eu
+          export TMPDIR="$RUNNER_TEMP"
+          for n in 1 2; do
+            scripts/container-delta/build-ga-oci-delta-create.sh amd64 "$RUNNER_TEMP/gcc.$n"
+            scripts/container-delta/build-ga-oci-delta-create.sh --verify amd64 "$RUNNER_TEMP/gcc.$n"
+          done
+          cmp "$RUNNER_TEMP/gcc.1" "$RUNNER_TEMP/gcc.2"
+          # the pinned aarch64 decoder too: the generator's qemu --apply-runner case runs it (real pin file, no override)
+          scripts/container-delta/build-ga-oci-delta-apply.sh aarch64 "$RUNNER_TEMP/gcd.aarch64"
+          scripts/container-delta/build-ga-oci-delta-apply.sh --verify aarch64 "$RUNNER_TEMP/gcd.aarch64"
+
+      - name: amd64 - rauc for the container-delta index test
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 5
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rauc squashfs-tools qemu-user
+          for a in aarch64 arm; do
+            command -v "qemu-$a-static" >/dev/null 2>&1 || sudo ln -s "$(command -v "qemu-$a")" "/usr/local/bin/qemu-$a-static"
+          done
+          command -v qemu-aarch64-static
+          dockerd --version
+          containerd --version
+
+      - name: amd64 - container_delta_index with the real ga-oci-delta-create
+        if: matrix.arch == 'amd64'
+        run: |
+          set -eu
+          export TMPDIR="$RUNNER_TEMP"
+          GA_CDX_REAL_CREATE="$RUNNER_TEMP/gcc.1" GA_CDX_REAL_APPLY="$RUNNER_TEMP/gcd.1" GA_CDX_REAL_APPLY_AARCH64="$RUNNER_TEMP/gcd.aarch64" GA_CDX_REQUIRE_REAL=1 bash tests/ga_tests/container_delta_index/test.sh

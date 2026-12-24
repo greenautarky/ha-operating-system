@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # build-ga-oci-delta-apply.sh — build the STATIC ga-oci-delta-apply decoder (WP6 container
+# [also the builder-side ga-oci-delta-create: see build-ga-oci-delta-create.sh]
 # delta): a ~50-line wrapper (ga-oci-delta-apply/main.go) around the library of our pinned
 # fork of containers/oci-delta (upstream commit + oci-delta-blockwriter.patch), for one arch.
 #
@@ -22,19 +23,29 @@
 # unset). GOTOOLCHAIN=local: no toolchain is downloaded.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PINS="${GA_OCI_DELTA_PINS:-$HERE/ga-oci-delta-apply-pins.tsv}"
+# The same pinned toolchain, source and patch build both wrappers: ga-oci-delta-apply (device
+# side, default) and ga-oci-delta-create (builder side, via build-ga-oci-delta-create.sh, which
+# sets GA_OCI_DELTA_TOOL). Each has its own pin file; create is pinned for amd64 only.
+TOOL="${GA_OCI_DELTA_TOOL:-ga-oci-delta-apply}"
+case "$TOOL" in ga-oci-delta-apply|ga-oci-delta-create) ;; *) echo "build-ga-oci-delta-apply: unknown tool '$TOOL'" >&2; exit 2 ;; esac
+PINS="${GA_OCI_DELTA_PINS:-$HERE/$TOOL-pins.tsv}"
 PATCH="${GA_OCI_DELTA_PATCH:-$HERE/oci-delta-blockwriter.patch}"
-WRAPPER="$HERE/ga-oci-delta-apply"
+WRAPPER="$HERE/$TOOL"
 USAGE="usage: build-ga-oci-delta-apply.sh <amd64|aarch64|armv7> <out-file> | --verify <amd64|aarch64|armv7> <file>"
 
 # ── pins ────────────────────────────────────────────────────────────────────
-# Toolchain: official golang image (go1.27.5, bookworm), by digest. Measured 2026-12-23.
-IMG="golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e"
+# Toolchain: official golang image (go1.26.12, bookworm), by digest (pinned 2026-12-23).
+# The toolchain is part of the RESULT, not only of the build: the decoder recompresses every rebuilt layer with Go's
+# compress/gzip and the digest must equal the registry's. The Core layers of our registry reproduce byte for byte with
+# go1.24.13, go1.25.14 and go1.26.12 and do NOT with go1.27.5 (seen on a 373 KB layer of the aarch64
+# Core: 134860 bytes in the registry and with go1.24-1.26, 140585 bytes with go1.27.5). So this pin must not move to a
+# Go release whose compress/flate output differs, and the apply proof (verify-container-delta-apply.sh) is run in CI.
+IMG="golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0"
 # Source: fetched with git at the pinned commit; commit id AND tree hash are checked
 # (git objects are content-addressed; a tarball sha256 is not byte-stable).
 SRC_URL="https://github.com/containers/oci-delta.git"
 COMMIT="15c02d0356635b40687523e20b5dadd34222cc83"
-TREE="8557bd6de3b64d72da8424ff638dda2e9c5f26c1"   # measured 2026-12-23
+TREE="8557bd6de3b64d72da8424ff638dda2e9c5f26c1"   # pinned 2026-12-23
 PATCH_SHA256="1b8a38f113ef255c0c4379dcfec3cf5919f35a2bbecb490b0538d67d3f776545"
 # Smoke run: pids limit 64, the limit the 2026-12-11 device runs of this decoder used successfully.
 SMOKE_PIDS=64
@@ -102,12 +113,12 @@ unset GONOSUMDB GONOSUMCHECK GOINSECURE GOPRIVATE GONOPROXY
 export CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_"
 [ -z "$GOARM_" ] || export GOARM="$GOARM_"
 go version
-go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o /work/ga-oci-delta-apply .
+go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o /work/"$TOOL" .
 IN
 docker run --rm -e SRC_URL="$SRC_URL" -e TREE="$TREE" -e COMMIT="$COMMIT" \
-  -e GOARCH_="$GOARCH_" -e GOARM_="$GOARM_" -e HOST_UID="$(id -u):$(id -g)" \
+  -e TOOL="$TOOL" -e GOARCH_="$GOARCH_" -e GOARM_="$GOARM_" -e HOST_UID="$(id -u):$(id -g)" \
   -v "$WORK:/work" "$IMG" bash /work/build.sh
-BIN="$WORK/ga-oci-delta-apply"
+BIN="$WORK/$TOOL"
 chmod 755 "$WORK" "$BIN"   # the non-root smoke run must be able to reach it (mktemp makes the dir 0700)
 grep -q "$FILE_RE" <<<"$(file "$BIN")" || { echo "result is not a static $ARCH executable: $(file -b "$BIN")" >&2; exit 1; }
 [ "$(od -An -tx1 -j18 -N2 "$BIN" | tr -d ' ')" = "$MACHINE" ] || { echo "result has the wrong ELF machine (want $MACHINE)" >&2; exit 1; }
@@ -116,7 +127,7 @@ grep -q "$FILE_RE" <<<"$(file "$BIN")" || { echo "result is not a static $ARCH e
 # usage and exits 2; as a non-root user it refuses (exit 1). The container is named and
 # removed in the trap, so a timeout cannot leave a stray one. The pids limit keeps a runaway
 # process tree from exhausting the host (64: the limit of the 2026-12-11 device runs).
-if [ "$ARCH" = amd64 ]; then
+if [ "$ARCH" = amd64 ] && [ "$TOOL" = ga-oci-delta-apply ]; then
   rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-apply 2>&1)" || rc=$?
   { [ "$rc" -eq 2 ] && grep <<<"$msg" -q '^usage: ga-oci-delta-apply'; } \
     || { echo "smoke test failed: as root with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
@@ -124,6 +135,14 @@ if [ "$ARCH" = amd64 ]; then
   { [ "$rc" -eq 1 ] && grep <<<"$msg" -q 'refusing to run as a non-root user'; } \
     || { echo "smoke test failed: as non-root expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
   echo "smoke: root without arguments prints usage (exit 2), non-root refuses (exit 1)"
+elif [ "$ARCH" = amd64 ]; then   # ga-oci-delta-create: no root rule; usage, and a refusal on missing inputs
+  rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create 2>&1)" || rc=$?
+  { [ "$rc" -eq 2 ] && grep -q '^usage: ga-oci-delta-create' <<<"$msg"; } \
+    || { echo "smoke test failed: with no arguments expected usage and exit 2 (rc=$rc): $msg" >&2; exit 1; }
+  rc=0; msg="$(timeout 60 docker run --rm --name "$CNAME" --pids-limit "$SMOKE_PIDS" --tmpfs /t -v "$WORK:/work:ro" "$IMG" /work/ga-oci-delta-create /nonexistent.old /nonexistent.new /t/out.ocidelta /t 2>&1)" || rc=$?
+  { [ "$rc" -eq 1 ] && grep -q 'ga-oci-delta-create: old image' <<<"$msg"; } \
+    || { echo "smoke test failed: with a missing input expected a refusal and exit 1 (rc=$rc): $msg" >&2; exit 1; }
+  echo "smoke: no arguments prints usage (exit 2), a missing input is refused (exit 1)"
 fi
 cp "$BIN" "$OUT"
 echo "built $OUT ($ARCH) sha256 $(sha "$OUT")"

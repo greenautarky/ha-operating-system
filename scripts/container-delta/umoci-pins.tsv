@@ -1,0 +1,6 @@
+# Pinned umoci (opencontainers/umoci, the OCI image unpacker with secure path resolution) used by verify-container-delta-apply.sh to
+# build the base image's root. The static release binary of the version below, taken from the project's release page; its sha256 is
+# the one in the release's own umoci.sha256sum. (The detached .asc signatures are not verified here.) amd64 only: it runs on the
+# build host, never on a device. A different file is a different tool: review it, then change this file.
+# arch<TAB>sha256<TAB>url
+amd64	b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71	https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.amd64
