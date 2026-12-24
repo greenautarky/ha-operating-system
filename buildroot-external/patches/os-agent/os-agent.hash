@@ -1,0 +1,7 @@
+# os-agent 1.14.0 (HAOS's package, haos/buildroot-external/package/os-agent, ships no hash file,
+# so the download was not checked at all). The buildroot go2 download (go mod vendor tarball)
+# of v1.14.0 on github.com/home-assistant/os-agent; two independent downloads agree: the bake
+# cache's copy (2026-11-02) and a fresh one by .github/workflows/go-modfloor-live.yml (2026-12-24).
+# Update together with OS_AGENT_VERSION when the HAOS submodule moves os-agent.
+sha256  42a90e302ecc094b7ff11ed439dbb109714e81cf0531436ccc0b8cf796e31a07  os-agent-1.14.0-go2.tar.gz
+sha256  5485af0abf214cad0ad8ba610570393c2b498a2224bf6b875baf759a42b40111  LICENSE

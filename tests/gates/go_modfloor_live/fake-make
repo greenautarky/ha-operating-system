@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# A stand-in for buildroot's `make`, for the guard fixtures of scripts/check-go-modfloor-live.sh
+# (selftest.sh, cases MG-*). The LIVE script runs unchanged; only buildroot is replaced.
+# A normal run looks like a good real one: every package enabled, version 1.0, its download
+# checked OK, the hook judging a module, NetBird also one module of its extra floor file,
+# a patched build dir, host-go of FAKE_GOVER (default go1.27.3).
+# FAKE_* (comma lists of package names, e.g. docker-cli) break one thing each:
+#   FAKE_DISABLE (PREFIX, e.g. OS_AGENT)  not enabled in .config
+#   FAKE_NOVERSION (PREFIX)               printvars gives no <P>_VERSION
+#   FAKE_FAIL                             make <pkg>-patch exits 2
+#   FAKE_NOHOOK                           no go-modbump line at all
+#   FAKE_ALLSKIP                          only "not in the module graph - skipped" lines
+#   FAKE_NOEXTRA                          no module of the extra floor file (NetBird)
+#   FAKE_NOHASH                           no "<source>: OK (sha256" line ...
+#   FAKE_OTHERHASH                        ... but another file's OK line
+#   FAKE_NOSTAMP                          no .stamp_patched
+#   FAKE_GOVER                            the version host-go reports
+#   FAKE_NOGO=1                           host-go never installed
+set -u
+O="" tgt="" vars=""
+for a in "$@"; do
+  case "$a" in O=*) O="${a#O=}" ;; VARS=*) vars="${a#VARS=}" ;; -*|*=*) ;; *) tgt="$a" ;; esac
+done
+in_() { [[ ",$1," == *",$2,"* ]]; }
+mkdir -p "$O"
+case "$tgt" in
+  *_defconfig)
+    { echo BR2_CCACHE=y; echo BR2_PACKAGE_HOST_GO_SRC=y; echo '# BR2_PACKAGE_HOST_GO_BIN is not set'
+      for p in CONTAINERD DOCKER_CLI DOCKER_ENGINE NETBIRD OS_AGENT RUNC TELEGRAF; do
+        in_ "${FAKE_DISABLE:-}" "$p" || echo "BR2_PACKAGE_$p=y"; done; } > "$O/.config" ;;
+  olddefconfig)
+    sed -i 's/^BR2_CCACHE=y$/# BR2_CCACHE is not set/' "$O/.config" ;;
+  printvars)
+    for v in $vars; do
+      case "$v" in
+        *_VERSION) in_ "${FAKE_NOVERSION:-}" "${v%_VERSION}" || echo "$v=1.0" ;;
+        *_SOURCE) n="${v%_SOURCE}"; n="${n,,}"; echo "$v=${n//_/-}-1.0-go2.tar.gz" ;;
+        *_LICENSE_FILES) echo "$v=LICENSE" ;;
+      esac
+    done ;;
+  *-patch)
+    pkg="${tgt%-patch}"
+    if [[ "${FAKE_NOGO:-}" != 1 ]]; then
+      mkdir -p "$O/host/bin"
+      printf '#!/bin/sh\necho "%s"\n' "${FAKE_GOVER:-go1.27.3}" > "$O/host/bin/go"; chmod +x "$O/host/bin/go"
+    fi
+    in_ "${FAKE_FAIL:-}" "$pkg" && { echo "go-modbump: FATAL: fake failure"; exit 2; }
+    in_ "${FAKE_NOHASH:-}" "$pkg" || echo "$pkg-1.0-go2.tar.gz: OK (sha256: 00)"
+    in_ "${FAKE_OTHERHASH:-}" "$pkg" && echo "other-1.0-go2.tar.gz: OK (sha256: 00)"
+    if ! in_ "${FAKE_NOHOOK:-}" "$pkg"; then
+      echo "go-modbump: golang.org/x/mod not in the module graph of /src - skipped"
+      in_ "${FAKE_ALLSKIP:-}" "$pkg" || echo "go-modbump: golang.org/x/crypto v0.57.0 -> v0.58.0"
+      [[ "$pkg" == netbird ]] && ! in_ "${FAKE_NOEXTRA:-}" "$pkg" && echo "go-modbump: github.com/pion/dtls/v3 v3.0.9 -> v3.1.14"
+    fi
+    mkdir -p "$O/build/$pkg-1.0"
+    in_ "${FAKE_NOSTAMP:-}" "$pkg" || touch "$O/build/$pkg-1.0/.stamp_patched" ;;
+esac
+exit 0
