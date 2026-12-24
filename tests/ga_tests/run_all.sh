@@ -65,6 +65,7 @@ SUITES_EXCLUDED="
   uplink_ladder   host suite: CI lint.yml host-suites
   link_repair     host suite: CI lint.yml host-suites — the ladder's last rung, ga-recover, action log (#2112)
   watchdog_log    host suite: CI lint.yml host-suites — ga-watchdog-log (#2112)
+  disk_guard_tmp  host suite: CI lint.yml host-suites — needs bubblewrap; on-device checks are disk_guard (#2112)
   ethernet_withdraw host suite: CI lint.yml host-suites — the resident's Ethernet withdrawal guard + request bridge (#2226); on-device half is ethernet_withdraw_device
   wifi_regdom     host suite: CI lint.yml host-suites — ga-wifi-regdom (#2183); its device.sh runs by hand on a DSGW
   lora_gate       host suite: CI lint.yml host-suites — ga-lora-gate (#2183 c); on-device: enable via /mnt/boot/ga-lora on a DSGW

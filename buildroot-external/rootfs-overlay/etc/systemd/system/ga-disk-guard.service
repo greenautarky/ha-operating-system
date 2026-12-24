@@ -5,6 +5,10 @@ After=local-fs.target
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/ga_disk_guard
+# Two parts, each with its own limit (ga_disk_guard): /tmp first (a full /tmp stops every container
+# start): 30 s budget plus at most 2 x 20 s for the report = 70 s; then /mnt/data: 90 s plus 3 s kill
+# grace = 93 s. Sum 163 s, so 180 s leaves room. A hung child must not wedge the timer.
+TimeoutStartSec=180s
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7

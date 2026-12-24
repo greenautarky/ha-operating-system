@@ -20,7 +20,7 @@
 
 AT=${GA_LTE_AT:-/dev/lte-at}
 STATUS=${GA_LTE_RAT_STATUS:-/run/dsgw210-lte-rat.json}
-OUT=${GA_LTE_RAT_TMP:-/tmp/lte-rat.out}
+OUT=${GA_LTE_RAT_TMP:-/run/dsgw210-lte-rat.out}
 REPLY_S=${GA_LTE_RAT_REPLY_S:-3}
 log() { echo "dsgw210-lte-rat: $*"; }
 
