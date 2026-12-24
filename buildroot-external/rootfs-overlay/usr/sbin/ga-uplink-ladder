@@ -267,7 +267,7 @@ NB_SOCK="${GA_NB_SOCK:-unix:///var/run/netbird.sock}"
 JQ="${GA_JQ:-jq}"
 MESH_WINDOW_S="${GA_LADDER_MESH_WINDOW_S:-900}"
 MESH_STEP_S="${GA_LADDER_MESH_STEP_S:-100}"
-# The last rung: repair the link (Odoo #2112, Thomas 2026-12-11). See last_rung().
+# The last rung: repair the link (Odoo #2112, design agreed 2026-12-11). See last_rung().
 RECOVER="${GA_RECOVER:-/usr/libexec/ga-recover}"
 RECOVER_KEEP="${GA_RECOVER_KEEP:-/mnt/data/ga-recover}"
 UPTIME_FILE="${GA_LADDER_UPTIME:-/proc/uptime}"
@@ -1265,7 +1265,7 @@ radio_verdict() {
     if [ -n "$(best_wifi_uuid)" ]; then echo stuck; else echo absent; fi
 }
 
-# A held action (exit 3) was not done, so it must not count: K10, 2026-12-11, second
+# A held action (exit 3) was not done, so it must not count: bench iHost, 2026-12-11, second
 # outage 25 min after the first: the reload was held, and the reboot came without it.
 repair() {   # ACTION REASON [UUID]
     "$RECOVER" act uplink-ladder "$@"; _rr=$?
