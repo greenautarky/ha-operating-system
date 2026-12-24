@@ -407,4 +407,32 @@ run_test "MWD-84" "MESH-04 FAILS when the property is empty / the unit is unknow
 run_test "MWD-85" "MESH-04 FAILS on n/a and infinity (nothing will elapse)" "! m4 '' 'n/a' '$M4' && ! m4 '' infinity '$M4'"
 run_test "MWD-86" "MESH-04 does not take a realtime value as proof (realtime set, monotonic empty)" "! m4 'Tue 2026-10-13 10:00:00 CEST' '' '$M4'"
 
+# Odoo #1277 / ADR-0047: a bootloader write that could not be verified is unresolved in THIS boot (the RAUC
+# hook keeps its marker after exit 14): our own reboot stage holds and says why. A marker of an earlier boot
+# (power cut in the middle of a write, device booted again) proves the bootloader boots: no hold.
+# The production scripts take no marker, boot id or guard path from the environment: the test runs COPIES with the
+# literals replaced (the guard with the marker and boot-id paths, the watchdog with the guard's path).
+GL="$ROOT/buildroot-external/rootfs-overlay/usr/libexec/ga-bootloader-guard"
+grep -q '^M=/mnt/data/ga-bootloader-unverified$' "$GL" && grep -q 'ga-bootloader-guard active' "$WD" && ! grep -q 'GA_BL_\|GA_BOOTLOADER_GUARD' "$GL" "$WD" || { echo "FATAL: guard literals/seams are not as the test expects"; exit 1; }
+GA_BL_MARKER="$W/bl-marker"
+sed -e "s#^M=.*#M=$GA_BL_MARKER#" -e "s#^B=.*#B=$W/boot-id#" "$GL" > "$W/guard"; chmod +x "$W/guard"
+sed -e "s#/usr/libexec/ga-bootloader-guard#$W/guard#" "$WD" > "$W/wd-guard"
+WD_LIVE="$WD"; WD="$W/wd-guard"
+printf 'boot-A\n' > "$W/boot-id"
+reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; printf 'boot_id=boot-A\nsince=1\n' > "$GA_BL_MARKER"; ticks 0 9000
+run_test "MWD-90" "marker of THIS boot: the reboot stage is held, nothing rebooted, ledger empty, verdict bootloader_unverified, warned" \
+  "[ \"\$(grep -c 'systemctl reboot' '$W/actions.log')\" = 0 ] && [ ! -s '$W/ledger' ] && [ \"\$(st verdict)\" = bootloader_unverified ] \
+   && grep -q '^<4>ga-mesh-watchdog: bootloader_unverified' '$W/out.all'"
+reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; printf 'boot_id=boot-OLD\nsince=1\n' > "$GA_BL_MARKER"; ticks 0 9000
+run_test "MWD-91" "marker of an EARLIER boot (the device booted since): no hold, the one reboot happens" \
+  "[ \"\$(grep -c 'systemctl reboot' '$W/actions.log')\" = 1 ]"
+reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; rm -f "$GA_BL_MARKER"; ticks 0 9000
+run_test "MWD-92" "no marker: the one reboot happens as before" \
+  "[ \"\$(grep -c 'systemctl reboot' '$W/actions.log')\" = 1 ]"
+reset_all; enable_reboot; with_fallback dead; echo dead > "$W/mesh"; printf 'boot_id=boot-A\nsince=1\n' > "$GA_BL_MARKER"; ticks 0 9000
+rm -f "$GA_BL_MARKER"; ticks 9120 9600
+run_test "MWD-93" "the marker removed (a verified write): the held reboot goes ahead on the next tick" \
+  "[ \"\$(grep -c 'systemctl reboot' '$W/actions.log')\" = 1 ]"
+WD="$WD_LIVE"; unset GA_BL_MARKER
+
 suite_end

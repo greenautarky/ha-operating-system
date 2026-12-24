@@ -26,7 +26,7 @@ TMP_CRIT_PCT=90         # from here: delete old files that nobody uses, largest 
 TMP_MIN_AGE_MIN=60      # never younger than this ...
 TMP_FULL_PCT=98         # ... but when nothing fits any more, every minute counts:
 TMP_FULL_AGE_MIN=10     # then files from this age on
-# Bounds of the /tmp work (it runs AFTER the /mnt/data cleanup, which it must never delay):
+# Bounds of the /tmp work (it runs BEFORE the /mnt/data cleanup and must not hold it up for long):
 TMP_BUDGET_S="${GA_DG_BUDGET_S:-30}"          # scan plus deletes, wall clock
 TMP_MAX_FILES="${GA_DG_MAX_FILES:-5000}"        # candidates considered per run, largest first
 # Time limit of the /mnt/data part, so that both parts fit into TimeoutStartSec of ga-disk-guard.service:

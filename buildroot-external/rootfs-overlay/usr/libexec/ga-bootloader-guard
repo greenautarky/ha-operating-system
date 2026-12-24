@@ -1,0 +1,46 @@
+#!/bin/sh
+# ga-bootloader-guard — is a bootloader write unverified in THIS boot? (Odoo #1277, ADR-0047)
+#
+#   ga-bootloader-guard active   exit 0 + one reason line when a reboot must be refused, else exit 1
+#   ga-bootloader-guard state    prints none | active | stale
+#   ga-bootloader-guard age      seconds since the marker was set (empty when none)
+#
+# The marker /mnt/data/ga-bootloader-unverified is set by the RAUC hook (haos patch 0114,
+# install_spl) before it writes the bootloader, removed after a verified write, and KEPT when
+# the write could not be verified (hook exit 14). It names the boot id of the boot that set it:
+#   active  the marker belongs to the RUNNING boot: the bootloader on the disk may be damaged and
+#           nothing proves it boots, so our own reboot paths (ga-wifi-watchdog, ga-mesh-watchdog)
+#           refuse and say why, and ga-rauc-install does not start another write round at once.
+#   stale   the marker is from an earlier boot (a power cut in the middle of the write, then the
+#           device booted again): the bootloader as written has just been READ by the boot ROM
+#           and U-Boot, so it boots; nothing is refused. The next OTA compares and repairs.
+# An unreadable boot id counts as active (a marker nobody can prove stale is not stale).
+#
+# RULE: every component of ours that reboots the device (a watchdog, a recovery job, an update step, a
+# fleet action; later ones such as ga-recover or #1282 included) asks `ga-bootloader-guard active` first
+# and does not reboot on exit 0. tests/gates/reboot_paths lists every reboot call in the rootfs overlay and
+# fails on one that neither asks the guard nor is on its short list with a reason.
+# There is no automatic upper bound for the hold (owner decision 2026-12-23).
+# No environment variable changes the paths below; the gates run a copy with the literals replaced.
+M=/mnt/data/ga-bootloader-unverified
+B=/proc/sys/kernel/random/boot_id
+
+state() {
+    [ -e "$M" ] || { echo none; return; }
+    _mb="$(sed -n 's/^boot_id=//p' "$M" 2>/dev/null | head -n 1)"
+    _cb="$(cat "$B" 2>/dev/null)"
+    if [ -n "$_mb" ] && [ -n "$_cb" ] && [ "$_mb" != "$_cb" ]; then echo stale; else echo active; fi
+}
+since() { sed -n 's/^since=//p' "$M" 2>/dev/null | head -n 1; }
+
+case "${1:-}" in
+    state) state ;;
+    age)
+        _s="$(since)"
+        case "$_s" in "" | *[!0-9]*) ;; *) echo $(( $(date +%s) - _s )) ;; esac ;;
+    active)
+        [ "$(state)" = active ] || exit 1
+        echo "a bootloader write is not verified in this boot (marker $M, since $(since)): the bootloader on the disk may be damaged, so this device is not rebooted by our own watchdogs until an install verifies it"
+        exit 0 ;;
+    *) echo "usage: ga-bootloader-guard active|state|age" >&2; exit 2 ;;
+esac

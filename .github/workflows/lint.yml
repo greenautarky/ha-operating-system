@@ -1476,7 +1476,7 @@ jobs:
       # written (cmdline ga.vccio5 cross-checked against PMUGRF 0x140 bit 5; mismatch or
       # unreadable -> exit 11, RAUC shows the reason). Drives the LIVE patched hook
       # (apply-haos-patches.sh --cat): every case, CRLF/no-newline/read-only/foreign
-      # board, and 13 mutations of the hook.
+      # board, and 30 mutations of the hook (run 4 at a time, fail-fast).
       - name: RAUC install-check pins the running vccio5 mode (Odoo #1981)
         run: bash tests/gates/vccio5_rauc_hook/selftest.sh
 
@@ -1541,6 +1541,64 @@ jobs:
       # untouched, an accepted install writes the slot AND the pinned key (Odoo #1981).
       - name: vccio5 install-check hook through a real RAUC (Odoo #1981)
         run: ./tests/gates/vccio5_rauc_hook/rauc_e2e.sh
+      # install_spl() behind a REAL `rauc service` (Odoo #1277): the bundle's spl image has an
+      # `install` hook; a differing disk is written and verified, the same bundle again writes
+      # NOTHING, an unwritable disk makes RAUC's install fail with the hook's exit 14 and reason.
+      - name: bootloader slot hook through a real RAUC (Odoo #1277)
+        run: |
+          set -euo pipefail
+          command -v sfdisk >/dev/null && command -v jq >/dev/null && command -v chattr >/dev/null \
+            || timeout 300 sudo apt-get install -y -qq util-linux jq e2fsprogs
+          ./tests/gates/rauc_hook_spl/rauc_e2e.sh
+
+      # Odoo #1277 / ADR-0047: the hook's install_spl() wrote the one and only bootloader on EVERY
+      # OS OTA. It now writes only when the disk differs from spl.img, then reads back and verifies
+      # (3 attempts, exit 14). Drives the LIVE patched hook on file-backed GPT / MBR / hybrid disks
+      # under dash+GNU tools AND busybox ash+applets (the image's), and on real loop devices (kernel
+      # write counters, a too-short device). Writes are WATCHED (dd shim, mtime,
+      # sector counter), not inferred from the result. 30 mutations of the hook must go red.
+      # busybox, gdisk (hybrid fixture) and the loop section are REQUIRED here, never skipped.
+      - name: RAUC hook writes the bootloader only when it differs (Odoo #1277, ADR-0047)
+        env:
+          GA_GATE_REQUIRE_BUSYBOX: "1"
+          GA_GATE_REQUIRE_LOOP: "1"
+        run: |
+          set -euo pipefail
+          command -v busybox >/dev/null && command -v sgdisk >/dev/null && command -v jq >/dev/null \
+            || timeout 300 sudo apt-get install -y -qq busybox-static gdisk jq
+          ./tests/gates/rauc_hook_spl/selftest.sh
+
+      # The static half of "an unchanged bootloader is byte-identical between builds" (Odoo #1277):
+      # U-Boot's SOURCE_DATE_EPOCH is a literal constant in buildroot-external/uboot-reproducible.mk,
+      # evaluated with make; a missing include/pin, a non-number and a value taken from date/git go
+      # red. The byte comparison of two real builds needs a toolchain and runs on the builder:
+      # scripts/check-uboot-reproducible.sh (docs/RAUC-SLOTS.md, "The bootloader slot").
+      - name: U-Boot SOURCE_DATE_EPOCH is pinned (Odoo #1277, static half)
+        run: ./tests/gates/uboot_reproducible/selftest.sh
+
+      # The pin must reach the bytes that SHIP (Odoo #1277, review F2): a bake reuses its output tree and
+      # Buildroot does not track UBOOT_MAKE_OPTS. The bake compares the sha256 of u-boot-rockchip.bin with a
+      # per-board constant in the repo (stale tree vs. changed bootloader are told apart), and dircleans
+      # U-Boot when its pin, patches, fragments, blobs or the pin makefile changed. A stale tree is a
+      # must-fail fixture; the constants and the wiring in ga_build.sh are checked live.
+      - name: bootloader hash check and U-Boot stamp (Odoo #1277)
+        run: ./tests/gates/uboot_outcome/selftest.sh
+
+      # What reads the "bootloader write not verified" marker the RAUC hook keeps after exit 14: the
+      # guard (this boot / an earlier boot / unreadable boot id) and the reboot paths that ask it.
+      - name: bootloader reboot guard (Odoo #1277)
+        run: ./tests/gates/bootloader_guard/selftest.sh
+
+      # The FINISHED bundle and disk image carry the pinned bootloader (Odoo #1277): manifest [image.spl] sha256,
+      # spl.img in the bundle and bytes [32 KiB, 16 MiB) of the image against one sha256 per board; a missing
+      # bundle, image or constant is a failure. Fixtures: good, wrong constant, flipped image bytes, missing inputs.
+      - name: shipped bootloader check (bundle + image, Odoo #1277)
+        run: ./tests/gates/bootloader_shipped/selftest.sh
+
+      # Every reboot call in the rootfs overlay asks ga-bootloader-guard or is on a short list with a reason, so a
+      # later component that reboots the device cannot forget the rule (Odoo #1277).
+      - name: reboot paths ask the guard (Odoo #1277)
+        run: ./tests/gates/reboot_paths/selftest.sh
 
       # RAUC-SIG-01's REAL code (extracted from the live runner) against bundles signed by a
       # throwaway CA with the real rauc installed above (Odoo #1632): right CA passes, another CA,

@@ -162,7 +162,7 @@ template `manifest.raucm.gtpl` (`buildroot-external/ota/` on the 1.5 line, `haos
 `[image.boot]` whenever `BOOT_SPL=true`, which the iHost `meta` sets): the
 bundle has four images, `boot` (boot.vfat) and `spl` (spl.img) both with an
 `install` hook. `rauc install` would therefore rewrite the SPL region of the
-boot disk (raw `dd`) and `cp -rf` over the SHARED boot partition
+boot disk (raw `dd`; since #1277 only when the bytes differ, see "The bootloader slot") and `cp -rf` over the SHARED boot partition
 (`rauc-hook install_boot`). On a healthy device a power loss there can brick
 BOTH slots. (Checked against the July bundle and the template; the rc12/rc13
 bundles on the builder were not unpacked.)
@@ -265,6 +265,145 @@ slot then reads 1.6 and `mark-active other && reboot` boots it; (3) power loss
 during the write: the booted slot boots again and the half-written slot is not
 selected; (4) a second request is `skipped: same line`; (5) rootfs mount of the
 other slot for the release read works on the iHost (erofs, read-only).
+
+## The bootloader slot: written only when it differs (Odoo #1277, ADR-0047)
+
+There is one bootloader per disk (`spl.0`, no A/B) and a RAUC rollback does not
+restore it. The bundle carries it as `spl.img` with an `install` hook, so the hook
+(`ota/rauc-hook`, `install_spl()`, GA patch `0114`) decides what happens to it:
+
+| state of the disk against `spl.img`      | what the hook does                                    | exit |
+|------------------------------------------|-------------------------------------------------------|------|
+| every range equal                        | nothing is written, one log line says so; a marker left by an earlier write is removed | 0 |
+| a range differs (or the disk is short)   | marker set, writes as before, `sync` + `drop_caches`, reads back from the media, verifies; marker removed | 0 |
+| cannot be compared (no uncached read)    | marker set, writes once, `UNVERIFIED` on stderr, the marker stays | 0 |
+| write error, or read-back differs        | the write is repeated, 3 attempts in all              |      |
+| still wrong after 3 attempts             | loud last stderr line ("NOT verified ... do NOT reboot"), the marker stays | 14 |
+
+**Ranges and reads.** The ranges are the ones the hook always wrote: GPT (the iHost;
+the DSGW-210's hybrid layout is read as `gpt` by `sfdisk`) bytes 32768 up to the end of
+`spl.img` (16 MiB, so sectors 64 to 32767); MBR the 440 bytes of boot code and bytes 512
+to the end. They are compared with `dd iflag=direct` (else after `drop_caches`) into
+`cmp -n`, never from the page cache and never through `/tmp` (15 MB on a device). Every
+read uses 32 KiB blocks over the range rounded out to whole blocks, so the buffer is
+page-aligned also in busybox `dd` (which silently drops O_DIRECT on EINVAL and uses an
+unaligned buffer for blocks below the page size), and an image size that is no multiple
+of 32768 never causes an unaligned read. The O_DIRECT probe opens the disk with the write
+block size and writes nothing (`count=0`).
+
+**Exit 14, the marker and the reboot guard.** Exit 14 aborts the install in RAUC;
+`ga-rauc-install` reboots only after a successful `rauc install`. Before the first
+write the hook puts `/mnt/data/ga-bootloader-unverified` on the data partition (boot id,
+time); a verified write, or a read that finds the disk equal, removes it; exit 14 and an
+unverifiable write keep it. `ga-bootloader-guard` reads it:
+
+* the marker names the RUNNING boot: `active`. `ga-wifi-watchdog` and `ga-mesh-watchdog`
+  refuse their reboot stage and say why (verdict `bootloader_unverified`).
+  `ga-rauc-install` starts no new install for 6 h (status: "bootloader write not
+  verified ... no new install before 21600s") and does not follow a failed install with a
+  delta -> full second round. **Bound:** one write round (the hook's 3 attempts) per
+  request, and one per 6 h while the marker belongs to the running boot.
+* the marker names an EARLIER boot (a power cut in the middle of the write, the device
+  booted again): `stale`. The bootloader as written has just been read by the boot ROM and
+  U-Boot, so it boots; nothing is held, and the next OTA compares, repairs and removes the
+  marker.
+* the marker cannot be written (read-only or missing data partition): said loudly in the
+  install log, the update goes on, and the guard is not armed for that write.
+
+**Scope of the guard.** Reboots that do not ask `ga-bootloader-guard` are not held; every reboot call of ours in the rootfs overlay must ask it or be on the short, reasoned list of `scripts/check-reboot-paths.sh` (gate `tests/gates/reboot_paths`), and a later component that reboots the device must ask it too. The marker is advice to our own scripts, not a lock. The hold has no automatic upper bound (owner decision 2026-12-23): a held device keeps running and keeps controlling locally, and it is released by a verified write or by a restart from outside. The guard and the lockout exist only once this system runs: the first update onto it is still carried out by the installer and watchdogs of the system that is running then.
+
+**What today's write does to the rest of the disk.** GPT: the header (LBA 1), the
+entries (LBA 2-33) and the backup table are outside the range, so they are not
+touched. MBR: the disk signature and the partition table (bytes 440-511) are outside
+the range. Inside the range there is the bootloader and zero fill. The iHost
+bootloader keeps no environment on the disk (`CONFIG_ENV_IS_NOWHERE`; RAUC's
+BOOT_ORDER lives in the `hassos-bootstate` partition). The DSGW-210 U-Boot is built
+with `CONFIG_ENV_IS_IN_MMC` (rock64 defaults: offset `0x3F8000`, size `0x8000`, inside the
+range; device index 1, not the eMMC at index 0 - read from the built `.config`, not yet
+checked on a device; the built config sets both `CONFIG_ENV_IS_NOWHERE` and `CONFIG_ENV_IS_IN_MMC`, and
+which location U-Boot uses is not established here); no script or hook in this tree calls `saveenv`, so that area is
+zero fill in `spl.img`. If a device ever did save an environment there, the comparison
+reports a difference and the area is rewritten with zeros exactly as before; the skip
+never preserves it.
+
+**Why the bytes are stable.** U-Boot embeds its build time (the version banner
+two or three times, the FIT timestamp in `u-boot.itb`, and on the DSGW-210 the FIT hash
+over the U-Boot that carries the banner). `buildroot-external/uboot-reproducible.mk`
+pins `SOURCE_DATE_EPOCH` for U-Boot's own build to a constant; nothing else in the image
+gets a new timestamp. Measured between two released builds with different build times:
+
+| board    | differing bytes | where                                                              |
+|----------|-----------------|--------------------------------------------------------------------|
+| iHost    | 24              | banner `0xe34e`, `0x197b4`, `0x846927` (18 B each, month and day kept); FIT timestamp `0x80004d` (3 B) |
+| DSGW-210 | 56              | banner `0x24a89`, `0x897c49` (22 B); FIT timestamp `0x80004c` (4 B); FIT hash of U-Boot `0x8001a4` (32 B) |
+
+The DSGW-210 has a fourth source that the table above does not show: TF-A's BL31 is linked into
+`u-boot.itb`, prints `Built : HH:MM:SS, Mon DD YYYY` from `__TIME__`/`__DATE__`, and a FIT hash covers it
+(`0x800310`, 32 B; the string at `0x8c797a`). It carries the time TF-A was last REBUILT in the build
+tree (the released DSGW-210 bytes carry 2026-11-03, U-Boot's banner 2026-12-22), so a fresh bake changes
+those bytes although U-Boot did not. `uboot-reproducible.mk` pins it too (`BUILD_MESSAGE_TIMESTAMP`,
+computed from the same epoch, not from the clock).
+
+Measured on two clean U-Boot builds of the same tree, built 3 to 5 minutes apart: without
+the pin 14 bytes differ (iHost) and 38 bytes (DSGW-210: banner at `0x1ca9b`, `0x88fc5b`,
+the 32-byte FIT hash at `0x7f81a4`); with the pin 0 bytes differ on both boards, also when TF-A is rebuilt between the builds (DSGW-210:
+two builds with `arm-trusted-firmware-dirclean` in between, 75 s apart: identical).
+A change of any real input (U-Boot version, patch, config fragment, rkbin or ATF blob,
+toolchain) changes the bytes and so the next OTA writes: the hook compares bytes, not
+versions. The constant is never changed per release; changing it rewrites every device once.
+
+**The pin must reach the bytes that ship.** A bake reuses its output tree and Buildroot does
+not track `UBOOT_MAKE_OPTS`, so a changed pin, patch, fragment or blob would leave the old
+U-Boot in the image with every static check green (measured: a changed pin and `make uboot`
+rebuilt nothing). Two mechanisms close that:
+
+* `scripts/lib/pkg-inputs.sh` (`ga_pkg_inputs_uboot_*`, called by `ga_build.sh` in the update,
+  partial and kernel modes): U-Boot is dircleaned when the fingerprint of its pin, patches,
+  config fragments, blob versions and the pin makefile differs from the one recorded after
+  the last good build.
+* `scripts/check-bootloader-hash.sh`, run by `ga_build.sh` right after the Buildroot build and
+  before any image: the sha256 of `images/u-boot-rockchip.bin` must equal the constant in the
+  repo (`<board dir>/uboot-rockchip.sha256`). Different: the bake stops with one sentence, either
+  "STALE U-Boot tree" (the epoch it was built with is not the pin: dirclean) or "the bootloader
+  changed" (review it, update the constant in a reviewed commit). A bootloader change cannot
+  ship unnoticed, and each such change is a write on every device.
+
+**The finished artifacts.** `scripts/check-bootloader-shipped.sh` runs in every bake after the bundle and the image
+are named: the bundle manifest's `[image.spl]` sha256, `spl.img` inside the bundle and bytes [32 KiB, 16 MiB) of the
+disk image must equal one pinned sha256 of `spl.img` per board (`<board dir>/spl-img.sha256`); a missing bundle, image
+or constant fails the bake. It sees what the checks on `u-boot-rockchip.bin` cannot: the bundle and the image as shipped.
+
+**The first OTA after this change.** iHost: the build reproduces the bootloader of the released
+1.6.x bundles byte for byte (`buildroot-ihost/external.mk` pins the banner epoch 1794511883
+and, with `buildroot-external/uboot-fit-epoch/mkimage`, the FIT timestamp 1794511887: the released
+build stamped the FIT by wall clock 4 s after the banner, which no single epoch gives). Measured on
+the builder, U-Boot built from this tree: `u-boot-rockchip.bin` sha256 `6ccba8df7c29b5bd...`, and
+the `spl.img` made from it (16 MiB, the binary at 32 KiB) sha256 `ad3e1c621590aae9...` = the
+`spl.img` of the released bundles; a device that carries that bootloader gets no write at all.
+Devices on an older iHost bootloader write once. DSGW-210: its own fixed value; a device on a
+released or dev bootloader writes once (the FIT timestamp of that build was the wall clock, a few
+seconds off the banner). That write is expected, not a fault; the equality is not faked.
+
+**Checks.** `tests/gates/bootloader_shipped` (the finished bundle and image), `tests/gates/reboot_paths` (every reboot call asks the guard), `tests/gates/rauc_hook_spl` (CI: file-backed GPT, MBR and hybrid disks, busybox
+and GNU tools, loop devices; every case watches the writes, not the result; the order write,
+sync, drop_caches, direct read-back is read from one log; 30 mutations of the hook, run in
+parallel, fail-fast), its real-RAUC `rauc_e2e.sh`, `tests/gates/bootloader_guard` and the OTAR-D16..D18
+and MWD-90..93 cases (the guard), `tests/gates/uboot_reproducible` (static: the pin is a
+literal constant) and `tests/gates/uboot_outcome` (the hash check and the U-Boot stamp, with
+a stale tree as a must-fail fixture). The byte comparison of two real builds needs a toolchain
+and runs on the build host: `scripts/check-uboot-reproducible.sh <ihost|dsgw210> <own work dir>`
+(`--control` switches the pin off and must make it fail). The production hook has no test
+seams: the gate runs a copy that differs in two literals (the marker path and the
+`drop_caches` statement), asserted to occur in the live hook, and puts the disk in through
+`findfs` / `lsblk` functions.
+
+**Only a device can show:** that `iflag=direct` and the 32 KiB reads work on the real eMMC and
+SD card with busybox `dd` (a loop device accepts unaligned buffers, so the test checks the
+flags and block size on the command line, not the open flags); that `conv=fsync` and the
+`sync` reach the media; that the read-back comes from the media (compare with a read after
+`drop_caches`); the real write time; a power cut during the write and the boot afterwards
+(including the stale marker); that the marker survives on the real data partition. Bench list:
+PR description.
 
 ## Where it is proven
 
