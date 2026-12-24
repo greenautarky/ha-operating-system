@@ -19,7 +19,7 @@ ExecStart=/usr/libexec/ga-firewall-gate
 # No ExecStop, on purpose. The unit is ordered After=docker.service, so at shutdown it is
 # stopped BEFORE docker: a table-deleting ExecStop removed the firewall while the containers
 # still ran. The table lives in the kernel and vanishes with it at power-off; nothing needs to
-# remove it earlier. A restart re-runs the gate, which flushes and reloads the table itself;
+# remove it earlier. A restart re-runs the gate, which replaces the table in one transaction;
 # the explicit off switch is the /mnt/boot/ga-firewall-off marker, which the gate honours by
 # flushing the table at its next run.
 
