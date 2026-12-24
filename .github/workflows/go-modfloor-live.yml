@@ -1,0 +1,84 @@
+name: Go module floor hook on the real packages
+
+# Runs scripts/go-modbump.sh (strict) on the real sources of every Go package
+# buildroot-external/go-modfloor.mk hooks, at the versions the image builds, with the
+# image's Go version - before a bake does. Bake 51530467491 (BOSv1.6.3-rc2, 2026-12-24)
+# stopped 35 minutes in because go-modfloor.sum lacked one go.mod hash docker-cli 29.10.2
+# needs; every pre-check was green. See scripts/check-go-modfloor-live.sh.
+#
+# WITH a `paths:` filter, unlike lint.yml: this job downloads seven source trees and
+# their module graphs (several minutes), so it runs only when one of its inputs changes.
+# It is therefore NOT a required status check, and it must never become one: a required
+# check behind a path filter never reports on a PR that does not touch it and blocks that
+# PR for ever (lint.yml, header). No companion job reports a green nobody produced.
+# A PR that changes an input gets this check; merge only on `gh pr checks`.
+# tests/gates/go_modfloor_live/selftest.sh (lint.yml) holds this filter to the inputs:
+# every hooked package's .mk/.hash files in this repo, the floors, the hook, the submodule.
+on:
+  pull_request:
+    branches: [master, 'release/**', 'feat/**']
+    paths:
+      - .github/workflows/go-modfloor-live.yml
+      - scripts/check-go-modfloor-live.sh
+      - scripts/go-modbump.sh
+      - scripts/lib/go-toolchain.sh
+      - scripts/lib/tree-paths.sh
+      - buildroot-external/go-modfloor*
+      - buildroot-external/go-floor.mk
+      - buildroot-external/container-floor.mk
+      - buildroot-external/runc-floor.mk
+      - buildroot-external/runc-floor/**
+      - buildroot-external/package/netbird/**
+      - buildroot-external/package/telegraf/**
+      - buildroot-external/patches/containerd/**
+      - buildroot-external/patches/docker-cli/**
+      - buildroot-external/patches/docker-engine/**
+      - buildroot-external/patches/go-bin/**
+      - buildroot-external/patches/go-src/**
+      - buildroot-ihost/local.mk
+      - buildroot-ihost/configs/ga_ihost_full_defconfig
+      - buildroot-ihost/patches-haos/docker-engine/**
+      - haos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  modfloor-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the HAOS submodule and its buildroot (the versions the image builds)
+        run: |
+          set -eu
+          git submodule update --init --depth 1 haos
+          git -C haos submodule update --init --depth 1 buildroot
+
+      - name: Buildroot host tools
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bc cpio rsync unzip file wget >/dev/null
+
+      - name: Run the live hook in strict mode on every hooked package
+        run: |
+          set -o pipefail
+          export BR2_DL_DIR="$RUNNER_TEMP/dl"
+          rc=0
+          scripts/check-go-modfloor-live.sh "$RUNNER_TEMP/modfloor" || rc=$?
+          [ -f "$RUNNER_TEMP/modfloor/summary.md" ] && cat "$RUNNER_TEMP/modfloor/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Keep the per-package logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-modfloor-live-logs
+          path: |
+            ${{ runner.temp }}/modfloor/*.log
+            ${{ runner.temp }}/modfloor/summary.md
+          if-no-files-found: warn
+          retention-days: 14
