@@ -12,6 +12,14 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): the os-agent download is checked against a hash; the Go module floor hook is tested on the real packages before a bake
+
+- **os-agent hash (changes what a bake accepts):** HAOS's os-agent package ships no hash file, so buildroot took `os-agent-1.14.0-go2.tar.gz` without checking it. `buildroot-external/patches/os-agent/os-agent.hash` now pins the tarball and `LICENSE`. A bake whose download differs stops at the download. The hash comes from two independent downloads that agree (the bake cache's copy of 2026-11-02 and a fresh CI download of 2026-12-24). When the HAOS submodule moves os-agent, this file must move with it.
+- **Why the check:** a bake stopped 35 minutes in, in docker-cli's module floor hook, because `go-modfloor.sum` lacked one go.mod hash the floor set needs. Every pre-check was green: nothing ran `scripts/go-modbump.sh` on the real package sources.
+- **What:** `scripts/check-go-modfloor-live.sh` runs buildroot's own `make <pkg>-patch` for every package `go-modfloor.mk` hooks (seven: containerd, docker-cli, docker-engine, netbird, os-agent, runc, telegraf). That covers the effective versions (container and runc floors included), the hash check of each download, the patches and the hook in strict mode, with the Go version the image builds with. It fails on an unreadable version, fewer than seven packages, a hook that did not run or failed, a download without a hash check (only netbird, a git commit pin, is exempt) or the wrong Go. `.github/workflows/go-modfloor-live.yml` runs it on pull requests that change an input (about 6 minutes); it is deliberately not a required check. `tests/gates/go_modfloor_live` (lint) keeps the package list and the path filter honest on every change.
+- **Differences from a bake (documented in the script):** the pre-built Go of the same version instead of the source bootstrap, no cross toolchain (nothing in this step compiles), ccache off, iHost configuration only (the DSGW-210 uses the same floor and package files).
+- **Proof:** red with one `go-modfloor.sum` line removed (only docker-cli, naming `golang.org/x/crypto@v0.60.0/go.mod`); green on all seven packages with Go 1.27.3.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): /tmp is watched, cleaned up and larger; containers no longer depend on it (Odoo #2112)
 
 - **Why:** on a field device (2026-12-11) one forgotten 15 MB file filled `/tmp`. runc's helper writes there, so every container health check failed and the Supervisor restarted Zigbee2MQTT every 5 minutes. `ga_disk_guard` only looked at `/mnt/data`. A bench test the same day showed it is worse: with `/tmp` full no container can be created at all.

@@ -13,6 +13,8 @@
 #        hooked package (read from go-modfloor.mk, not listed here)
 #   ML-6 the same check over a filter without telegraf's package dir -> red, names it
 #   ML-7 the workflow runs the live script and is pull_request-only with a filter
+#   ML-8 the filter fires on a haos submodule bump (exact gitlink path), container-floor.mk,
+#        runc-floor.mk and runc-floor/: dropping or widening each entry is red and named
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -79,6 +81,19 @@ miss="$(check_filter "$wf")"
 sed '/buildroot-external\/package\/telegraf\/\*\*/d' "$wf" > "$tmp/wf.yml"
 miss="$(check_filter "$tmp/wf.yml")"
 grep -q '^buildroot-external/package/telegraf/telegraf.hash$' <<<"$miss" && ok "ML-6 a filter without telegraf's dir is red and names telegraf.hash" || nok "ML-6 not red: '$miss'"
+
+# ML-8: each floor input on its own - drop its filter line, the check must name what it then misses.
+#  `haos` must be the exact path: a submodule bump changes the gitlink `haos`, which `haos/**` does not match.
+filt_case() { # label sed-expr expected-uncovered-path
+  sed -E "$2" "$wf" > "$tmp/wf.yml"
+  local m; m="$(check_filter "$tmp/wf.yml")"
+  grep -qx -- "$3" <<<"$m" && ok "$1" || nok "$1: '$3' not reported (got '$m')"
+}
+filt_case "ML-8a no 'haos' entry -> a submodule bump would not run it" '/^      - haos$/d' haos
+filt_case "ML-8b 'haos/**' instead of 'haos' -> the gitlink is not matched" 's#^      - haos$#      - haos/**#' haos
+filt_case "ML-8c no container-floor.mk entry" '\#^      - buildroot-external/container-floor\.mk$#d' buildroot-external/container-floor.mk
+filt_case "ML-8d no runc-floor.mk entry" '\#^      - buildroot-external/runc-floor\.mk$#d' buildroot-external/runc-floor.mk
+filt_case "ML-8e no runc-floor/** entry (runc patches + hash)" '\#^      - buildroot-external/runc-floor/\*\*$#d' buildroot-external/runc-floor/runc.hash
 
 if grep -q 'scripts/check-go-modfloor-live.sh "\$RUNNER_TEMP/modfloor"' "$wf" && ! grep -qE '^  push:' "$wf" \
    && [ "$(filter_paths "$wf" | wc -l)" -gt 5 ]; then ok "ML-7 the workflow runs the live script, pull_request with a path filter, no push trigger"
