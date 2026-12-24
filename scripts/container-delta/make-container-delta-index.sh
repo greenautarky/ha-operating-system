@@ -255,7 +255,7 @@ reg_config_blob() {
 }
 
 TCARGS=(); : > "$WORK/tops.jsonl"; ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"; STATUS="$WORK/status.jsonl"; : > "$STATUS"
-mkdir -p "$WORK/stage" "$WORK/tmp"
+mkdir -p "$WORK/stage" "$WORK/scratch"
 for spec in "${IMAGES[@]}"; do
   IFS='|' read -r NAME IMAGE FROM TO extra <<<"$spec"
   [ -n "$NAME" ] && [ -n "$IMAGE" ] && [ -n "$FROM" ] && [ -n "$TO" ] && [ -z "${extra:-}" ] || die "--image wants 'name|image|from-ref|to-ref', got '$spec'"
@@ -278,7 +278,7 @@ for spec in "${IMAGES[@]}"; do
     rm -f "$WORK/stage/$RCF"; echo "$NAME: no layer changed between $FROM and $TO"; jq -nc --arg n "$NAME" '{name: $n, status: "unchanged"}' >> "$STATUS"; continue
   fi
   F="$NAME-$FROM-$TO.ocidelta"
-  "$TOOL" "$WORK/$NAME.from.oci" "$WORK/$NAME.to.oci" "$WORK/stage/$F" "$WORK/tmp" >"$WORK/$NAME.create.log" 2>&1 || { tail -5 "$WORK/$NAME.create.log" >&2; die "$NAME: ga-oci-delta-create failed"; }
+  "$TOOL" "$WORK/$NAME.from.oci" "$WORK/$NAME.to.oci" "$WORK/stage/$F" "$WORK/scratch" >"$WORK/$NAME.create.log" 2>&1 || { tail -5 "$WORK/$NAME.create.log" >&2; die "$NAME: ga-oci-delta-create failed"; }
   [ -s "$WORK/stage/$F" ] || die "$NAME: ga-oci-delta-create produced no file"
   DELTA="$(stat -c %s "$WORK/stage/$F")"
   if [ $((DELTA * 10)) -ge $((REPL * 9)) ]; then
