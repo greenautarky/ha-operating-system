@@ -83,6 +83,28 @@ m5="$W/mut-nodedupe.sh"; sed '/^FL=(); for mod in "\${ORDER\[@\]}"; do FL+=/d' "
 if cmp -s "$m5" "$HOOK"; then _fail "MH-5X: dedupe mutant did not apply - update it"; else
   _run5 "$m5"; if _ok5; then _fail "MH-5X: hook without the dedupe still passes MH-5 - not guarded"; else _pass "MH-5X: hook without the dedupe fails MH-5 (rc=$RC)"; fi; fi
 
+# MH-6: the proxy cannot be reached while the hook asks for a module's version. That is not
+# "the package does not use it": the floor would be skipped and the hook green (seen with
+# NetBird's go-jose on 2026-12-24: one failed lookup, "not in the module graph - skipped").
+# MH-7: a module the package really does not use is still skipped.
+export GA_GO_MODBUMP_RETRY_S=0
+_run6() {  # HOOK PROXYDIR FLOORS -> RC OUT
+  local t; t="$(mktemp -d -p "$W")"; cp -a "$FX/pkg" "$t/pkg"
+  OUT="$(env -i PATH="$PATH" HOME="$t" GOPATH="$t/gopath" GOMODCACHE="$t/mod" GOCACHE="$t/cache" GA_GO_MODBUMP_RETRY_S=0 \
+      GOPROXY="file://$2" GOFLAGS=-mod=vendor GO111MODULE=on GOSUMDB=' ' GOTOOLCHAIN=local \
+      "$1" "$GO" "$t/pkg" "$3" "$FX/sums-complete.sum" 2>&1)"; RC=$?
+  chmod -R u+w "$t" 2>/dev/null
+}
+_ok6() { [ "$RC" -ne 0 ] && grep -q 'FATAL: cannot read the version of example.test/a' <<<"$OUT"; }
+_run6 "$HOOK" "$W/no-such-proxy" "$FX/floors.mk"
+_ok6 && _pass "MH-6: module proxy unreachable -> hook fails and names example.test/a, never 'skipped'" || _fail "MH-6: rc=$RC :: $OUT"
+cat "$FX/floors.mk" > "$W/floors-unused.mk"; printf 'GA_GO_MODFLOOR += example.test/unused@v1.0.0\n' >> "$W/floors-unused.mk"
+_run6 "$HOOK" "$FX/proxy" "$W/floors-unused.mk"
+[ "$RC" -eq 0 ] && grep -q 'example.test/unused not in the module graph' <<<"$OUT" && _pass "MH-7: a module the package does not use is skipped, hook green" || _fail "MH-7: rc=$RC :: $OUT"
+m6="$W/mut-listerr.sh"; sed 's/^  return 1$/  return 0/' "$HOOK" > "$m6"; chmod +x "$m6"
+if cmp -s "$m6" "$HOOK"; then _fail "MH-6X: mutant did not apply - update it"; else
+  _run6 "$m6" "$W/no-such-proxy" "$FX/floors.mk"; if [ "$RC" -ne 0 ]; then _fail "MH-6X: hook that reads a failed lookup as 'not used' still fails MH-6's case (rc=$RC) - not guarded"; else _pass "MH-6X: a hook that reads a failed lookup as 'not used' is green with no floor applied - MH-6 is what catches it"; fi; fi
+
 # --- mutants of the LIVE hook ---------------------------------------------------
 _mut() {  # $1 label, $2 sed expr, $3 judgment (_ok1|_ok2) the mutant must FAIL, $4 sums file
   local m="$W/mut-hook.sh"; sed "$2" "$HOOK" > "$m"; chmod +x "$m"

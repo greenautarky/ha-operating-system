@@ -70,7 +70,20 @@ while IFS= read -r line; do
   grep -qxF "$key" <(awk '{print $1" "$2}' "$SUMFILE") || printf '%s\n' "$line" >> "$SUMFILE"
 done < "$SUMS"
 
-cur() { "$GO" list -m -f '{{.Version}}' "$1" 2>/dev/null || true; }
+# Version of a module in the package's graph; empty = the package does not use it. Only go's
+# own "not a known dependency" means that. Any other error (proxy unreachable, a cut
+# download) is retried and then FATAL: read as "not used", it would skip the floor.
+LISTERR="$(mktemp)"; trap 'rm -f "$KNOWN" "$LISTERR"' EXIT
+cur() {
+  local out i
+  for i in 1 2 3; do
+    if out="$("$GO" list -m -f '{{.Version}}' "$1" 2>"$LISTERR")"; then printf '%s\n' "$out"; return 0; fi
+    if grep -qF "module $1: not a known dependency" "$LISTERR"; then return 0; fi
+    (( i == 3 )) || sleep "${GA_GO_MODBUMP_RETRY_S:-5}"
+  done
+  echo "go-modbump: FATAL: cannot read the version of $1 (3 attempts): $(tail -n 1 "$LISTERR")" >&2
+  return 1
+}
 lt()  { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sort -V | head -n1)" == "${1#v}" ]]; }
 
 # 2. which floored modules are below their floor?
