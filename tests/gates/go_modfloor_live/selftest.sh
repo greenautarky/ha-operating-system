@@ -114,6 +114,13 @@ cp "$gate" "$R/scripts/"; cp "$repo/scripts/lib/tree-paths.sh" "$repo/scripts/li
 cp "$floors" "$repo/buildroot-external/go-modfloor-netbird.mk" "$repo/buildroot-external/go-floor.mk" "$R/buildroot-external/"
 touch "$R/haos/buildroot/Makefile"; echo "GO_VERSION = 1.27.3" > "$R/haos/buildroot/package/go/go.mk"
 cp "$here/fake-make" "$tmp/bin/make"; chmod +x "$tmp/bin/make"
+# The Go version a good run must report: derived from THIS fixture tree (its go.mk and the
+# live go-floor.mk) with the live resolver, so a floor bump never breaks the fixture.
+# shellcheck source=../../../scripts/lib/go-toolchain.sh
+GOOD="$(. "$repo/scripts/lib/go-toolchain.sh"; ga_go_expected_version "$R/haos/buildroot" "$R/buildroot-external")" \
+  || { echo "FAIL: cannot resolve the fixture tree's Go version"; exit 1; }
+BADGO="go${GOOD}0"   # a different version string (the compare is on the whole string)
+export FAKE_GOVER="go$GOOD"
 mg_n=0
 mg() { # label want(pass|fail) message-substring [script] [VAR=value ...]
   local label="$1" want="$2" msg="$3" script="$4" o r; shift 4; mg_n=$((mg_n+1))
@@ -127,7 +134,7 @@ mg "MG-0  a good run passes, 7 inspected" pass "OK, 7 package(s) inspected" "$S"
 mg "MG-1  no hash-check OK line -> red" fail "docker-cli 1.0: tarball not checked against a .hash file" "$S" FAKE_NOHASH=docker-cli
 mg "MG-1b another file's OK line does not count" fail "docker-cli 1.0: tarball not checked" "$S" FAKE_NOHASH=docker-cli FAKE_OTHERHASH=docker-cli
 mg "MG-1c netbird without a hash line passes (written exemption)" pass "netbird: no hash file, accepted" "$S" FAKE_NOHASH=netbird
-mg "MG-2  host-go of another version -> red" fail "host-go is 'go1.27.2', the image builds with go1.27.3" "$S" FAKE_GOVER=go1.27.2
+mg "MG-2  host-go of another version -> red" fail "host-go is '$BADGO', the image builds with go$GOOD" "$S" FAKE_GOVER="$BADGO"
 mg "MG-2b host-go never installed -> red" fail "host-go was never installed" "$S" FAKE_NOGO=1
 mg "MG-3  no patched build dir -> red" fail "runc 1.0: no patched build dir runc-1.0" "$S" FAKE_NOSTAMP=runc
 mg "MG-4  the hook did not run -> red" fail "telegraf 1.0: the hook did not run" "$S" FAKE_NOHOOK=telegraf

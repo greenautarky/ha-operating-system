@@ -38,6 +38,7 @@ on:
       - buildroot-external/patches/go-bin/**
       - buildroot-external/patches/go-src/**
       - buildroot-external/patches/os-agent/**
+      - buildroot-external/patches/telegraf/**
       - buildroot-external/external.mk
       - buildroot-external/patches-haos/**
       - patches/haos/**

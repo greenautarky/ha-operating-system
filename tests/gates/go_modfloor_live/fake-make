@@ -3,7 +3,8 @@
 # (selftest.sh, cases MG-*). The LIVE script runs unchanged; only buildroot is replaced.
 # A normal run looks like a good real one: every package enabled, version 1.0, its download
 # checked OK, the hook judging a module, NetBird also one module of its extra floor file,
-# a patched build dir, host-go of FAKE_GOVER (default go1.27.3).
+# a patched build dir, host-go of FAKE_GOVER (selftest.sh sets it to the fixture tree's
+# expected version; the go1.0.0 fallback matches nothing on purpose).
 # FAKE_* (comma lists of package names, e.g. docker-cli) break one thing each:
 #   FAKE_DISABLE (PREFIX, e.g. OS_AGENT)  not enabled in .config
 #   FAKE_NOVERSION (PREFIX)               printvars gives no <P>_VERSION
@@ -42,7 +43,7 @@ case "$tgt" in
     pkg="${tgt%-patch}"
     if [[ "${FAKE_NOGO:-}" != 1 ]]; then
       mkdir -p "$O/host/bin"
-      printf '#!/bin/sh\necho "%s"\n' "${FAKE_GOVER:-go1.27.3}" > "$O/host/bin/go"; chmod +x "$O/host/bin/go"
+      printf '#!/bin/sh\necho "%s"\n' "${FAKE_GOVER:-go1.0.0}" > "$O/host/bin/go"; chmod +x "$O/host/bin/go"
     fi
     in_ "${FAKE_FAIL:-}" "$pkg" && { echo "go-modbump: FATAL: fake failure"; exit 2; }
     in_ "${FAKE_NOHASH:-}" "$pkg" || echo "$pkg-1.0-go2.tar.gz: OK (sha256: 00)"
