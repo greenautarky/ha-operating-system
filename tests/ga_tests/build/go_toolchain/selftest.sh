@@ -420,7 +420,7 @@ else
   cat > "$BW/out/host/bin/go" <<'GOSTUB'
 #!/bin/bash
 # stub: go version | go version DIR | go version -m DIR   (fixture in $GOSTUB_SCAN)
-if [ "$1" = version ] && [ -z "${2:-}" ]; then echo "go version go1.26.9 linux/amd64"; exit 0; fi
+if [ "$1" = version ] && [ -z "${2:-}" ]; then echo "go version go1.27.5 linux/amd64"; exit 0; fi
 if [ "$1" = version ]; then
   full=0; [ "$2" = "-m" ] && { full=1; shift; }
   d="${2%/}"
@@ -440,7 +440,7 @@ GOSTUB
   o="$(_blk "$FX/modfloor/seam/at-live-floor.mods")"
   [[ "$(_g5 "$o")" == *"PASS"*"GOTC-05"* ]] && _pass "GOTC-FX-SEAM-1: block over a good image: GOTC-05 passes" || _fail "GOTC-FX-SEAM-1: good image -> '$(_g5 "$o")'"
   o="$(_blk "$FX/modfloor/must-flag/rc2-shaped.mods")"
-  { [[ "$(_g5 "$o")" == *"FAIL"*"GOTC-05"* ]] && grep -q 'golang.org/x/net v0.59.0 (below floor v0.62.0)' <<<"$o"; } \
+  { [[ "$(_g5 "$o")" == *"FAIL"*"GOTC-05"* ]] && grep -q 'golang.org/x/net v0.59.0 (below floor v0.64.0)' <<<"$o"; } \
     && _pass "GOTC-FX-SEAM-2: block over the rc2-shaped image: GOTC-05 fails and names the offenders" || _fail "GOTC-FX-SEAM-2: rc2-shaped image -> '$(_g5 "$o")'"
   o="$(_blk "$FX/modfloor/must-pass/binary-without-floored-modules.mods")"
   [[ "$(_g5 "$o")" == *"FAIL"*"reader is broken"* ]] && _pass "GOTC-FX-SEAM-3: an image with zero floored entries fails closed (reader broken)" || _fail "GOTC-FX-SEAM-3: zero floored entries -> '$(_g5 "$o")'"
@@ -456,7 +456,7 @@ GOSTUB
     && _pass "GOTC-FX-SEAM-5: block: the same runc after the expiry date fails and names the expired exemption" || _fail "GOTC-FX-SEAM-5: expired -> '$(_g5 "$o")'"
   rm -f "$XF"
   o="$(_blk "$XFL")"
-  { [[ "$(_g5 "$o")" == *"FAIL"*"GOTC-05"* ]] && grep -q 'usr/bin/runc: golang.org/x/net v0.43.0 (below floor v0.62.0)' <<<"$o"; } \
+  { [[ "$(_g5 "$o")" == *"FAIL"*"GOTC-05"* ]] && grep -q 'usr/bin/runc: golang.org/x/net v0.43.0 (below floor v0.64.0)' <<<"$o"; } \
     && _pass "GOTC-FX-SEAM-6: block: without an exemption file the same runc fails (strict by default)" || _fail "GOTC-FX-SEAM-6: no exemption file -> '$(_g5 "$o")'"
   rm -rf "$BW"
 fi

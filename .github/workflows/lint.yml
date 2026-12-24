@@ -683,9 +683,9 @@ jobs:
       - name: Go module floors - no duplicate module, overrides only raise
         run: bash tests/gates/go_modfloor_dupes/selftest.sh
 
-      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.26.9 (Odoo #1231) and carry the vendored-module floors hook
-        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9; the buildroot
-        # upstream HAOS pins (haos/buildroot) has 1.26.8. buildroot-external/go-floor.mk (loaded through
+      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.27.5 (Odoo #1231) and carry the vendored-module floors hook
+        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9, CVE-2026-97044 ff. in 1.27.5; the buildroot
+        # upstream HAOS pins (haos/buildroot) has 1.27.3. buildroot-external/go-floor.mk (loaded through
         # buildroot-ihost/local.mk) raises it. This asks buildroot itself what
         # host-go-src version ga_ihost_full_defconfig resolves to, against a
         # PINNED minimum, plus the hash entries and the floor's make semantics

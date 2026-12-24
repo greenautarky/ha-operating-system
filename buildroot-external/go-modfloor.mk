@@ -25,10 +25,12 @@
 # THIS file and fails the build tests when any Go binary in the target embeds a
 # listed module below its floor. Same definition for the bump and the check.
 # Format of the lines below is parsed by that gate: one `module@version` per line.
-GA_GO_MODFLOOR += golang.org/x/net@v0.62.0
-GA_GO_MODFLOOR += golang.org/x/crypto@v0.58.0
-GA_GO_MODFLOOR += golang.org/x/text@v0.43.0
-GA_GO_MODFLOOR += golang.org/x/mod@v0.41.0
+# x/net 0.64.0: CVE-2026-97044 (HIGH; 2026-12-24, scan of the BOSv1.6.3-rc2 root filesystem). It
+# requires x/crypto 0.60.0, x/text 0.44.0 and x/mod 0.42.0 itself, so the four move together.
+GA_GO_MODFLOOR += golang.org/x/net@v0.64.0
+GA_GO_MODFLOOR += golang.org/x/crypto@v0.60.0
+GA_GO_MODFLOOR += golang.org/x/text@v0.44.0
+GA_GO_MODFLOOR += golang.org/x/mod@v0.42.0
 GA_GO_MODFLOOR += github.com/klauspost/compress@v1.20.2
 GA_GO_MODFLOOR += go.opentelemetry.io/otel@v1.41.0
 GA_GO_MODFLOOR += github.com/go-jose/go-jose/v4@v4.1.6
