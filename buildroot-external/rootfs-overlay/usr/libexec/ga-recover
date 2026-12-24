@@ -36,7 +36,6 @@ KEEP="$DATA/ga-recover"                                   # pending results, sur
 LEDGER="$DATA/.ga-wifi-recover-reboots"                   # shared with ga-mesh-watchdog
 LAST_ACTION="${GA_RECOVER_LAST_ACTION:-/run/ga-wifi-watchdog.last_action}"  # ga-mesh-watchdog holds after it
 SYS_NET="${GA_RECOVER_SYS_NET:-/sys/class/net}"
-GUARD=/usr/libexec/ga-bootloader-guard       # no environment override: see its header (#1351)
 CLOCK_SET=/run/systemd/timesync/synchronized # systemd-timesyncd has set the clock
 UPTIME_FILE="${GA_RECOVER_UPTIME:-/proc/uptime}"
 WDLOG="${GA_WDLOG_BIN:-/usr/libexec/ga-watchdog-log}"
@@ -88,9 +87,10 @@ read_ledger() {
 clock_set() { [ -e "$CLOCK_SET" ]; }
 # 0: a reboot must be refused (reason in GUARD_WHY), 1: go on. An absent guard is a system
 # without it; one that is present and does not answer 0 or 1 is not "fine".
+# The path is a literal and no environment variable changes it (rule in the header of ga-bootloader-guard).
 guard_active() {
-    [ -e "$GUARD" ] || return 1
-    GUARD_WHY=$("$GUARD" active 2>/dev/null); _grc=$?
+    [ -e /usr/libexec/ga-bootloader-guard ] || return 1
+    GUARD_WHY=$(/usr/libexec/ga-bootloader-guard active 2>/dev/null); _grc=$?
     case "$_grc" in 0) [ -n "$GUARD_WHY" ] || GUARD_WHY="bootloader write not verified"; return 0 ;; 1) return 1 ;; esac
     GUARD_WHY="ga-bootloader-guard did not answer (exit $_grc)"; return 0
 }

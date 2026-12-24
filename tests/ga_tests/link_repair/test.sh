@@ -15,11 +15,11 @@ trap 'rm -rf "${W:?}"' EXIT
 CASE=0; pass=0; fail=0
 # ga-recover reads two paths that no environment variable may change (the bootloader guard of #1351 and
 # the time-server marker). The test drives the live script with exactly those two literals pointed into the
-# case directory; both substitutions must hit exactly one line, or this suite fails.
+# case directory (the same way the #1351 gates do); the guard literal must occur as ONE call, or this suite fails.
 REC="$W/ga-recover"
-sed -e 's#^GUARD=/usr/libexec/ga-bootloader-guard#GUARD="$S/guard"#' -e 's#^CLOCK_SET=/run/systemd/timesync/synchronized#CLOCK_SET="$S/timesync"#' "$OV/libexec/ga-recover" > "$REC"; chmod +x "$REC"
-[ "$(grep -c '^GUARD="\$S/guard"' "$REC")" = 1 ] && [ "$(grep -c '^CLOCK_SET="\$S/timesync"' "$REC")" = 1 ] \
-    && [ "$(diff "$OV/libexec/ga-recover" "$REC" | grep -c '^>')" = 2 ] || { echo "FAIL: the two literals in ga-recover moved"; exit 1; }
+sed -e 's#/usr/libexec/ga-bootloader-guard#$S/guard#g' -e 's#^CLOCK_SET=/run/systemd/timesync/synchronized#CLOCK_SET="$S/timesync"#' "$OV/libexec/ga-recover" > "$REC"; chmod +x "$REC"
+[ "$(grep -c '/usr/libexec/ga-bootloader-guard active' "$OV/libexec/ga-recover")" = 1 ] && ! grep -q '/usr/libexec/ga-bootloader-guard' "$REC" \
+    && [ "$(grep -c '^CLOCK_SET="\$S/timesync"' "$REC")" = 1 ] || { echo "FAIL: the two literals in ga-recover moved"; exit 1; }
 chk() {
     if eval "$2"; then pass=$((pass+1)); echo "  PASS  $1"
     else fail=$((fail+1)); echo "  FAIL  $1 (events: $(tr '\n' ' ' < "$S/ev" | cut -c1-300))"; fi
@@ -119,7 +119,7 @@ run() {   # MINUTES [minutes per tick: 2 as on the device, 10 for the day-long c
         [ ! -s "$S/route" ] || : > "$S/timesync"   # online: the time server sets the clock within seconds
         live "$OV/sbin/ga-uplink-ladder"
         if [ -f "$S/rebooted" ]; then
-            rm "$S/rebooted" "$S/timesync"; boot; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; [ ! -f "$S/reboot_heals" ] || : > "$S/radio_ok"
+            rm -f "$S/rebooted" "$S/timesync"; boot; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; [ ! -f "$S/reboot_heals" ] || : > "$S/radio_ok"
             [ ! -f "$S/reboot_flaps" ] || { : > "$S/radio_ok"; echo $((m + _st + 60)) > "$S/flap_min"; }
         fi
         m=$((m+_st)); U=$((U+_st*60))
