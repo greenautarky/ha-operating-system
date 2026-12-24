@@ -74,7 +74,12 @@ GO_WANT="$(ga_go_expected_version "$BR" "$REPO/$GA_LAYER_DIR")" || die "cannot r
 # strict mode only: discover mode prints pins instead of failing
 unset GA_GO_MODBUMP_DISCOVER GA_GO_MODBUMP_SUMDB BR2_EXTERNAL
 export BR2_DL_DIR="${BR2_DL_DIR:-$OUT/dl}"
-MK=(make --no-print-directory -C "$BR" O="$OUT/build-out" BR2_EXTERNAL="$EXT")
+# HOST_GO_DEPENDENCIES_CGO= : buildroot makes host-go depend on the whole cross toolchain
+# (package/go/go.mk, for cgo), about twenty minutes of gcc + glibc. Downloading, vendoring
+# and the hook (`go list -m`, `go get`, `go mod vendor`) compile nothing, so the check drops
+# that one dependency on the command line; the Go binary and everything the hook reads are
+# unchanged. A real build keeps it.
+MK=(make --no-print-directory -C "$BR" O="$OUT/build-out" BR2_EXTERNAL="$EXT" HOST_GO_DEPENDENCIES_CGO=)
 
 echo "go-modfloor-live: board ihost ($DEFCONFIG), Go expected go$GO_WANT, ${#HOOKED[@]} hooked package(s)"
 "${MK[@]}" "$DEFCONFIG" > "$OUT/defconfig.log" 2>&1 || { tail -n 30 "$OUT/defconfig.log"; die "make $DEFCONFIG failed"; }
@@ -126,8 +131,12 @@ for P in "${HOOKED[@]}"; do
       echo "::notice::$pkg: no hash file, accepted: ${NO_HASH_OK[$pkg]}"
     else
       why="tarball not checked against a .hash file of the tree"
-      tb="$BR2_DL_DIR/$pkg/$src"
-      [[ -f "$tb" ]] && echo "    sha256 of the downloaded tarball (for a hash file): $(sha256sum "$tb" | cut -d' ' -f1)  $(basename "$tb")"
+      # What a hash file would hold (to be reviewed, never trusted from one download alone).
+      tb="$(find "$BR2_DL_DIR" -name "$src" -type f 2>/dev/null | head -n 1)"
+      [[ -n "$tb" ]] && echo "    sha256  $(sha256sum "$tb" | cut -d' ' -f1)  $src"
+      for lf in $("${MK[@]}" -s printvars VARS="${P}_LICENSE_FILES" 2>/dev/null | sed -n "s/^${P}_LICENSE_FILES=//p"); do
+        [[ -f "$OUT/build-out/build/$pkg-$ver/$lf" ]] && echo "    sha256  $(sha256sum "$OUT/build-out/build/$pkg-$ver/$lf" | cut -d' ' -f1)  $lf"
+      done
     fi
   fi
   if (( ! go_checked )) && [[ -x "$OUT/build-out/host/bin/go" ]]; then
