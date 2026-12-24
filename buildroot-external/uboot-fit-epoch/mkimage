@@ -1,0 +1,15 @@
+#!/bin/sh
+# mkimage as U-Boot's binman runs it, with its own fixed timestamp for the FIT image (Odoo #1277, ADR-0047).
+#
+# binman puts this directory first on PATH (BINMAN_TOOLPATHS, see ../uboot-reproducible.mk), so this runs
+# instead of the real mkimage, sets SOURCE_DATE_EPOCH to GA_FIT_EPOCH for it (mkimage stamps the FIT with
+# that) and executes the next mkimage on PATH. U-Boot's banner keeps the board's SOURCE_DATE_EPOCH. Nothing
+# else is changed: same arguments, same tool, same exit status.
+D="$(cd "$(dirname "$0")" && pwd)"
+[ -n "${GA_FIT_EPOCH:-}" ] || { echo "uboot-fit-epoch/mkimage: GA_FIT_EPOCH is not set" >&2; exit 1; }
+P=""; OLDIFS="$IFS"; IFS=:
+for e in $PATH; do [ "$(cd "$e" 2> /dev/null && pwd)" = "$D" ] || P="${P:+$P:}$e"; done
+IFS="$OLDIFS"
+PATH="$P"; export PATH
+SOURCE_DATE_EPOCH="$GA_FIT_EPOCH"; export SOURCE_DATE_EPOCH
+exec mkimage "$@"

@@ -530,6 +530,24 @@ fi
 write_delta_info
 [ "$STATUS_EVERY_S" -ge 1 ] || STATUS_EVERY_S=1
 
+# A bootloader write that could not be verified is unresolved in this boot (ga-bootloader-guard; the RAUC hook
+# keeps its marker after exit 14). BOUND: one write round (the hook's 3 attempts) per request, no delta -> full
+# second round after it, and no new install for BL_LOCKOUT_S after it, as long as the marker belongs to the
+# running boot; a reboot (not ours) or a verified write ends the lockout. Checked BEFORE anything is downloaded
+# (a held device must not spend a bundle's worth of LTE on it) and nothing already downloaded is deleted: the
+# request and the staged files stay for the run that follows the lockout or the reboot.
+GUARD_BIN=/usr/libexec/ga-bootloader-guard
+BL_LOCKOUT_S="$(num_or "${GA_OTA_BL_LOCKOUT_S:-}" 21600 GA_OTA_BL_LOCKOUT_S)"
+bootloader_open() { [ -x "$GUARD_BIN" ] && "$GUARD_BIN" active; }
+if _blr="$(bootloader_open)"; then
+    _blage="$("$GUARD_BIN" age)"
+    if [ -n "$_blage" ] && [ "$_blage" -lt "$BL_LOCKOUT_S" ]; then
+        echo "[ga-rauc-install] FATAL: $_blr; not starting another install for ${BL_LOCKOUT_S}s (${_blage}s ago); nothing is downloaded and nothing staged is deleted" >&2
+        write_status failed "" "" "bootloader write not verified ${_blage}s ago, reboot guard active; no new install before ${BL_LOCKOUT_S}s"
+        exit 5
+    fi
+fi
+
 # A newer request replaces an older one: partials of other versions only take
 # space on the data partition. This version's full partial always stays, its
 # delta partial while the delta is the payload. Refusal markers of other
@@ -792,6 +810,13 @@ stop_heartbeat() { kill "$_hb" 2>/dev/null || true; wait "$_hb" 2>/dev/null || t
 [ "$PAYLOAD" != delta ] || rm -f "$DELTA_REASON_FILE"
 if ! rauc install "$BUNDLE"; then
     stop_heartbeat
+    if _blr="$(bootloader_open)"; then
+        # the hook could not verify the bootloader (exit 14): a delta -> full fallback would be a second round
+        # of writes on a disk that just failed one. Stop; the guard says why, the status says it too.
+        echo "[ga-rauc-install] FATAL: rauc install failed and $_blr; no second install round (the staged bundle and the request stay)" >&2
+        write_status failed "" "" "bootloader write not verified, reboot guard active; no second install round"
+        exit 5
+    fi
     if [ "$PAYLOAD" = delta ]; then
         # the hook's reason code (rauc-hook-delta); none = rauc refused for
         # another reason (floor, install-check), which the full bundle will meet too

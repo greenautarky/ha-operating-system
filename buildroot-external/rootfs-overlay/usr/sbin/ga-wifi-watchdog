@@ -228,6 +228,12 @@ guarded_reboot() {
         record_action "reboot-capped"
         return 0
     fi
+    # a bootloader write that could not be verified is unresolved in this boot: never reboot (Odoo #1277)
+    if _blg="$(/usr/libexec/ga-bootloader-guard active)"; then
+        loge "reload did NOT clear degraded TX — NOT rebooting: $_blg"
+        record_action "reboot-held-bootloader"
+        return 0
+    fi
     printf '%s\n' "$now" >> "$REBOOT_LEDGER" 2>/dev/null || true
     loge "reload did NOT clear degraded TX — scheduling reboot ($(( recent + 1 ))/${REBOOT_MAX} in window)"
     record_action "reboot"
