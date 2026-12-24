@@ -443,7 +443,8 @@ mkdir -p "$WORK/outdir"
 "$MKOCI" "$WORK/fx/nl.tar" arm64 "$WORK/l3" "@$HL/nl.tar"
 # the hazard is real: plain GNU tar, extracting the same two layers one after the other (what the old loop did), writes OUTSIDE the root
 rm -rf "$WORK/tarroot"; mkdir "$WORK/tarroot"; tar -xpf "$HL/wt1.tar" -C "$WORK/tarroot"; tar -xpf "$HL/wt2.tar" -C "$WORK/tarroot" 2>/dev/null
-ok "CDI-13 RED (the old way): GNU tar extracting 'var/run -> <abs dir>' then 'var/run/x' writes OUTSIDE the root" "[ -f '$WORK/outdir/x' ]" "tar did not write through the symlink on this system"
+if [ -f "$WORK/outdir/x" ]; then PASS "CDI-13 RED (the old way): GNU tar $(tar --version | head -1 | awk '{print $NF}') extracting 'var/run -> <abs dir>' then 'var/run/x' writes OUTSIDE the root (the hazard is real here)"
+else echo "  note  this GNU tar ($(tar --version | head -1)) did not follow the symlink here; the hazard demonstration is skipped, the umoci cases below do not depend on it"; fi
 rm -f "$WORK/outdir/x"
 # the same two layers through verify (umoci): nothing outside, the file lands inside the root (checked with umoci directly)
 vfy "$WORK/out.good.tar" "$WORK/fx/wt.tar"
