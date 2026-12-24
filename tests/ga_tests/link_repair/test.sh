@@ -337,6 +337,18 @@ chk "LR-109 a reboot 2 days 23 h ago: the record stays (the 3 days are not over)
 new; L="$S/data/.ga-wifi-recover-reboots"; printf '1799737200\n' > "$L"; recd
 chk "LR-110 a reboot 3 days 1 h ago and healthy: the record is forgotten" '[ ! -e "$L" ]'
 
+echo "== delta review 2026-12-24: stale hard mark, held-log marker, module name"
+new; : > "$S/reload_heals"; echo limited > "$S/internet"; run 36; rm "$S/radio_ok" "$S/reload_heals"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 80
+chk "LR-111 a reload restored the link but the verdict stayed limited; the radio dies later: a SECOND reload first, the reboot 10 min after that one" '[ "$(grep -E "RELOAD|REBOOT" "$S/ev" | head -n 3 | cut -d: -f2 | tr "\n" " ")" = "RELOAD RELOAD REBOOT " ] && [ $(( $(at REBOOT) - $(grep RELOAD "$S/ev" | sed -n 2p | cut -d: -f1) )) -ge 10 ]'
+new; : > "$S/reload_heals"; run 36; rm "$S/radio_ok" "$S/reload_heals"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 80
+chk "LR-112 the same with a healthy (full) verdict after the reload" '[ "$(grep -E "RELOAD|REBOOT" "$S/ev" | head -n 3 | cut -d: -f2 | tr "\n" " ")" = "RELOAD RELOAD REBOOT " ]'
+new; mkdir -p "$RUNDIR/rec"; echo uplink-ladder:clock > "$RUNDIR/rec/x"; echo clock > "$RUNDIR/rec/heldlog.uplink-ladder"; : > "$S/radio_ok"; run 6
+chk "LR-113 a held-reboot marker with no pending entry and no record: the healthy tick still ends the episode" '[ ! -e "$RUNDIR/rec/heldlog.uplink-ladder" ]'
+new; mkdir -p "$RUNDIR/rec"; rm "$S/net/wlan0/device/driver/module"; printf "evil;x y\n" > "$RUNDIR/rec/wifi-module"; : > "$S/mods"; rec act t wifi-driver why u-home
+chk "LR-114 a saved module name that is not a module name is not used" '[ $RC = 1 ] && [ "$(n "RELOAD|rmmod")" = 0 ] && grep -q "no Wi-Fi driver module found" "$S/out"'
+new; mkdir -p "$RUNDIR/rec"; echo rtw88_8821cs > "$RUNDIR/rec/wifi-module"; : > "$S/reload_heals"; rec act t wifi-driver why u-home
+chk "LR-115 the module behind the interface (sysfs) wins over a saved name" '[ "$(n "RELOAD:rtw88_8723ds")" = 1 ] && [ "$(n "RELOAD:rtw88_8821cs")" = 0 ]'
+
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -eq 82 ] || { echo "FAIL: expected 82 checks"; exit 1; }
+[ $((pass+fail)) -eq 87 ] || { echo "FAIL: expected 87 checks"; exit 1; }
 [ "$fail" = 0 ]

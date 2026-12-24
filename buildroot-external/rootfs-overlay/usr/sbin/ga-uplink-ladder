@@ -270,6 +270,7 @@ MESH_STEP_S="${GA_LADDER_MESH_STEP_S:-100}"
 # The last rung: repair the link (Odoo #2112, design agreed 2026-12-11). See last_rung().
 RECOVER="${GA_RECOVER:-/usr/libexec/ga-recover}"
 RECOVER_KEEP="${GA_RECOVER_KEEP:-/mnt/data/ga-recover}"
+RECOVER_RUN="${GA_RECOVER_RUN:-/run/ga-recover}"   # ga-recover keeps its once-per-episode marker of a held reboot here
 UPTIME_FILE="${GA_LADDER_UPTIME:-/proc/uptime}"
 NO_ROUTE_SINCE="$STATE.noroute"    # uptime of the first tick without any default route
 NO_NET_SINCE="$STATE.nonet"        # uptime of the first tick connected, but without internet
@@ -1322,14 +1323,18 @@ last_rung() {   # VERDICT
 }
 # Healthy again: closes the open log entry and lets ga-recover forget old reboots.
 last_rung_healthy() {
-    rm -f "$NO_ROUTE_SINCE" "$NO_NET_SINCE" "$REPAIRED" "$HARD_DONE"
-    if [ -f "$RECOVER_KEEP/pending.uplink-ladder" ] || [ -f "${RECOVER_KEEP%/*}/.ga-wifi-recover-reboots" ]; then
+    rm -f "$NO_ROUTE_SINCE" "$NO_NET_SINCE" "$REPAIRED"   # HARD_DONE: cleared by main() as soon as a route is back
+    if [ -f "$RECOVER_KEEP/pending.uplink-ladder" ] || [ -f "$RECOVER_RUN/heldlog.uplink-ladder" ] || [ -f "${RECOVER_KEEP%/*}/.ga-wifi-recover-reboots" ]; then
         "$RECOVER" recovered uplink-ladder
     fi
 }
 
 main() {
     observe_start
+    # A route that is back ends the outage: the hard attempt made for it no longer makes a reboot due. Looked at on EVERY run,
+    # not only where last_rung runs: a driver reload restores the link while the verdict can stay "limited" (a router fault),
+    # and last_rung_healthy then never clears the mark; if the radio died later the ladder would reboot without a new reload.
+    [ ! -f "$HARD_DONE" ] || ! any_default || rm -f "$HARD_DONE"
     CARRIER_START=$(cat "$SYS_NET/$ETH_IF/carrier" 2>/dev/null)
     _pass=0
     while :; do

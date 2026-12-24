@@ -8,7 +8,8 @@ ConditionPathExists=/sys/class/net/wlan0
 Type=oneshot
 ExecStart=/usr/sbin/ga-wifi-watchdog
 Nice=10
-TimeoutStartSec=300   # one action per run, worst case 189 s (driver unload 20, helpers 45, load 2x20+2, reconnect 42, log 2x20), see ga-uplink-ladder.service
+# one action per run, worst case 189 s (driver unload 20, helpers 45, load 2x20+2, reconnect 42, log 2x20), see ga-uplink-ladder.service
+TimeoutStartSec=300
 
 # Runs every 3 min. At the default level every run put PID 1's "Starting",
 # "Finished"/"Deactivated" and the script's routine info lines into the
