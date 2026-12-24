@@ -83,6 +83,10 @@ echo "go-modfloor-live: board ihost ($DEFCONFIG), Go expected go$GO_WANT, ${#HOO
 # built, only on its version, so by default the check takes buildroot's PRE-BUILT host-go of
 # the same version (hash-checked like every download) and holds it to the image's version
 # below. GA_MODFLOOR_HOST_GO=src keeps the source build (exactly the image's compiler).
+# ccache (BR2_CCACHE, cache dir /cache/cc inside the build container) only speeds up compiling
+# and is not part of what is checked; building host-ccache would cost ten minutes, and its
+# cache dir does not exist outside the container.
+sed -i 's/^BR2_CCACHE=y$/# BR2_CCACHE is not set/' "$OUT/build-out/.config"
 if [[ "${GA_MODFLOOR_HOST_GO:-bin}" == bin ]]; then
   sed -i -e 's/^BR2_PACKAGE_HOST_GO_SRC=y$/# BR2_PACKAGE_HOST_GO_SRC is not set/' \
          -e 's/^# BR2_PACKAGE_HOST_GO_BIN is not set$/BR2_PACKAGE_HOST_GO_BIN=y/' "$OUT/build-out/.config"
@@ -90,6 +94,8 @@ if [[ "${GA_MODFLOOR_HOST_GO:-bin}" == bin ]]; then
   grep -qx 'BR2_PACKAGE_HOST_GO_BIN=y' "$OUT/build-out/.config" || die "could not switch to the pre-built host-go"
   echo "go-modfloor-live: host-go pre-built (same version as the image's source build; GA_MODFLOOR_HOST_GO=src to build it)"
 fi
+"${MK[@]}" olddefconfig >> "$OUT/defconfig.log" 2>&1 || die "make olddefconfig failed"
+grep -q '^BR2_CCACHE=y' "$OUT/build-out/.config" && die "could not switch ccache off"
 
 inspected=0 failed=0 go_checked=0
 declare -a ROWS=()
