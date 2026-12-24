@@ -14,10 +14,11 @@ for c in "bwrap" "sudo -n bwrap"; do timeout 20 $c --unshare-pid --ro-bind / / -
 W="$(mktemp -d "${HOME}/.dgtmp-XXXXXX")" || exit 1; trap 'rm -rf "${W:?}" 2>/dev/null || sudo -n rm -rf "${W:?}"' EXIT
 mkdir -p "$W/mnt/data/supervisor/share" "$W/run" "$W/bin"
 cp -a "$OV/libexec" "$W/libexec"; printf '#!/bin/sh\n[ -e /run/hang ] && sleep 60\n[ "$1" = action ] && echo 7\necho "$*" >> /run/wdlog\n' > "$W/libexec/ga-watchdog-log"; chmod 755 "$W/libexec/ga-watchdog-log"   # records what is reported
-printf '#!/bin/sh\ncase "$*" in *vacuum*) echo vacuum >> /run/journal ;; esac\nexit 0\n' > "$W/bin/journalctl"; printf '#!/bin/sh\nexit 0\n' > "$W/bin/docker"; chmod +x "$W/bin/"*
+printf '#!/bin/sh\ncase "$*" in *vacuum*) echo "$*" >> /run/journal ;; esac\n[ -e /run/hangj ] && exec sleep 60\nexit 0\n' > "$W/bin/journalctl"; printf '#!/bin/sh\nexit 0\n' > "$W/bin/docker"; chmod +x "$W/bin/"*
 # The sandbox shows a long uptime: the guard distrusts files older than the boot, and a CI
 # runner may have been up for less than the age of the test files. Only DGT-44 sets its own.
 printf '1000000.00 900000.00\n' > "$W/run/uptime_big"; XB_BASE="--ro-bind $W/run/uptime_big /proc/uptime"
+REALFIND="$(readlink -f "$(command -v find)")"; REALJQ="$(readlink -f "$(command -v jq)")"; mkdir -p "$W/stub"; cp "$REALFIND" "$W/run/realfind"; cp "$REALJQ" "$W/run/realjq"
 mkdir -p "$W/stub"; REALSORT="$(readlink -f "$(command -v sort)")"; cp "$REALSORT" "$W/run/realsort"   # stubs of sort act between listing and delete
 pass=0; fail=0; XB=""; fw_run=0; NS_ROOT=""
 case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guard's output)
@@ -26,7 +27,7 @@ case_() {   # NAME  SETUP  CHECK   (both run inside the sandbox; $OUT = the guar
     prog="age() { touch -d \"\$1 minutes ago\" \"\$2\"; }; mb() { head -c \$(( \$2 * 1048576 )) /dev/zero > \"\$1\"; }
 $2
 OUT=\$(sh /run/dg 2>&1); { $3; } || { echo \"--- guard output:\"; echo \"\$OUT\"; ls -la /tmp | head -20; ls /run; cat /run/first 2>/dev/null; false; }"
-    cp "$DG" "$W/run/dg"; cp "$HS" "$W/run/hs"; rm -f "$W/run/journal" "$W/run/wdlog" "$W/run/hang" "$W/run/opened" "$W/run/swapped" "$W/run/first" "$W/run/mode"; rm -rf "${W:?}/run/ga_disk_guard" 2>/dev/null || sudo -n rm -rf "${W:?}/run/ga_disk_guard"
+    cp "$DG" "$W/run/dg"; cp "$HS" "$W/run/hs"; rm -f "$W/run/journal" "$W/run/wdlog" "$W/run/hang" "$W/run/hangj" "$W/run/hangfind" "$W/run/jqmode" "$W/run/opened" "$W/run/swapped" "$W/run/first" "$W/run/mode"; rm -rf "${W:?}/run/ga_disk_guard" 2>/dev/null || sudo -n rm -rf "${W:?}/run/ga_disk_guard"
     if [ -n "$NS_ROOT" ]; then
         # Real root and its own mount and network namespace, for the firewall cases on a runner where
         # nft cannot load rules inside bubblewrap: /tmp, /var/log, /var/tmp, /run and /mnt are private.
@@ -147,8 +148,38 @@ case_ "DGT-55 many files: 2000 files of 30 KB fill /tmp, a 2 s budget: stops on 
 case_ "DGT-59 15000 old files and one big one in a full /tmp: the run takes seconds, not minutes" \
     'T0=$(date +%s); mkdir /tmp/d; i=0; while [ $i -lt 15000 ]; do : > /tmp/d/f$i; i=$((i+1)); done; mb /tmp/big 14; find /tmp -type f -exec touch -d "3 hours ago" {} +; T1=$(date +%s)' \
     '[ ! -e /tmp/big ] && [ $(( $(date +%s) - T1 )) -lt 12 ]'
-case_ "DGT-60 the /mnt/data part runs first: a hanging /tmp report (killed after 8 s) cannot have kept it from running" \
-    'touch /run/hang; export GA_DG_REPORT_TIMEOUT=100; mv /run/dg /run/dg.real; printf "#!/bin/sh\ntimeout -k 2 8 sh /run/dg.real > /run/dgout 2>&1 < /dev/null\ncat /run/dgout\n" > /run/dg; mb /tmp/a 14; age 90 /tmp/a' '[ -s /run/ga_disk_guard/state.json ]'
+XB="--size 104857600 --tmpfs /mnt/data"
+case_ "DGT-60 /tmp comes first: /mnt/data low and its journal vacuum hanging, the guard (killed after 6 s) has freed /tmp" \
+    'touch /run/hangj; export GA_DG_DATA_BUDGET_S=100; mkdir -p /mnt/data/supervisor/share /mnt/data/x; head -c 80000000 /dev/zero > /mnt/data/x/f; mv /run/dg /run/dg.real; printf "#!/bin/sh\ntimeout -k 2 6 sh /run/dg.real > /run/dgout 2>&1 < /dev/null\ncat /run/dgout\n" > /run/dg; mb /tmp/a 14; age 90 /tmp/a' '[ ! -e /tmp/a ]'
+case_ "DGT-63 the /mnt/data part has a time limit: a hanging journal vacuum ends after the budget, and the log says so" \
+    'touch /run/hangj; export GA_DG_DATA_BUDGET_S=4; T0=$(date +%s); mkdir -p /mnt/data/supervisor/share /mnt/data/x; head -c 80000000 /dev/zero > /mnt/data/x/f' \
+    '[ $(( $(date +%s) - T0 )) -lt 30 ] && echo "$OUT" | grep -q "the /mnt/data cleanup stopped after 4s"'
+case_ "DGT-62 a state file that cannot be written does not stop the cleanup: the hard step still runs" \
+    ': > /run/ga_disk_guard; mkdir -p /mnt/data/supervisor/share /mnt/data/x; head -c 80000000 /dev/zero > /mnt/data/x/f' \
+    'grep -q "vacuum-size=200M" /run/journal && grep -q "vacuum-size=80M" /run/journal'
+XB=""
+case_ "DGT-64 at most MAX candidates per run (cap 5 of 70 files), and the log says so" \
+    'export GA_DG_MAX_FILES=5; head -c 5000000 /dev/zero > /tmp/filler; i=0; while [ $i -lt 70 ]; do head -c 143360 /dev/zero > /tmp/f$i; age 180 /tmp/f$i; i=$((i+1)); done' \
+    '[ "$(ls /tmp | wc -l)" = 66 ] && echo "$OUT" | grep -q "only the largest 5 candidates"'
+printf '#!/bin/sh\n[ -e /run/hangfind ] && exec sleep 60\nexec /run/realfind "$@"\n' > "$W/stub/find"; chmod 755 "$W/stub/find"
+XB="--ro-bind $W/stub/find $REALFIND"
+case_ "DGT-65 the scan has a time limit: a hanging find ends after the budget, nothing is deleted, the log says so" \
+    'touch /run/hangfind; export GA_DG_BUDGET_S=3; T0=$(date +%s); mb /tmp/a 14; age 90 /tmp/a' \
+    '[ -e /tmp/a ] && [ $(( $(date +%s) - T0 )) -lt 25 ] && echo "$OUT" | grep -q "not finished within the 3s budget"'
+case_ "DGT-66 host stats: a hanging scan costs at most its timeout, the other stats and the usage are published" \
+    'touch /run/hangfind; T0=$(date +%s); mb /tmp/a 3; sh /run/hs' \
+    '[ $(( $(date +%s) - T0 )) -lt 25 ] && jq -e ".nproc>0 and .tmp.used_pct>=0 and .tmp.largest==null" /mnt/data/supervisor/share/ga-host-stats.json'
+XB=""
+printf '#!/bin/sh\ncase " $* " in *" --arg big "*) case "$(cat /run/jqmode 2>/dev/null)" in garbage) echo garbage; exit 1 ;; empty) exit 0 ;; esac ;; esac\nexec /run/realjq "$@"\n' > "$W/stub/jq"; chmod 755 "$W/stub/jq"
+XB="--ro-bind $W/stub/jq $REALJQ"
+case_ "DGT-67 host stats: the tmp program fails with garbage on stdout: only tmp is null" \
+    'echo garbage > /run/jqmode; sh /run/hs' 'jq -e ".nproc>0 and .tmp==null" /mnt/data/supervisor/share/ga-host-stats.json'
+case_ "DGT-68 host stats: the tmp program prints nothing and succeeds: only tmp is null" \
+    'echo empty > /run/jqmode; sh /run/hs' 'jq -e ".nproc>0 and .tmp==null" /mnt/data/supervisor/share/ga-host-stats.json'
+XB=""
+if grep -q '^TMP_BUDGET_S="${GA_DG_BUDGET_S:-30}"' "$DG" && grep -q '^TMP_REPORT_TIMEOUT="${GA_DG_REPORT_TIMEOUT:-20}"' "$DG" \
+   && grep -q '^TMP_MAX_FILES="${GA_DG_MAX_FILES:-5000}"' "$DG" && grep -q '^DATA_BUDGET_S="${GA_DG_DATA_BUDGET_S:-90}"' "$DG"
+then pass=$((pass+1)); echo "  PASS  DGT-69 the shipped defaults are 30 s, 20 s, 5000 files, 90 s (the suite overrides them by environment)"; else fail=$((fail+1)); echo "  FAIL  DGT-69 shipped default changed"; fi
 # The firewall script used the shared /tmp. REAL nft in its own network namespace.
 cp "${GA_FW:-$OV/libexec/ga-firewall-gate}" "$W/run/fw"; NFT=$(command -v nft || ls /usr/sbin/nft 2>/dev/null); [ -n "$NFT" ] || { echo "FAIL: nft missing"; exit 1; }
 BW_SAVED="$BW"
@@ -210,5 +241,5 @@ U="$ROOT/buildroot-external/rootfs-overlay/etc/systemd/system/ga-disk-guard.serv
 if grep -Eq '^TimeoutStartSec=[0-9]+s?$' "$U"; then pass=$((pass+1)); echo "  PASS  DGT-61 ga-disk-guard.service has a start timeout"; else fail=$((fail+1)); echo "  FAIL  DGT-61 ga-disk-guard.service has no TimeoutStartSec"; fi
 echo "$((pass+fail)) checks executed, 0 skipped, $fail failed ($fw_run firewall cases executed)"
 [ "$fw_run" -eq 9 ] || { echo "FAIL: $fw_run of 9 firewall cases ran"; exit 1; }
-[ $((pass+fail)) -eq 51 ] || { echo "FAIL: expected 51 checks"; exit 1; }
+[ $((pass+fail)) -eq 59 ] || { echo "FAIL: expected 59 checks"; exit 1; }
 [ $fail = 0 ]

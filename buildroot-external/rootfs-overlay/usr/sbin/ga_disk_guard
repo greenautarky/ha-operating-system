@@ -28,7 +28,10 @@ TMP_FULL_PCT=98         # ... but when nothing fits any more, every minute count
 TMP_FULL_AGE_MIN=10     # then files from this age on
 # Bounds of the /tmp work (it runs AFTER the /mnt/data cleanup, which it must never delay):
 TMP_BUDGET_S="${GA_DG_BUDGET_S:-30}"          # scan plus deletes, wall clock
-TMP_MAX_FILES=5000                             # candidates considered per run, largest first
+TMP_MAX_FILES="${GA_DG_MAX_FILES:-5000}"        # candidates considered per run, largest first
+# Time limit of the /mnt/data part, so that both parts fit into TimeoutStartSec of ga-disk-guard.service:
+# /tmp part <= 30 s budget + 2 x 20 s report = 70 s, /mnt/data part <= 90 s + 3 s kill grace, sum 163 s < 180 s.
+DATA_BUDGET_S="${GA_DG_DATA_BUDGET_S:-90}"
 TMP_REPORT_TIMEOUT="${GA_DG_REPORT_TIMEOUT:-20}"
 TMP_REPORT_EVERY_S=3600                        # at most one entry in the shared watchdog log per hour
 
@@ -162,6 +165,19 @@ write_state() {
 EOF
 }
 
+# Run a command within what is left of the /mnt/data budget; a command that hangs
+# (journalctl --vacuum on a damaged journal, find on a stuck mount) cannot hold the run.
+tdo() {
+  _rem=$((DATA_DEADLINE - $(date +%s)))
+  if [ "$_rem" -le 0 ]; then return 124; fi
+  timeout -k 3 "$_rem" "$@"
+}
+
+# After run_rules (which runs in a command substitution, so it cannot set a flag): say if the budget was used up.
+data_cut_note() {
+  if [ "$(date +%s)" -ge "$DATA_DEADLINE" ]; then log "the /mnt/data cleanup stopped after ${DATA_BUDGET_S}s - the rest waits for the next run"; fi
+}
+
 run_rules() {
   mode="$1"   # soft|hard
   actions=""
@@ -185,16 +201,16 @@ run_rules() {
 
     case "$action" in
       del_age_days)
-        find "$path" -xdev -type f -mtime +"$param" -print -delete 2>/dev/null || true
+        tdo find "$path" -xdev -type f -mtime +"$param" -print -delete 2>/dev/null || true
         actions="${actions}${action}:${path}(>${param}d);"
         ;;
       del_glob)
-        find "$path" -xdev -type f -name "$param" -print -delete 2>/dev/null || true
+        tdo find "$path" -xdev -type f -name "$param" -print -delete 2>/dev/null || true
         actions="${actions}${action}:${path}/${param};"
         ;;
       trunc_size_mib)
         size_bytes=$((param * 1048576))
-        find "$path" -xdev -type f -size +"${size_bytes}"c -print -exec sh -c ': > "$1"' _ {} \; 2>/dev/null || true
+        tdo find "$path" -xdev -type f -size +"${size_bytes}"c -print -exec sh -c ': > "$1"' _ {} \; 2>/dev/null || true
         actions="${actions}${action}:${path}(>${param}MiB);"
         ;;
       *)
@@ -208,10 +224,10 @@ EOF
   # journald vacuum
   if [ "${ENABLE_JOURNALD_VACUUM:-0}" = "1" ] && command -v journalctl >/dev/null 2>&1; then
     if [ "$mode" = "hard" ]; then
-      journalctl --vacuum-size="${JOURNALD_VACUUM_HARD}" >/dev/null 2>&1 || true
+      tdo journalctl --vacuum-size="${JOURNALD_VACUUM_HARD}" >/dev/null 2>&1 || true
       actions="${actions}journald_vacuum:${JOURNALD_VACUUM_HARD};"
     else
-      journalctl --vacuum-size="${JOURNALD_VACUUM_SOFT}" >/dev/null 2>&1 || true
+      tdo journalctl --vacuum-size="${JOURNALD_VACUUM_SOFT}" >/dev/null 2>&1 || true
       actions="${actions}journald_vacuum:${JOURNALD_VACUUM_SOFT};"
     fi
   fi
@@ -241,7 +257,7 @@ tmp_candidates() {   # MIN_AGE_MIN SECONDS
     -o -type f ! -path '*
 *' -mmin +"$1" -exec stat -c '%s %Y %d:%i %n' {} + 2>/dev/null | sort -rn | head -n "$TMP_MAX_FILES"
 }
-tmp_odd_names() { find "$TMP_DIR" -xdev -type f -path '*
+tmp_odd_names() { timeout 5 find "$TMP_DIR" -xdev -type f -path '*
 *' 2>/dev/null | wc -l; }
 
 # Open files, now. Taken again right before each delete: a process may open the file
@@ -250,8 +266,7 @@ tmp_open_list() { stat -L -c '%d:%i' /proc/[0-9]*/fd/* 2>/dev/null | sort -u || 
 
 # Right before the delete: still the same plain file (not a link, not swapped), in a
 # directory that really is under $TMP_DIR (no symlinked directory in the path), and
-# still not in use. A swap in the few microseconds after this check cannot be excluded
-# with shell tools; it needs a local user who can write to /tmp.
+# still not in use. The check and the delete are two separate steps.
 tmp_still_ok() {   # PATH DEVINO
   case "$1" in "$TMP_DIR"/*) ;; *) return 1 ;; esac
   [ "$(stat -c '%F %d:%i' "$1" 2>/dev/null)" = "regular file $2" ] || return 1
@@ -298,6 +313,9 @@ tmp_guard() {
     if [ "$pct" -ge "$TMP_FULL_PCT" ]; then min_age=$TMP_FULL_AGE_MIN; fi
     _t0=$(date +%s); deadline=$((_t0 + TMP_BUDGET_S))
     list=$(tmp_candidates "$min_age" "$TMP_BUDGET_S")
+    budget_stop=0; listed=$(printf '%s' "$list" | grep -c . || true)
+    # a scan that used the whole budget was cut short
+    if [ $(( $(date +%s) - _t0 )) -ge "$TMP_BUDGET_S" ]; then budget_stop=1; fi
     before=$pct; deleted=0; biggest=""
     now=$(date +%s); up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     # /tmp is empty at boot, so no file can be older than the uptime. If the clock jumped
@@ -310,7 +328,7 @@ tmp_guard() {
     [ "${odd:-0}" -eq 0 ] || echo "<4>ga_disk_guard: $odd name(s) in $TMP_DIR contain a line break - never deleted by the guard"
     while read -r bytes mtime devino path; do
       [ -n "${path:-}" ] || continue
-      if [ "$(date +%s)" -ge "$deadline" ]; then echo "<4>ga_disk_guard: $TMP_DIR work stopped after ${TMP_BUDGET_S}s - the rest waits for the next run"; break; fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then echo "<4>ga_disk_guard: $TMP_DIR work stopped after ${TMP_BUDGET_S}s - the rest waits for the next run"; budget_stop=1; break; fi
       age=$((now - mtime))
       if [ "$age" -lt $((min_age * 60)) ] || [ "$age" -gt "$up" ]; then continue; fi   # too young, or the clock is not trustworthy for this file
       [ "$(tmp_used_pct)" -ge "$TMP_WARN_PCT" ] || break
@@ -326,7 +344,13 @@ $list
 EOF
     pct=$(tmp_used_pct)
     if [ "$pct" -ge "$TMP_CRIT_PCT" ]; then
-      echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use, younger than $min_age min or without a trustworthy time - not deleting more"
+      if [ "$budget_stop" -eq 1 ]; then
+        echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; not finished within the ${TMP_BUDGET_S}s budget - the rest waits for the next run"
+      elif [ "$listed" -ge "$TMP_MAX_FILES" ]; then
+        echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; only the largest $TMP_MAX_FILES candidates were looked at - the rest waits for the next run"
+      else
+        echo "<3>ga_disk_guard: $TMP_DIR is still ${pct}% full; everything left is in use, younger than $min_age min or without a trustworthy time - not deleting more"
+      fi
     elif [ "$pct" -ge "$TMP_WARN_PCT" ]; then phase=warn
     else phase=ok; echo "<4>ga_disk_guard: $TMP_DIR is fine again: ${pct}% used"; fi
     tmp_report "$before" "$pct" "$deleted" "$biggest"
@@ -334,7 +358,11 @@ EOF
   mkdir -p "$STATE_DIR"; echo "$phase" > "$STATE_DIR/tmp_phase"
 }
 
+# errexit is off inside this function (it runs as `data_guard || ...`). Nothing in it relies on
+# it: every command that can fail has its own `|| true`, `worst_fs` always prints a result, and a
+# failed state write is logged and never stops the cleanup (tests: DGT-62).
 data_guard() {
+  DATA_DEADLINE=$(( $(date +%s) + DATA_BUDGET_S ))
   set -- $(worst_fs)
   before="$1"
   mnt="$2"
@@ -347,17 +375,18 @@ data_guard() {
 
   # No action needed
   if [ "$before" -ge "$SOFT_FREE_MIB" ]; then
-    write_state "idle" "$before" "$before" "$mnt" "none"
+    { write_state "idle" "$before" "$before" "$mnt" "none"; } || log "cannot write $STATE_FILE - continuing"
     return 0
   fi
 
   log "Low space detected: worst=${before}MiB on ${mnt} -> soft cleanup"
   actions="$(run_rules soft)"
+  data_cut_note
 
   set -- $(worst_fs)
   after="$1"
   mnt2="$2"
-  write_state "soft" "$before" "$after" "$mnt2" "$actions"
+  { write_state "soft" "$before" "$after" "$mnt2" "$actions"; } || log "cannot write $STATE_FILE - continuing"
   log "SOFT cleanup: ${mnt2} ${before}->${after} MiB free [${actions}]"
 
   # Done if we recovered sufficiently
@@ -375,9 +404,10 @@ data_guard() {
     set -- $(worst_fs)
     after2="$1"
     mnt3="$2"
-    write_state "hard" "$before2" "$after2" "$mnt3" "$actions2"
+    { write_state "hard" "$before2" "$after2" "$mnt3" "$actions2"; } || log "cannot write $STATE_FILE - continuing"
     log "HARD cleanup: ${mnt3} ${before2}->${after2} MiB free [${actions2}]"
 
+    data_cut_note
     if [ "$after2" -lt "$HARD_FREE_MIB" ]; then
       log "STILL CRITICAL: ${mnt3} ${after2} MiB free after hard cleanup"
     else
@@ -388,10 +418,10 @@ data_guard() {
 
 main() {
   acquire_lock
-  # /mnt/data first: it is the one that keeps the device alive. /tmp has its own limits and
-  # time budget, and a failure in either part never stops the other.
-  data_guard || echo "<4>ga_disk_guard: the $MONITOR_PATHS check failed"
+  # /tmp first: a full /tmp stops every container start, a low /mnt/data is a degradation. Both
+  # parts have a time limit (see DATA_BUDGET_S, TMP_BUDGET_S) and a failure in one never stops the other.
   tmp_guard || echo "<4>ga_disk_guard: the $TMP_DIR check failed"
+  data_guard || echo "<4>ga_disk_guard: the $MONITOR_PATHS check failed"
 }
 
 main "$@"
