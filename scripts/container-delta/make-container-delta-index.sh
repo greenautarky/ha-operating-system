@@ -11,7 +11,7 @@
 #
 #   make-container-delta-index.sh --board <dsgw210|ihost> --arch <aarch64|armv7> --os-version <v> \
 #       --ga-release <BOSv...> --base-release <BOSv...> --out <root> --create-tool <ga-oci-delta-create> \
-#       --apply-tool <pinned ga-oci-delta-apply of the board's arch> [--apply-runner <qemu-user command>] \
+#       --umoci <pinned umoci, fetch-umoci.sh> --apply-tool <pinned ga-oci-delta-apply of the board's arch> [--apply-runner <qemu-user command>] \
 #       --key <key.pem> --cert <cert.pem> --image '<name>|<image>|<from-ref>|<to-ref>' [--image ...] \
 #       [--off] [--authfile <file>] [--keep-archives <dir>] [--generator-repo R --generator-commit C --generator-run N]
 #
@@ -117,7 +117,7 @@ trap cleanup EXIT
 die() { echo "make-container-delta-index: $*" >&2; exit 1; }
 # ---- environment overrides: only in test mode, loudly, never publishable ----
 TESTMODE=0; OVR=()
-for v in GA_CDX_TEST_KILL_DOCKERD GA_CDX_VERIFY GA_CDX_APPLY_PINS GA_CDX_CREATE_PINS GA_SKOPEO GA_RAUC GA_OCI_DELTA_PINS GA_OCI_DELTA_PATCH; do [ -z "${!v:-}" ] || OVR+=("$v"); done
+for v in GA_CDX_UMOCI_PINS GA_CDX_TEST_KILL_DOCKERD GA_CDX_VERIFY GA_CDX_APPLY_PINS GA_CDX_CREATE_PINS GA_SKOPEO GA_RAUC GA_OCI_DELTA_PINS GA_OCI_DELTA_PATCH; do [ -z "${!v:-}" ] || OVR+=("$v"); done
 if [ "${GA_CDX_TEST:-}" = 1 ]; then
   TESTMODE=1
   echo "make-container-delta-index: !!! GA_CDX_TEST=1: TEST MODE. The output is marked TEST-ONLY and is NOT publishable. !!!" >&2
@@ -126,7 +126,7 @@ elif [ "${#OVR[@]}" -gt 0 ]; then
   die "the override variable(s) ${OVR[*]} are set without GA_CDX_TEST=1: refused. The publish rule (apply proof, pinned tools) cannot be bypassed from the environment."
 fi
 RAUC="${GA_RAUC:-rauc}"; SKOPEO="${GA_SKOPEO:-skopeo}"
-BOARD="" ARCH="" OSV="" REL="" BASE="" OUT="" TOOL="" KEY="" CERT="" AUTH="" OFF=0 KEEP="" STORES="" APPLY="" RUNNER="" IMAGES=() G_REPO="ga-ops" G_COMMIT="" G_RUN=""
+BOARD="" ARCH="" OSV="" REL="" BASE="" OUT="" TOOL="" KEY="" CERT="" AUTH="" OFF=0 KEEP="" STORES="" UMOCI="" APPLY="" RUNNER="" IMAGES=() G_REPO="ga-ops" G_COMMIT="" G_RUN=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --board) BOARD="${2:-}"; shift 2 ;;   --arch) ARCH="${2:-}"; shift 2 ;;
@@ -135,7 +135,7 @@ while [ $# -gt 0 ]; do
     --create-tool) TOOL="${2:-}"; shift 2 ;; --key) KEY="${2:-}"; shift 2 ;; --cert) CERT="${2:-}"; shift 2 ;;
     --image) IMAGES+=("${2:-}"); shift 2 ;; --authfile) AUTH="${2:-}"; shift 2 ;; --off) OFF=1; shift ;;
     --keep-archives) KEEP="${2:-}"; shift 2 ;;
-    --apply-tool) APPLY="${2:-}"; shift 2 ;; --apply-runner) RUNNER="${2:-}"; shift 2 ;;
+    --umoci) UMOCI="${2:-}"; shift 2 ;; --apply-tool) APPLY="${2:-}"; shift 2 ;; --apply-runner) RUNNER="${2:-}"; shift 2 ;;
     --generator-repo) G_REPO="${2:-}"; shift 2 ;; --generator-commit) G_COMMIT="${2:-}"; shift 2 ;; --generator-run) G_RUN="${2:-}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -145,13 +145,14 @@ if [ "$OFF" = 1 ]; then echo "container delta is off for $BOARD $REL"; echo "sta
 if [ -z "$BASE" ]; then echo "no base release given: nothing to diff against for $BOARD $REL"; echo "status: no_base"; exit 0; fi
 [ -n "$TOOL" ] && [ -n "$KEY" ] && [ -n "$CERT" ] && [ "${#IMAGES[@]}" -gt 0 ] || die "--create-tool, --key, --cert and at least one --image are required"
 [ -n "$APPLY" ] || die "--apply-tool is required: no delta is published without the apply proof"
+[ -n "$UMOCI" ] && [ -f "$UMOCI" ] || die "--umoci <binary> is required (scripts/container-delta/fetch-umoci.sh): the base root of the apply proof is built by umoci"
 for f in "$TOOL" "$KEY" "$CERT" "$APPLY"; do [ -f "$f" ] || die "no such file: $f"; done
 for t in jq tar sha256sum awk openssl "$RAUC" "$SKOPEO"; do command -v "$t" >/dev/null 2>&1 || die "$t not found"; done
 # pinned: board -> architecture and the container-arch of the registry (never read from the inputs)
 case "$BOARD" in
   # STORES = the image stores the throwaway-dockerd load proof must pass on (board table, not an option). dsgw210: BOTH the classic
   # overlay2 store and Docker's containerd store (DSGWs run the containerd store); a dsgw210 run that cannot start either daemon
-  # fails and publishes nothing. ihost: BOTH too (fresh flashes get the containerd snapshotter, upgraded units keep overlay2; device facts: K10 containerd store, K0 overlay2).
+  # fails and publishes nothing. ihost: BOTH too (the fleet has both stores: an upgraded unit keeps overlay2, fresh flashes get the containerd snapshotter).
   dsgw210) WANT_ARCH=aarch64; GOARCH_=arm64; SKOPEO_PLAT=(--override-arch arm64); STORES="classic,containerd" ;;
   ihost)   WANT_ARCH=armv7;   GOARCH_=arm;   SKOPEO_PLAT=(--override-arch arm --override-variant v7); STORES="classic,containerd" ;;
   *) die "unknown board '$BOARD' (dsgw210|ihost)" ;;
@@ -292,7 +293,7 @@ for spec in "${IMAGES[@]}"; do
   else LPARGS=(--load-proof "classic=unix://$WORK/none.sock=$WORK/none"); fi
   VX=(--registry-config "$WORK/stage/$RCF" --registry-config-digest "$RCD" "${LPARGS[@]}")
   [ -z "$RUNNER" ] || VX+=(--runner "$RUNNER")
-  vrc=0; "$VERIFY" --apply "$APPLY" "${VX[@]}" --delta "$WORK/stage/$F" --from "$WORK/$NAME.from.oci" --to "$WORK/$NAME.to.oci" >"$WORK/$NAME.verify.log" 2>&1 || vrc=$?
+  vrc=0; "$VERIFY" --apply "$APPLY" --umoci "$UMOCI" "${VX[@]}" --delta "$WORK/stage/$F" --from "$WORK/$NAME.from.oci" --to "$WORK/$NAME.to.oci" >"$WORK/$NAME.verify.log" 2>&1 || vrc=$?
   if [ "$vrc" -ne 0 ]; then
     echo "make-container-delta-index: VERIFY FAILED for $NAME $FROM -> $TO (rc $vrc): NO DELTA PUBLISHED for it, devices take the full download" >&2
     tail -4 "$WORK/$NAME.verify.log" | cut -c1-300 >&2

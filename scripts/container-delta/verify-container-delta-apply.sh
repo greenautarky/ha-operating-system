@@ -6,7 +6,7 @@
 #       --to <target.oci-archive> [--source <archive whose root is the source-root; default --from>] \
 #       [--runner <qemu-aarch64-static|qemu-arm-static>] \
 #       [--registry-config <file> --registry-config-digest <sha256:..> --load-proof <classic|containerd>=<unix://sock>=<data root> ...] \
-#       [--mutate-file <path in the root>] [--mutate-large]
+#       --umoci <umoci binary> [--mutate-file <path in the root>] [--mutate-large]
 #
 # Needs root (the decoder refuses otherwise; the base root is extracted with owners; GA_CDX_TEST=1 waives it for the unit
 # tests with a fake decoder). The base layers are merged in order with whiteouts into a scratch dir; the decoder runs with
@@ -23,19 +23,20 @@
 # the one given). classic store (overlay2): the loaded image ID must equal the registry config digest. containerd image store
 # (Docker's containerd snapshotter; the image ID is the manifest digest there): RootFS.Layers must equal the target's
 # diff_ids and the config blob of the stored image (read back with docker save) must hash to the registry config digest.
-# The image is removed afterwards. A layer path with "..", an absolute path, or one that resolves outside the work dir is
-# refused BEFORE anything is deleted or extracted (whiteout handling).
+# The image is removed afterwards. The base root is unpacked by umoci (secure path resolution, OCI whiteouts); layer entry names
+# with "..", an absolute path, a bare ".wh." or a newline are refused BEFORE anything is extracted.
 # --runner: a static qemu-user binary for a foreign-arch decoder, by name (qemu-aarch64-static | qemu-arm-static), one word.
 # Exit: 0 verified; 3 the decoder refused (rc 1) - a wrong source root is caught HERE; 4 the decoder said ok but a check
 # failed - caught by THIS verify; 2 usage/environment. Last line: "verify: <verdict>".
 # shellcheck disable=SC2015  # `[ tests ] || { msg; exit }` lines
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 set -uo pipefail
-APPLY="" RUN="" DELTA="" FROM="" TO="" SRC="" MUT="" MUTL=0 RCFG="" RCFG_D="" LP=()
+APPLY="" RUN="" DELTA="" FROM="" TO="" SRC="" MUT="" MUTL=0 RCFG="" RCFG_D="" LP=() UMOCI=""
 while [ $# -gt 0 ]; do case "$1" in
   --apply) APPLY="${2:-}"; shift 2 ;; --runner) RUN="${2:-}"; shift 2 ;; --delta) DELTA="${2:-}"; shift 2 ;; --from) FROM="${2:-}"; shift 2 ;;
   --to) TO="${2:-}"; shift 2 ;; --source) SRC="${2:-}"; shift 2 ;; --mutate-file) MUT="${2:-}"; shift 2 ;; --mutate-large) MUTL=1; shift ;;
   --registry-config) RCFG="${2:-}"; shift 2 ;; --registry-config-digest) RCFG_D="${2:-}"; shift 2 ;;
-  --load-proof) LP+=("${2:-}"); shift 2 ;;
+  --load-proof) LP+=("${2:-}"); shift 2 ;; --umoci) UMOCI="${2:-}"; shift 2 ;;
   *) echo "verify-container-delta-apply: unknown argument $1" >&2; exit 2 ;; esac; done
 SRC="${SRC:-$FROM}"
 for f in "$APPLY" "$DELTA" "$FROM" "$TO" "$SRC"; do [ -f "$f" ] || { echo "verify-container-delta-apply: no such file '$f'" >&2; exit 2; }; done
@@ -67,58 +68,49 @@ unpack() {
   local m; m="$(tarx "$1" "blobs/sha256/${2#sha256:}" | head -c 4 | od -An -tx1 | tr -d ' \n')"
   case "$m" in 1f8b*) tarx "$1" "blobs/sha256/${2#sha256:}" | gunzip ;; 28b52ffd) tarx "$1" "blobs/sha256/${2#sha256:}" | zstd -dc ;; *) tarx "$1" "blobs/sha256/${2#sha256:}" ;; esac
 }
-mkdir "$W/src" "$W/t"
-# layers are gzip or zstd (GNU tar detects the compression of a file by itself; zstd needs the zstd binary)
+mkdir "$W/t"
+# The base image's root is built by umoci (opencontainers/umoci, pinned in umoci-pins.tsv): it unpacks an OCI image with secure
+# path resolution (filepath-securejoin), so a symlink made by one layer (var/run -> /run, a -> ../../..) can never make a later
+# layer write outside the root, and it applies whiteouts per the OCI image spec. Our own tar loop (which let GNU tar follow
+# such symlinks as root) is gone. Before umoci runs, every layer's entry names are checked: ".." components, absolute paths,
+# a bare ".wh." and newlines in names are refused (a name with a newline cannot be listed unambiguously).
+UMOCI_PINS="$HERE/umoci-pins.tsv"; [ "${GA_CDX_TEST:-}" != 1 ] || UMOCI_PINS="${GA_CDX_UMOCI_PINS:-$UMOCI_PINS}"
+[ -n "$UMOCI" ] && [ -f "$UMOCI" ] || { echo "verify-container-delta-apply: --umoci <binary> is required (fetch-umoci.sh)" >&2; exit 2; }
+[ "$(uname -m)" = x86_64 ] || { echo "verify-container-delta-apply: umoci is pinned for amd64 only" >&2; exit 2; }
+cp -- "$UMOCI" "$W/umoci"; chmod 755 "$W/umoci"   # one private copy: the pin is checked on THAT copy, only that copy runs
+want="$(awk -F'\t' '$1 == "amd64" { print $2 }' "$UMOCI_PINS" 2>/dev/null)"
+[ -n "$want" ] && [ "$(sha < "$W/umoci")" = "$want" ] || { echo "verify-container-delta-apply: umoci does not match its pin in $UMOCI_PINS" >&2; exit 2; }
+# unsafe <path>: true if a layer path is absolute or has a ".." component, or is a bare ".wh."
+unsafe() { case "$1" in /*|..|../*|*/..|*/../*) return 0 ;; esac; case "${1##*/}" in .wh.) return 0 ;; esac; return 1; }
 if manifest "$SRC" | jq -e '[.layers[].mediaType] | any(test("zstd"))' >/dev/null; then
   command -v zstd >/dev/null 2>&1 || { echo "verify-container-delta-apply: the base image has zstd layers and zstd is not installed" >&2; exit 2; }
 fi
-# unsafe <path>: true if a layer path is absolute or has a ".." component (lexical; nothing is resolved here)
-unsafe() { case "$1" in /*|..|../*|*/..|*/../*) return 0 ;; esac; return 1; }
-# in_root <dir path>: the real directory inside $W/src that <dir path> names, with symlinks resolved CHROOT-style: an absolute
-# link target is relative to $W/src, ".." at the root stays at the root, so nothing can leave $W/src (a plain `rm -rf $W/src/a/b`
-# would follow an absolute symlink `a -> /usr/lib` to the HOST's /usr/lib). 40 link hops at most.
-in_root() {
-  local q=() lq=() cur="" part cand link hops=0
-  IFS=/ read -ra q <<<"$1"
-  while [ "${#q[@]}" -gt 0 ]; do
-    part="${q[0]}"; q=("${q[@]:1}")
-    case "$part" in ""|.) continue ;; ..) case "$cur" in */*) cur="${cur%/*}" ;; *) cur="" ;; esac; continue ;; esac
-    cand="${cur:+$cur/}$part"
-    if [ -L "$W/src/$cand" ]; then
-      hops=$((hops + 1)); [ "$hops" -le 40 ] || { echo "verify: CHECK FAILED: too many symbolic links resolving '$1'" >&2; return 1; }
-      link="$(readlink "$W/src/$cand")"
-      case "$link" in /*) cur="" ;; esac
-      IFS=/ read -ra lq <<<"$link"; q=("${lq[@]}" "${q[@]}")
-    else cur="$cand"; fi
-  done
-  printf '%s\n' "$W/src${cur:+/$cur}"
-}
 for l in $(manifest "$SRC" | jq -r '.layers[].digest'); do
   tarx "$SRC" "blobs/sha256/${l#sha256:}" > "$W/layer.tgz"
+  # GNU tar's escape quoting turns a newline into \n and a backslash into \\: an odd number of backslashes before an n = a newline
+  esc="$(tar --quoting-style=escape -tf "$W/layer.tgz")" || { echo "verify: CHECK FAILED: cannot list layer $l"; exit 4; }
+  if grep -qE '(^|[^\\])(\\\\)*\\n' <<<"$esc"; then echo "verify: CHECK FAILED: layer $l has a file name with a newline: refused (it cannot be listed unambiguously)"; exit 4; fi
   tar -tf "$W/layer.tgz" > "$W/names.list" || { echo "verify: CHECK FAILED: cannot list layer $l"; exit 4; }
   while IFS= read -r e; do
-    if unsafe "$e"; then echo "verify: CHECK FAILED: layer $l has the unsafe path '$e' (.. or absolute): refused before anything is deleted or extracted"; exit 4; fi
+    if unsafe "$e"; then echo "verify: CHECK FAILED: layer $l has the unsafe path '$e' (.. , absolute or a bare .wh.): refused before anything is extracted"; exit 4; fi
   done < "$W/names.list"
-  grep -E '(^|/)\.wh\.' "$W/names.list" > "$W/wh.list" || true
-  while IFS= read -r e; do
-    d="$(dirname "$e")"; n="$(basename "$e")"
-    pd="$(in_root "$d")" || exit 4          # the parent directory, resolved inside the root
-    case "$pd/" in "$W/src/"*) ;; *) echo "verify: CHECK FAILED: layer $l: the whiteout '$e' resolves outside the work dir: refused"; exit 4 ;; esac
-    if [ "$n" = ".wh..wh..opq" ]; then find "$pd" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
-    else rm -rf "${pd:?}/${n#.wh.}"; fi
-  done < "$W/wh.list"
-  tar -xpf "$W/layer.tgz" -C "$W/src" --numeric-owner --exclude='.wh.*' --exclude='*/.wh.*'
 done
 rm -f "$W/layer.tgz"
+mkdir "$W/layout"; tar -xf "$SRC" -C "$W/layout" index.json oci-layout blobs
+jq '.manifests[0].annotations["org.opencontainers.image.ref.name"] = "base"' "$W/layout/index.json" > "$W/layout/i" && mv "$W/layout/i" "$W/layout/index.json"
+UR=(); [ "$(id -u)" -eq 0 ] || UR=(--rootless)
+"$W/umoci" unpack "${UR[@]}" --image "$W/layout:base" "$W/bundle" > "$W/umoci.out" 2>&1 || { tail -3 "$W/umoci.out" | cut -c1-300; echo "verify: CHECK FAILED: umoci could not unpack the base image"; exit 4; }
+rm -rf "$W/layout"
+SRCROOT="$W/bundle/rootfs"
 if [ -n "$MUT" ]; then   # negative test: a base root with ONE file changed (the first byte overwritten)
-  [ -f "$W/src/$MUT" ] || { echo "verify-container-delta-apply: --mutate-file: $MUT is not in the base root" >&2; exit 2; }
-  printf 'X' | dd of="$W/src/$MUT" bs=1 count=1 conv=notrunc 2>/dev/null
+  [ -f "$SRCROOT/$MUT" ] || { echo "verify-container-delta-apply: --mutate-file: $MUT is not in the base root" >&2; exit 2; }
+  printf 'X' | dd of="$SRCROOT/$MUT" bs=1 count=1 conv=notrunc 2>/dev/null
 fi
 if [ "$MUTL" = 1 ]; then   # negative test: every regular file over 100 KB of the base root has its first 8 bytes overwritten
-  find "$W/src" -type f -size +100k -exec sh -c 'printf XXXXXXXX | dd of="$1" bs=8 count=1 conv=notrunc 2>/dev/null' sh {} \; ; echo "mutated $(find "$W/src" -type f -size +100k | wc -l) files"
+  find "$SRCROOT" -type f -size +100k -exec sh -c 'printf XXXXXXXX | dd of="$1" bs=8 count=1 conv=notrunc 2>/dev/null' sh {} \; ; echo "mutated $(find "$SRCROOT" -type f -size +100k | wc -l) files"
 fi
-if [ -n "$RUN" ]; then "$RUN" "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
-else "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$W/src" > "$W/apply.out" 2> "$W/apply.err"; rc=$?; fi
+if [ -n "$RUN" ]; then "$RUN" "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$SRCROOT" > "$W/apply.out" 2> "$W/apply.err"; rc=$?
+else "$APPLY" "$DELTA" "$W/out.oci" "$W/t" "$SRCROOT" > "$W/apply.out" 2> "$W/apply.err"; rc=$?; fi
 tail -3 "$W/apply.out"
 if [ "$rc" -ne 0 ]; then tail -3 "$W/apply.err" | cut -c1-300; echo "verify: DECODER REFUSED (rc $rc)"; exit 3; fi
 grep -q 'result: ok' "$W/apply.out" || { echo "verify: decoder rc 0 without 'result: ok'"; exit 4; }
