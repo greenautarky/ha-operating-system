@@ -961,6 +961,17 @@ jobs:
           sh tests/ga_tests/ga_manager_guard/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
 
+      - name: Link repair - last rung of the ladder, common gate, action log (Odoo #2112)
+        # Drives the LIVE ga-uplink-ladder, ga-recover and ga-watchdog-log against
+        # one simulated device. Must act: hung Wi-Fi driver, enabled Ethernet with
+        # a dead link, connected without internet. Must not: router off, Ethernet
+        # not enabled, OS install running, more than 3 reboots in a row. Each
+        # rule's mutant goes red on its own case.
+        run: |
+          sh tests/ga_tests/watchdog_log/test.sh
+          sh tests/ga_tests/link_repair/test.sh
+          sh tests/ga_tests/wifi_watchdog/test.sh
+
       - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
         # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB
         # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and

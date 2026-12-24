@@ -39,6 +39,12 @@ mkdir -p "$empty/etc/systemd/system"; echo 'not a unit' > "$empty/etc/systemd/sy
 "$gate" "$empty" >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 2 ]; then echo "  ok    zero unit files -> rc=2"; else echo "  FAIL  zero unit files -> rc=$rc (want 2)"; bad=1; fi
 
-[ "$nf" -ge 9 ] && [ "$np" -ge 4 ] || { echo "FAIL: only $nf must-fail / $np must-pass fixtures inspected"; exit 1; }
+# the other board's tree is read for the comment rule only (--comments-only): a trailing comment there must be flagged too
+out="$("$gate" --comments-only "$here/must-fail/trailing-comment" "$here/must-pass/correct-supervisor-name" 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'carries a trailing comment' <<<"$out"; then echo "  ok    --comments-only flags a trailing comment (rc=1)"; else echo "  FAIL  --comments-only (rc=$rc)"; bad=1; fi
+out="$("$gate" --comments-only "$here/must-pass/description-hash-and-own-line-comment" "$here/must-pass/correct-supervisor-name" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then echo "  ok    --comments-only passes a Description with (Odoo #1234) and own-line comments"; else echo "  FAIL  --comments-only must-pass (rc=$rc)"; echo "$out"; bad=1; fi
+
+[ "$nf" -ge 10 ] && [ "$np" -ge 5 ] || { echo "FAIL: only $nf must-fail / $np must-pass fixtures inspected"; exit 1; }
 echo "$n fixtures inspected ($nf must-fail, $np must-pass) + fail-closed check"
 exit "$bad"
