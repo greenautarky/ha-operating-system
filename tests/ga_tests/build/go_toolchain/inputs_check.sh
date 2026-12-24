@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build INPUTS for the Go toolchain: does the tree that CI/the bake checks out
-# actually build the rootfs Go packages with Go >= 1.26.9? (Odoo #1231)
+# actually build the rootfs Go packages with Go >= 1.27.5? (Odoo #1231)
 #
-# GO-2026-6604 and GO-2026-6612 (Go stdlib) are fixed in Go 1.26.9; the
-# buildroot that upstream HAOS pins (haos/buildroot) has 1.26.8 and we cannot
+# CVE-2026-97044, -97048, -97049, -97050 and -97053 (Go stdlib) are fixed in Go 1.27.5; the
+# buildroot that upstream HAOS pins (haos/buildroot) has 1.27.3 and we cannot
 # push there. The carry is
 # buildroot-external/go-floor.mk, loaded before package/*/*.mk through
 # buildroot-ihost/local.mk, with the tarball hashes in buildroot-external/patches/.
@@ -21,7 +21,7 @@ set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="${GA_REPO_ROOT:-$(cd "$HERE/../../../.." && pwd)}"
-MIN_GO="1.26.9"
+MIN_GO="1.27.5"
 # shellcheck source=../../../../scripts/lib/tree-paths.sh
 . "$REPO_ROOT/scripts/lib/tree-paths.sh"
 EXT="$REPO_ROOT/$GA_LAYER_DIR"
@@ -100,7 +100,7 @@ done
 # or deleting the file, is red. BOSv1.5.1-rc2 shipped x/net 0.55-0.59 and x/crypto
 # 0.48 (GO-2026-6612 / GHSA-rm3j-f69w-wqmq, Critical). Raise when an advisory moves them.
 declare -A MIN_MOD=(
-  [golang.org/x/net]="0.62.0"      # CVE-2026-78661 (html parser, 0.62.0); earlier 0.60.0: GO-2026-6612 Critical (+6603/6610/6611/6617/5942/5026)
+  [golang.org/x/net]="0.64.0"      # CVE-2026-97044 (0.64.0); earlier CVE-2026-78661 (html parser, 0.62.0), 0.60.0: GO-2026-6612 Critical (+6603/6610/6611/6617/5942/5026)
   [golang.org/x/crypto]="0.56.0"   # GHSA-rm3j-f69w-wqmq Critical (0.52.0), GO-2026-6354/6355 (0.56.0)
   [golang.org/x/text]="0.39.0"     # GO-2026-5970
   [golang.org/x/mod]="0.40.0"      # GO-2026-6179/6180
