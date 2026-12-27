@@ -12,6 +12,12 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): Go 1.27.5 and newer Go modules for NetBird, Docker, Telegraf and os-agent
+
+- **Why:** the image scan of BOSv1.6.3-rc2 stopped the build: NetBird embedded grpc-gateway 2.26.3 (CVE-2026-37236, critical).
+- **Go 1.27.3 -> 1.27.5** (fixes in the standard library), **x/net 0.64.0** (CVE-2026-97044) with x/crypto 0.60.0, x/text 0.44.0 and x/mod 0.42.0, **grpc-gateway 2.29.0** in NetBird.
+- **Telegraf** is built without the source of its `github` input. The plugin was never part of our binary, but it blocked the x/crypto update.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): /tmp is watched, cleaned up and larger; containers no longer depend on it (Odoo #2112)
 
 - **Why:** on a field device (2026-12-11) one forgotten 15 MB file filled `/tmp`. runc's helper writes there, so every container health check failed and the Supervisor restarted Zigbee2MQTT every 5 minutes. `ga_disk_guard` only looked at `/mnt/data`. A bench test the same day showed it is worse: with `/tmp` full no container can be created at all.

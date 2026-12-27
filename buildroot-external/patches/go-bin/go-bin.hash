@@ -1,9 +1,9 @@
-# sha256 checksum from https://go.dev/dl/ (GA carry of Go 1.26.9; see GA_GO_VERSION_FLOOR in ../../external.mk)
-sha256  9735d7dcdb65b35d3fa577f04064737c03b89cf1a2b71e6e69fe2f3c6f9fd4ca  go1.26.9.src.tar.gz
-sha256  dea88a548986e02d02f6f24f7ea8a886cd5d6e583419247955a140cd84a74d77  go1.26.9.linux-386.tar.gz
-sha256  42d158b4d8f7b61ac0a830567c940a86098fb7aac52e467a5ebec03ef5cc2f8d  go1.26.9.linux-amd64.tar.gz
-sha256  4a97373d49fcacdcf3694fea368a500b00ee3e963974f3e7514132717632f052  go1.26.9.linux-arm64.tar.gz
-sha256  4e7427224d6200800b8c8b9b05b2cb1868df0fb950f57843cf51b1060d91a0c8  go1.26.9.linux-armv6l.tar.gz
-sha256  a21a65001146ca0c6c022c690d5418f8298c5513a81fb5eed42f6cdb29f40063  go1.26.9.linux-ppc64le.tar.gz
-sha256  4cea4b77caedc8869a4f1f9301ec42b526e09020f72235d019acacd2c4441550  go1.26.9.linux-s390x.tar.gz
+# sha256 checksum from https://go.dev/dl/ (GA carry of Go 1.27.5; see GA_GO_VERSION_FLOOR in ../../go-floor.mk)
+sha256  72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779  go1.27.5.src.tar.gz
+sha256  55e419f43a03c4e560658ffc0ba28b4c7c1e0b7b609305bfc3afebf0f996e1c1  go1.27.5.linux-386.tar.gz
+sha256  174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz
+sha256  6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb  go1.27.5.linux-arm64.tar.gz
+sha256  405cb7f96e3be002c3751cff0ee4ac18a64358e3bb7c4a33321e91efbaca8b66  go1.27.5.linux-armv6l.tar.gz
+sha256  2583e61e6f328806a95eada232b016ef845e8ee0623c71d796873a6da2fe4085  go1.27.5.linux-ppc64le.tar.gz
+sha256  8c5e9f9734743ec4a34ff91fd3fb6a86343b889d3f28fda409917f1c6e946fa3  go1.27.5.linux-s390x.tar.gz
 sha256  911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad  LICENSE
