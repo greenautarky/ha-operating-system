@@ -12,6 +12,15 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): the os-agent download is checked against a hash; the Go module floor hook is tested on the real packages before a bake
+
+- **os-agent hash (changes what a bake accepts):** HAOS's os-agent package ships no hash file, so buildroot took `os-agent-1.14.0-go2.tar.gz` without checking it. `buildroot-external/patches/os-agent/os-agent.hash` now pins the tarball and `LICENSE`. A bake whose download differs stops at the download. The hash comes from two independent downloads that agree (the bake cache's copy of 2026-11-02 and a fresh CI download of 2026-12-24). When the HAOS submodule moves os-agent, this file must move with it.
+- **Why the check:** a bake stopped 35 minutes in, in docker-cli's module floor hook, because `go-modfloor.sum` lacked one go.mod hash the floor set needs. Every pre-check was green: nothing ran `scripts/go-modbump.sh` on the real package sources.
+- **What:** `scripts/check-go-modfloor-live.sh` runs buildroot's own `make <pkg>-patch` for every package `go-modfloor.mk` hooks (seven: containerd, docker-cli, docker-engine, netbird, os-agent, runc, telegraf). That covers the effective versions (container and runc floors included), the hash check of each download, the patches and the hook in strict mode, with the Go version the image builds with. It fails on an unreadable version, fewer than seven packages, a hook that did not run, failed, judged none of the floored modules or (NetBird) did not read its extra floor file, a download without a hash check (only netbird, a git commit pin, is exempt) or the wrong Go. `.github/workflows/go-modfloor-live.yml` runs it on pull requests that change an input (about 6 minutes); it is deliberately not a required check. `tests/gates/go_modfloor_live` (lint) keeps the package list and the path filter honest on every change.
+- **Differences from a bake (documented in the script):** the pre-built Go of the same version instead of the source bootstrap, no cross toolchain, ccache off.
+- **Limits:** iHost configuration only (the DSGW-210's own local.mk, defconfig and docker-engine patch copy are not read); nothing is compiled, so a floor bump that breaks the build still passes; Go packages without a hook (tempio, for example) are not seen.
+- **Proof:** red with one `go-modfloor.sum` line removed (only docker-cli, naming `golang.org/x/crypto@v0.60.0/go.mod`); green on all seven packages with Go 1.27.3.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): Go 1.27.5 and newer Go modules for NetBird, Docker, Telegraf and os-agent
 
 - **Why:** the image scan of BOSv1.6.3-rc2 stopped the build: NetBird embedded grpc-gateway 2.26.3 (CVE-2026-37236, critical).
