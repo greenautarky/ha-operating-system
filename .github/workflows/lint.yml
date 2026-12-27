@@ -688,9 +688,9 @@ jobs:
       - name: Go module floor live check - seven hooked packages, path filter covers every input
         run: bash tests/gates/go_modfloor_live/selftest.sh
 
-      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.26.9 (Odoo #1231) and carry the vendored-module floors hook
-        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9; the buildroot
-        # upstream HAOS pins (haos/buildroot) has 1.26.8. buildroot-external/go-floor.mk (loaded through
+      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.27.5 (Odoo #1231) and carry the vendored-module floors hook
+        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9, CVE-2026-97044 ff. in 1.27.5; the buildroot
+        # upstream HAOS pins (haos/buildroot) has 1.27.3. buildroot-external/go-floor.mk (loaded through
         # buildroot-ihost/local.mk) raises it. This asks buildroot itself what
         # host-go-src version ga_ihost_full_defconfig resolves to, against a
         # PINNED minimum, plus the hash entries and the floor's make semantics
@@ -965,6 +965,17 @@ jobs:
         run: |
           sh tests/ga_tests/ga_manager_guard/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
+
+      - name: Link repair - last rung of the ladder, common gate, action log (Odoo #2112)
+        # Drives the LIVE ga-uplink-ladder, ga-recover and ga-watchdog-log against
+        # one simulated device. Must act: hung Wi-Fi driver, enabled Ethernet with
+        # a dead link, connected without internet. Must not: router off, Ethernet
+        # not enabled, OS install running, more than 3 reboots in a row. Each
+        # rule's mutant goes red on its own case.
+        run: |
+          sh tests/ga_tests/watchdog_log/test.sh
+          sh tests/ga_tests/link_repair/test.sh
+          sh tests/ga_tests/wifi_watchdog/test.sh
 
       - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
         # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB

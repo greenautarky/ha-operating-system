@@ -110,6 +110,7 @@ reset_all() {
   base_conf; rm -f "$W/fallback" "$W/override.conf"; unset OVR DFL
   mkdir -p "$W/sysnet/wt0"
 }
+WDLOG_LIVE="$(dirname "$PUB")/ga-watchdog-log"   # the live log helper (Odoo #2112)
 at()   { echo $(( T0 + $1 )) > "$W/now"; }          # at SECONDS-since-T0
 tick() {
   PATH="$W/bin:/usr/bin:/bin" \
@@ -117,6 +118,7 @@ tick() {
   GA_MESH_SYS_NET="$W/sysnet" GA_MESH_STATE_DIR="$W/state" GA_MESH_STATE_FILE="$W/state/wd.state" \
   GA_MESH_SHARE_FILE="$W/share/ga-mesh-watchdog.json" GA_SHARE_PUBLISH="$PUB" GA_SHARE_STAGE_DIR="$W/stage" \
   GA_MESH_WIFI_LAST_ACTION="$W/wifi_last" GA_MESH_REBOOT_LEDGER="$W/ledger" GA_MESH_OTA_PHASE_FILE="$W/ota_phase" \
+  GA_WDLOG_BIN="$WDLOG_LIVE" GA_WDLOG_DIR="$W/wdlog" GA_WDLOG_SHARE="$W/share/ga-watchdog-actions.json" \
   sh "$WD" > "$W/out" 2>&1
   cat "$W/out" >> "$W/out.all"
 }
@@ -372,6 +374,13 @@ run_test "MWD-76" "NO config file at all: unknown + error-level on every tick, n
 reset_all; _LIB_SAVE="$GA_SERVICES_CONF_LIB"; export GA_SERVICES_CONF_LIB="$W/no-such-lib.sh"; ticks 0 120; export GA_SERVICES_CONF_LIB="$_LIB_SAVE"
 run_test "MWD-77" "the shared loader missing: unknown + error-level (blind, but loudly), no action" \
   "[ \"\$(st verdict)\" = unknown ] && [ -z \"\$(actions)\" ] && grep -q '^<3>ga-mesh-watchdog: unknown: cannot load' '$W/out.all'"
+
+# the common watchdog log (Odoo #2112; numbers 94/95: 90-93 belong to #1351, which is expected to land first)
+reset_all; rm -rf "${W:?}/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-94" "the downup is in the common watchdog log" \
+  "[ \"\$(jq -r '.entries[0]|[.watchdog,.action,.medium]|join(\" \")' '$W/share/ga-watchdog-actions.json')\" = 'mesh-watchdog downup mesh' ]"
+reset_all; rm -rf "${W:?}/wdlog"; : > "$W/wdlog"; echo dead > "$W/mesh"; ticks 0 480
+run_test "MWD-95" "the log cannot be written: the watchdog still acts" "[ \"\$(actions)\" = 'netbird down|netbird up|' ]"
 
 # ═════════════════════════════════════════════ MESH-04 (the device suite's own check)
 # MESH-04 runs ON the device; its command is extracted from the LIVE test.sh

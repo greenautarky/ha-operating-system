@@ -10,6 +10,12 @@ Wants=NetworkManager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/ga-uplink-ladder
+# A hung driver unload must not stop the ladder for good (a oneshot without a start timeout waits for ever).
+# Longest legal run, worst case, in seconds: two re-checks 120 + strike gaps 60 + a verified switch with its rollback 50 +
+# probes 30 + rescan 8 = 268 for the decision part; the last rung adds an Ethernet reset (2+2, reconnect 42, log 2x20) 86 and a
+# driver reload (unload 20, helper modules 45, load 2x20 + 2, reconnect 42, log 2x20) 189 = 543. 720 leaves a margin; on expiry
+# systemd kills the whole group, and the recovery lock (fd 9) is never inherited by the module commands, so it is free.
+TimeoutStartSec=720
 
 # Runs every 2 min. At the default level every run put PID 1's "Starting",
 # "Finished"/"Deactivated" and the script's routine info lines into the

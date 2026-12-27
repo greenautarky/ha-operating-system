@@ -1,7 +1,9 @@
 # Go toolchain floor (GA carry, until the buildroot submodule pins Go >= floor).
 #
-# The buildroot submodule pins GO_VERSION 1.26.8. GO-2026-6604 and GO-2026-6612
-# (Go stdlib) are fixed in Go 1.26.9:
+# The buildroot submodule pins GO_VERSION 1.27.3. CVE-2026-97044, -97048, -97049,
+# -97050 and -97053 (Go stdlib, HIGH) are fixed in Go 1.27.5 (2026-12-24, scan of the
+# BOSv1.6.3-rc2 root filesystem). Before that the floor was 1.26.9, for GO-2026-6604 and
+# GO-2026-6612, when the submodule was on 1.26.8:
 #   https://vuln.go.dev/ID/GO-2026-6604.json
 #   https://vuln.go.dev/ID/GO-2026-6612.json
 #   https://go.dev/doc/devel/release#go1.26.9
@@ -24,7 +26,7 @@
 # (ga_go_floor_version): the bake guard GOTC-01..04 and this override cannot
 # disagree. Remove this file (and the include in local.mk) when the submodule
 # pins Go >= the floor.
-GA_GO_VERSION_FLOOR = 1.26.9
+GA_GO_VERSION_FLOOR = 1.27.5
 
 GA_GO_SUBMODULE_VERSION := $(shell sed -n -E 's/^GO_VERSION[[:space:]]*=[[:space:]]*([0-9]+\.[0-9]+(\.[0-9]+)?)[[:space:]]*$$/\1/p' $(TOPDIR)/package/go/go.mk | head -n 1)
 ifeq ($(GA_GO_SUBMODULE_VERSION),)

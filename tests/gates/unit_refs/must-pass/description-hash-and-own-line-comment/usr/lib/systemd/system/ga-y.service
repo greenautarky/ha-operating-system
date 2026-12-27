@@ -1,0 +1,7 @@
+[Unit]
+Description=Something (Odoo #1234) and more
+[Service]
+Type=oneshot
+# a comment on its own line is legal
+ExecStart=/bin/sh -c "echo a # b"
+TimeoutStartSec=300

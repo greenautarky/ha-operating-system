@@ -42,6 +42,7 @@ WHAT IT CHECKS
       - or a `.device` unit (synthesised from udev at runtime).
     Names containing a specifier (`%i`, `%n`, ...) are not resolvable
     statically and are skipped.
+(c) a directive (other than Description=) with a trailing comment: systemd ignores the whole directive.
 (b) StartLimitIntervalSec / StartLimitInterval / StartLimitBurst /
     StartLimitAction inside `[Service]`.
 
@@ -77,6 +78,8 @@ UNIT_DEP_KEYS = {
     "Upholds", "Conflicts", "OnFailure", "OnSuccess",
 }
 INSTALL_DEP_KEYS = {"WantedBy", "RequiredBy", "UpheldBy", "Also"}
+# whitespace, then # or ; : a comment after a value. Only Description= is exempt (free text, "(Odoo #1234)" is legal).
+TRAILING_COMMENT = re.compile(r"\s[#;]")
 START_LIMIT_KEYS = {
     "StartLimitIntervalSec", "StartLimitInterval", "StartLimitBurst",
     "StartLimitAction",
@@ -192,10 +195,16 @@ def main(argv):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     args = list(argv[1:])
     resolve_trees = []
+    comment_trees = []   # linted for rule (c) only (a board tree whose units name units the other trees do not ship)
     trees = []
     while args:
         a = args.pop(0)
-        if a == "--resolve-from":
+        if a == "--comments-only":
+            if not args:
+                print("ERROR: --comments-only needs a directory", file=sys.stderr)
+                return 2
+            comment_trees.append(args.pop(0))
+        elif a == "--resolve-from":
             if not args:
                 print("ERROR: --resolve-from needs a directory", file=sys.stderr)
                 return 2
@@ -207,6 +216,7 @@ def main(argv):
                  os.path.join(root, "buildroot-ihost")]
         if not resolve_trees:
             resolve_trees = [os.path.join(root, "haos", "buildroot-external")]
+        comment_trees = comment_trees or [os.path.join(root, "buildroot-dsgw210")]
     for t in trees + resolve_trees:
         if not os.path.isdir(t):
             print(f"ERROR: {t} is not a directory", file=sys.stderr)
@@ -273,6 +283,10 @@ def main(argv):
     for u in sorted(parsed):
         rel = os.path.relpath(u, root) if u.startswith(root) else u
         for lineno, section, key, value in parsed[u]:
+            if key != "Description" and TRAILING_COMMENT.search(re.sub(r'"[^"]*"|\'[^\']*\'', '""', value)):
+                findings.append(f"{rel}:{lineno}: {key}= carries a trailing comment — systemd knows no inline "
+                                f"comments (\"Failed to parse ... ignoring\", the directive has NO effect); "
+                                f"put the comment on its own line")
             if section == "Service" and key in START_LIMIT_KEYS:
                 findings.append(f"{rel}:{lineno}: {key}= in [Service] — "
                                 f"belongs in [Unit] (StartLimitIntervalSec= is "
@@ -287,6 +301,19 @@ def main(argv):
                         findings.append(f"{rel}:{lineno}: {key}={name} — no such "
                                         f"unit in the image (not shipped in this "
                                         f"tree, not an Alias=, not in BASE_UNITS)")
+
+    # rule (c) for the trees whose references are not resolved here (the other board)
+    if comment_trees:
+        c_units, _ = collect(comment_trees)
+        if not c_units:
+            print("ERROR: found zero unit files in " + " ".join(comment_trees) + " (comment check)", file=sys.stderr)
+            return 2
+        for u in sorted(c_units):
+            rel = os.path.relpath(u, root) if u.startswith(root) else u
+            for lineno, section, key, value in parse(u):
+                if key != "Description" and TRAILING_COMMENT.search(re.sub(r'"[^"]*"|\'[^\']*\'', '""', value)):
+                    findings.append(f"{rel}:{lineno}: {key}= carries a trailing comment — put the comment on its own line")
+        print(f"check-unit-refs: comment rule over {len(c_units)} more unit files/drop-ins of {' '.join(os.path.basename(t) for t in comment_trees)}")
 
     # Only meaningful over the real tree: a fixture references a handful.
     if not argv[1:]:
