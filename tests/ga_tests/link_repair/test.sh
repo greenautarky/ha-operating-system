@@ -143,6 +143,16 @@ at() { grep -m1 -E "$1" "$S/ev" | cut -d: -f1; }
 log() { jq -r '.entries[]|if .kind=="action" then "\(.seq) \(.watchdog) \(.action) \(.medium)" else "\(.seq) of \(.of) \(.result)" end' "$S/share/w.json" 2>/dev/null | paste -sd';' -; }
 
 # ---- cases --------------------------------------------------------------------
+rec() {   # ARGS of ga-recover; the call is made at second 1000 of a boot, clock 1800000000 (+ CLOCK_ADD)
+    echo 0 > "$S/min"; echo "1000.5 1" > "$S/uptime"; echo $((1800000000 + ${CLOCK_ADD:-0})) > "$S/clock"; : > "$S/out"
+    live "$REC" "$@"; RC=$?
+}
+recd() { echo $((1800000000 + ${CLOCK_ADD:-0})) > "$S/clock"; echo "1000.5 1" > "$S/uptime"; live "$REC" recovered t; }   # the uplink is healthy again
+
+# Each "==" section below is a function. The sections are independent (every case starts with new(),
+# its own directory and boot dirs), so they run in parallel groups; output and counts are printed in
+# section order afterwards, exactly as a serial run prints them (LR_SERIAL=1 runs them one by one).
+sec1() {
 echo "== Wi-Fi"
 new; : > "$S/reload_heals"; run 120
 chk "LR-01 hung driver: one reload after 15 min, online, no reboot" '[ "$(n RELOAD)" = 1 ] && [ "$(at RELOAD)" -ge 15 ] && [ "$(at RELOAD)" -le 26 ] && [ "$(n REBOOT)" = 0 ] && [ -s "$S/route" ]'
@@ -172,7 +182,9 @@ new; : > "$S/reload_heals"; : > "$S/prof"; i=0
 while [ $i -lt 43 ]; do echo "u-old$i|Supervisor wlan0|802-11-wireless|yes|0|$i|Old Net $i" >> "$S/prof"; i=$((i+1)); done
 echo "u-right|Supervisor wlan0|802-11-wireless|yes|0|999|Home Net" >> "$S/prof"; run 60
 chk "LR-11 43 leftover profiles with one name: the right uuid is connected" 'grep -q "^u-right:" "$S/active"'
+}
 
+sec2() {
 echo "== Ethernet"
 new; echo Neighbour > "$S/scan"; : > "$S/eth_ok"; run 1440 10
 chk "LR-20 Ethernet NOT enabled, cable in, a day offline: never touched" '[ "$(n "link:|up:u-eth")" = 0 ] && grep -q "^u-eth|.*|no|" "$S/prof"'
@@ -185,7 +197,9 @@ new; eth_enabled; echo Neighbour > "$S/scan"; echo 0 > "$S/net/eth0/carrier"; ru
 chk "LR-22 no cable: nothing, and the ladder does not even ask ga-recover" '[ "$(n "link:|RELOAD|REBOOT")" = 0 ] && ! grep -q eth-relink "$S/out"'
 new; ETHIF=end0; mv "$S/net/eth0" "$S/net/end0"; echo 'GA_ETH_IFACE=end0' > "$S/board.conf"; eth_enabled; echo Neighbour > "$S/scan"; run 60
 chk "LR-23 DSGW-210: the port is end0" '[ "$(n link:end0-down)" = 1 ] && [ "$(n link:eth0)" = 0 ]'
+}
 
+sec3() {
 echo "== connected, but no internet"
 new; : > "$S/radio_ok"; echo limited > "$S/internet"; run 24
 chk "LR-30 short outage behind the router: nothing" '[ "$(n "RELOAD|REBOOT|link:")" = 0 ] && [ -z "$(log)" ]'
@@ -193,7 +207,9 @@ a=$(n up:u-home); run 336
 chk "LR-31 after 30 min one soft reconnect, only one in 6 h" '[ $(( $(n up:u-home) - a )) = 1 ] && [ "$(log)" = "1 uplink-ladder reconnect wifi" ]'
 run 1080 10
 chk "LR-32 for a day: every 6 h, never a reload or a reboot" '[ $(( $(n up:u-home) - a )) = 4 ] && [ "$(n "RELOAD|REBOOT|link:")" = 0 ]'
+}
 
+sec4() {
 echo "== limits and side effects"
 new; echo activating > "$S/ota"; run 120
 chk "LR-40 OS install running: nothing" '[ "$(n "RELOAD|REBOOT")" = 0 ]'
@@ -212,13 +228,10 @@ boot; run 2
 chk "LR-46 ... and after a reboot the parked profile may connect again" 'grep -q "^u-home|home|802-11-wireless|yes|" "$S/prof"'
 new; : > "$S/radio_ok"; echo "default dev wlan0 scope link" > "$S/route"; echo u-home:home:wlan0 > "$S/active"; echo full > "$S/conn"; run 1440 10
 chk "LR-47 a healthy day: no action, no log entry" '[ "$(n "RELOAD|REBOOT|link:|up:|modify")" = 0 ] && [ ! -e "$S/data/wdlog" ]'
-
-echo "== reboot limits under a bad clock, a bad record, a held guard (Odoo #2112 review)"
-rec() {   # ARGS of ga-recover; the call is made at second 1000 of a boot, clock 1800000000 (+ CLOCK_ADD)
-    echo 0 > "$S/min"; echo "1000.5 1" > "$S/uptime"; echo $((1800000000 + ${CLOCK_ADD:-0})) > "$S/clock"; : > "$S/out"
-    live "$REC" "$@"; RC=$?
 }
-recd() { echo $((1800000000 + ${CLOCK_ADD:-0})) > "$S/clock"; echo "1000.5 1" > "$S/uptime"; live "$REC" recovered t; }   # the uplink is healthy again
+
+sec5() {
+echo "== reboot limits under a bad clock, a bad record, a held guard (Odoo #2112 review)"
 new; rm "$S/timesync"; run 120
 chk "LR-50 no RTC, the clock not set by a time server: reload yes, reboot no, said once" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ] && [ "$(grep -c "^<4>ga-recover: .*held: the clock is not set" "$S/out")" = 1 ] && [ ! -e "$S/data/.ga-wifi-recover-reboots" ]'
 new; L="$S/data/.ga-wifi-recover-reboots"; echo garbage > "$L"; rec act t reboot why
@@ -243,7 +256,9 @@ new; L="$S/data/.ga-wifi-recover-reboots"; printf '1700000000\n1700000100\n17000
 chk "LR-60 ... but not judged by a clock no time server has set" '[ "$(wc -l < "$L")" = 3 ]'
 new; L="$S/data/.ga-wifi-recover-reboots"; echo garbage > "$L"; recd
 chk "LR-61 a damaged record is dropped when the uplink is healthy again" '[ ! -e "$L" ]'
+}
 
+sec6() {
 echo "== bootloader guard (#1351) and the last look before the reboot"
 new; printf '#!/bin/sh\necho "a bootloader write is not verified in this boot"; exit 0\n' > "$S/guard"; chmod +x "$S/guard"; : > "$S/reboot_heals"; run 120
 chk "LR-62 guard active: reload yes, never a reboot, no record, no log entry for it" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ] && grep -q "not verified" "$S/out" && [ ! -e "$S/data/.ga-wifi-recover-reboots" ] && ! log | grep -q " reboot device"'
@@ -259,7 +274,9 @@ new; : > "$S/ota_on_sync"; rec act t reboot why
 chk "LR-67 an OS install starts while the reboot record is synced: no reboot, no record left" '[ $RC = 3 ] && [ "$(n REBOOT)" = 0 ] && [ ! -e "$S/data/.ga-wifi-recover-reboots" ] && grep -q "install" "$S/out"'
 new; : > "$S/sync_fails"; rec act t reboot why
 chk "LR-68 the record cannot be synced to disk: no reboot" '[ $RC = 3 ] && [ "$(n REBOOT)" = 0 ] && [ ! -e "$S/data/.ga-wifi-recover-reboots" ]'
+}
 
+sec7() {
 echo "== the per-device switch can be read, or there is no reboot"
 new; mkdir -p "$S/sup/apps/data/99f1cad4_ga_manager"; GMDIR=; rec act t reboot why; unset GMDIR
 chk "LR-70 add-on data directory resolved, no marker: reboot" '[ $RC = 0 ] && [ "$(n REBOOT)" = 1 ]'
@@ -267,7 +284,9 @@ new; mkdir -p "$S/sup/apps/data/99f1cad4_ga_manager"; : > "$S/sup/apps/data/99f1
 chk "LR-71 ... the marker in the real slug directory: no reboot" '[ $RC = 3 ] && [ "$(n REBOOT)" = 0 ] && grep -q "switched off" "$S/out"'
 new; GMDIR=; rec act t reboot why; unset GMDIR
 chk "LR-72 add-on data directory NOT found (Supervisor not running): the switch cannot be read, so no reboot" '[ $RC = 3 ] && [ "$(n REBOOT)" = 0 ] && grep -q "cannot read the per-device reboot switch" "$S/out"'
+}
 
+sec8() {
 echo "== two callers at once"
 new; : > "$S/reload_heals"; ( SLOW=3 live "$REC" act wifi-watchdog wifi-driver first u-home ) & sleep 1; rec act uplink-ladder wifi-driver second u-home; wait
 chk "LR-73 a second caller while one repair runs: held, one reload only" '[ $RC = 3 ] && grep -q "another recovery is running" "$S/out" && [ "$(n RELOAD)" = 1 ]'
@@ -275,7 +294,9 @@ new; ( SLOW=3 live "$REC" act wifi-watchdog reboot first ) & sleep 1; rec act up
 chk "LR-74 two reboot requests at once: one reboot, one record" '[ "$(n REBOOT)" = 1 ] && [ "$(wc -l < "$S/data/.ga-wifi-recover-reboots")" = 1 ]'
 new; : > "$S/reload_heals"; run 16; echo 16 > "$S/min"; echo "$U.5 1" > "$S/uptime"; echo $((1800000000 + 16*60)) > "$S/clock"; ( SLOW=3 live "$OV/sbin/ga-uplink-ladder" ) & sleep 1; live "$OV/sbin/ga-uplink-ladder"; wait
 chk "LR-75 a second ladder run (carrier trigger) while the first one repairs: one reload, the second does not count" '[ "$(n RELOAD)" = 1 ] && [ "$(n REBOOT)" = 0 ]'
+}
 
+sec9() {
 echo "== where nothing is to be repaired"
 new; : > "$S/prof"; printf 'u-eth|Wired connection 1|802-3-ethernet|no|0|0|\n' > "$S/prof"; rm "$S/timesync"; run 300
 chk "LR-80 customer onboarding / factory, no Wi-Fi profile yet and no network: nothing" '[ "$(n "RELOAD|REBOOT|link:|up:")" = 0 ] && [ -z "$(log)" ]'
@@ -291,17 +312,23 @@ new; i=0; while [ $i -lt 3 ]; do : > "$S/scan"; run 480 10; printf 'Neighbour\nH
 chk "LR-85 router off 8 h every night in a house where the radio hears nothing: no reboot in 3 nights" '[ "$(n REBOOT)" = 0 ]'
 new; i=0; while [ $i -lt 7 ]; do rm -f "$S/radio_ok"; boot; rm -f "$S/timesync"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 4 2; : > "$S/radio_ok"; run 1020 6; i=$((i+1)); done
 chk "LR-86 power cut every evening for a week, router back in 4 min: nothing, no record" '[ "$(n "RELOAD|REBOOT|link:")" = 0 ] && [ ! -e "$S/data/.ga-wifi-recover-reboots" ]'
+}
 
+sec10() {
 echo "== a radio that is not fixable by the driver"
 new; rm -rf "$S/net/wlan0" "$S/mod"/*; : > "$S/mods"; run 60
 chk "LR-90 no Wi-Fi driver module found: the reload fails (logged as failed), then the reboot" '[ "$(n RELOAD)" = 0 ] && [ "$(n REBOOT)" = 1 ] && log | grep -q "wifi-driver wifi;2 of 1 failed"'
 new; : > "$S/rmmod_fails"; run 60
 chk "LR-91 the module cannot be unloaded: reload failed, then the reboot" '[ "$(n RELOAD)" = 0 ] && [ "$(n REBOOT)" = 1 ] && log | grep -q "2 of 1 failed"'
+}
 
+sec11() {
 echo "== repeated failure, counted"
 new; : > "$S/reboot_flaps"; run 8640 10
 chk "LR-92 the radio hangs again an hour after every reboot, for 6 days: three reboots, 24 h apart at least, then no more" '[ "$(n REBOOT)" = 3 ] && [ "$(grep REBOOT "$S/ev" | cut -d: -f1 | awk "NR>1 && \$1-p<1440 {bad=1} {p=\$1} END{exit bad}"; echo $?)" = 0 ]'
+}
 
+sec12() {
 echo "== the 15 and 10 minute limits against a faster ladder (carrier trigger, re-checks)"
 new; : > "$S/reload_heals"; rm "$S/reload_heals"; runs 2400 30
 chk "LR-95 a run every 30 s: the reload comes at 15 min, not earlier; the reboot 10 min after the reload, not earlier" '[ "$(at RELOAD)" -ge 900 ] && [ "$(at RELOAD)" -le 960 ] && [ "$(n RELOAD)" = 1 ] && [ "$(at REBOOT)" -ge $(( $(at RELOAD) + 600 )) ] && [ "$(at REBOOT)" -le $(( $(at RELOAD) + 660 )) ]'
@@ -311,7 +338,9 @@ new; printf '#!/bin/sh\necho "$*" >> "$S/rec.calls"; exit 3\n' > "$W/held-recove
 chk "LR-97 a repair that ga-recover holds (exit 3) does not count: the reload is asked again each tick and the reboot is never asked" '[ "$(grep -c wifi-driver "$S/rec.calls")" -ge 5 ] && ! grep -q reboot "$S/rec.calls"'
 new; printf '#!/bin/sh\necho "$*" >> "$S/rec.calls"; exit 1\n' > "$W/failed-recover"; chmod +x "$W/failed-recover"; RECOVER_BIN="$W/failed-recover"; run 40; unset RECOVER_BIN
 chk "LR-98 a repair that was tried and failed (exit 1) counts: the reboot is asked 10 min later" '[ "$(grep -c wifi-driver "$S/rec.calls")" = 1 ] && grep -q reboot "$S/rec.calls"'
+}
 
+sec13() {
 echo "== review round 2026-12-24: reboot only after a hard attempt, hung modules, held reboots in the log"
 new; : > "$S/radio_ok"; echo limited > "$S/internet"; run 36; rm "$S/radio_ok"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 60
 chk "LR-100 a soft reconnect, the radio dies later: the driver reload comes first, the reboot 10 min after IT (not after the reconnect)" '[ "$(n "up:u-home")" -ge 2 ] && [ "$(n RELOAD)" -ge 1 ] && [ "$(n REBOOT)" = 1 ] && [ "$(at RELOAD)" -lt "$(at REBOOT)" ] && [ $(( $(at REBOOT) - $(at RELOAD) )) -ge 10 ]'
@@ -336,7 +365,9 @@ new; L="$S/data/.ga-wifi-recover-reboots"; printf '1799744400\n' > "$L"; recd
 chk "LR-109 a reboot 2 days 23 h ago: the record stays (the 3 days are not over)" '[ -e "$L" ]'
 new; L="$S/data/.ga-wifi-recover-reboots"; printf '1799737200\n' > "$L"; recd
 chk "LR-110 a reboot 3 days 1 h ago and healthy: the record is forgotten" '[ ! -e "$L" ]'
+}
 
+sec14() {
 echo "== delta review 2026-12-24: stale hard mark, held-log marker, module name"
 new; : > "$S/reload_heals"; echo limited > "$S/internet"; run 36; rm "$S/radio_ok" "$S/reload_heals"; : > "$S/route"; : > "$S/active"; echo none > "$S/conn"; run 80
 chk "LR-111 a reload restored the link but the verdict stayed limited; the radio dies later: a SECOND reload first, the reboot 10 min after that one" '[ "$(grep -E "RELOAD|REBOOT" "$S/ev" | head -n 3 | cut -d: -f2 | tr "\n" " ")" = "RELOAD RELOAD REBOOT " ] && [ $(( $(at REBOOT) - $(grep RELOAD "$S/ev" | sed -n 2p | cut -d: -f1) )) -ge 10 ]'
@@ -348,7 +379,37 @@ new; mkdir -p "$RUNDIR/rec"; rm "$S/net/wlan0/device/driver/module"; printf "evi
 chk "LR-114 a saved module name that is not a module name is not used" '[ $RC = 1 ] && [ "$(n "RELOAD|rmmod")" = 0 ] && grep -q "no Wi-Fi driver module found" "$S/out"'
 new; mkdir -p "$RUNDIR/rec"; echo rtw88_8821cs > "$RUNDIR/rec/wifi-module"; : > "$S/reload_heals"; rec act t wifi-driver why u-home
 chk "LR-115 the module behind the interface (sysfs) wins over a saved name" '[ "$(n "RELOAD:rtw88_8723ds")" = 1 ] && [ "$(n "RELOAD:rtw88_8821cs")" = 0 ]'
+}
 
+# ---- run --------------------------------------------------------------------------------------------
+# Groups balanced by the measured section times (GitHub runner, 2026-12-27: Wi-Fi 7.3 min, where nothing is
+# to be repaired 7.3 min, repeated failure 3.7 min, the rest under 2 min each; 26.5 min serially). The two
+# sections whose cases race two callers against each other (sleep 1 against a 3 s repair) or bound a
+# hung unload by wall time run ALONE afterwards, so a loaded runner cannot make them flaky.
+LR_SECTIONS=14
+LR_GROUPS="1|9|11 12 4|2 3 5 6 7 10 14"
+LR_ALONE="8 13"
+# shellcheck disable=SC2046  # the group lists are split on purpose
+_all="$(printf '%s\n' $(echo "$LR_GROUPS" | tr '|' ' ') $LR_ALONE | sort -n | tr '\n' ' ')"
+[ "$_all" = "$(seq 1 "$LR_SECTIONS" | tr '\n' ' ')" ] || { echo "FAIL: groups do not hold every section exactly once ($_all)"; exit 1; }
+run_sec() { ( pass=0; fail=0; CASE=$(($1 * 1000)); "sec$1" > "$W/out.$1" 2>&1; echo "$pass $fail" > "$W/cnt.$1" ); }
+if [ -n "${LR_SERIAL:-}" ]; then
+    for _n in $(seq 1 "$LR_SECTIONS"); do run_sec "$_n"; done
+else
+    _IFS=$IFS; IFS='|'; set -- $LR_GROUPS; IFS=$_IFS
+    for _g in "$@"; do ( for _n in $_g; do run_sec "$_n"; done ) & done
+    wait
+    for _n in $LR_ALONE; do run_sec "$_n"; done
+fi
+# A section that dies (killed, `exit`, an unset variable under set -u) writes no count: it is a FAIL by
+# name, and the number of finished sections is pinned on top of the number of checks.
+_done=0
+for _n in $(seq 1 "$LR_SECTIONS"); do
+    cat "$W/out.$_n" 2>/dev/null
+    if [ -s "$W/cnt.$_n" ]; then read -r _p _f < "$W/cnt.$_n"; pass=$((pass + _p)); fail=$((fail + _f)); _done=$((_done + 1))
+    else echo "FAIL: section $_n did not finish"; fail=$((fail + 1)); fi
+done
+[ "$_done" -eq "$LR_SECTIONS" ] || { echo "FAIL: $_done of $LR_SECTIONS sections finished"; exit 1; }
 echo "$((pass+fail)) checks, $fail failed"
 [ $((pass+fail)) -eq 87 ] || { echo "FAIL: expected 87 checks"; exit 1; }
 [ "$fail" = 0 ]
