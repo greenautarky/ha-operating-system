@@ -154,8 +154,10 @@ jobs:
   # regression suite for the /share symlink escalation (Vuln-2) — had not run
   # automatically since that workflow was removed. Both suites exit non-zero on
   # failure, so no extra parsing is needed.
-  host-suites:
+  host-suites-1:
+    name: host-suites (1 build tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -182,6 +184,136 @@ jobs:
             timeout 180 sudo apt-get install -y -qq bubblewrap
           }
           command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
+
+      - name: build tests - per-board skips (table held to the live runner)
+        # tests/ga_tests/build_board_skips.tsv turns a FAIL into a SKIP with a
+        # stated reason for one board. The gate checks every row against the live
+        # runner (the glob matches a real failure message, the condition is true
+        # for the board) and drives the runner on a fixture: skipped on its board
+        # with the reason, still FAIL on the iHost and for unlisted checks, and
+        # nothing skipped for a row without a reason, an unknown condition or a
+        # missing table. Red-proven with a runner that ignores the board and a
+        # table with a mistyped glob.
+        run: bash tests/gates/build_board_skips/selftest.sh
+
+      - name: build tests - per-board arch, pin file and Core tag (BLD, VER-09, VER-10)
+        # Drives the live runner on fixture bakes of both boards: the iHost stays on
+        # armv7 + the shared pin file, the DSGW-210 is judged on aarch64 + its own pin
+        # file + a -dev Core only on dev with a -devN label; wrong arch/tarball/digest
+        # must still go red. Red-proven against the pre-change runner.
+        run: |
+          git submodule update --init --depth 1 haos
+          bash tests/gates/build_tests_board_arch/selftest.sh
+
+      - name: build tests - host firewall on every board (Odoo #1591)
+        # tests/gates/board_firewall: the image of each board, assembled from the overlay roots its
+        # defconfig names, has ga-firewall enabled and a ruleset that opens only 22222/80/8123 to the
+        # LAN. Red on a DSGW-210 without the GA-layer overlay, without the enable link, without its
+        # board file, with InfluxDB opened, without the drop rule, without nft.
+        run: |
+          git submodule update --init --depth 1 haos
+          bash tests/gates/board_firewall/selftest.sh
+
+      - name: build tests - firewall forward rule + on-device suite parser (Odoo #1610)
+        # tests/gates/fw_forward_dnat: the forward chain must accept DNAT'd LAN traffic by its ORIGINAL port
+        # (a published container port mapping to :80 must NOT be accepted), and the live
+        # tests/ga_tests/firewall/test.sh must parse recorded real `nft list` output (FW-25..29b could never
+        # pass with the first-brace sed). Red on the pre-change gate and the pre-change suite.
+        run: bash tests/gates/fw_forward_dnat/selftest.sh
+
+      - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
+        # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
+        # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in
+        # GA_BOARDS: no test may fail, everything that passed in the real bake still passes, the
+        # SKIP set is pinned. A build test that assumes one board (arch, machine, channel, pin
+        # file, a package) fails HERE in about 90 s instead of after a 75-90 minute bake
+        # (Odoo #1620). Red proofs re-introduce the historical bugs (VER-09/VER-07/VER-10/XVER-06/
+        # XVER-03/VER-05/GAMCAP-01/WIFI-09/pin file) into a copy of the runner.
+        run: |
+          git submodule update --init --depth 1 haos
+          # fdtget/fdtput/dtc for the live vccio5 DTB generator on the iHost fixture (BLD-VCC-01,
+          # Odoo #1900). Not via apt-install: that action proves a package by a command of the
+          # same name, and device-tree-compiler ships dtc/fdtget/fdtput. Same rules here: every
+          # apt call bounded, 3 attempts, then proven by the command the gate actually runs.
+          if ! command -v fdtput >/dev/null; then
+            for a in 1 2 3; do
+              timeout 180 sudo apt-get update -qq && timeout 180 sudo apt-get install -y -qq device-tree-compiler && break
+              echo "device-tree-compiler attempt $a failed (apt mirror)"; sleep 10
+            done
+          fi
+          command -v fdtput >/dev/null || { echo "::error::fdtput not on PATH — device-tree-compiler not installed (apt mirror, not the change under test)"; exit 1; }
+          bash tests/gates/build_tests_board_matrix/selftest.sh
+
+  host-suites-2:
+    name: host-suites (2 uplink scenarios and the rest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # haos/ is upstream Home Assistant OS, unmodified (HAOS 18.x layout). The
+      # suites below that judge a GA delta of an upstream file read it through
+      # scripts/apply-haos-patches.sh --cat/--export (upstream + the GA patch set,
+      # working tree untouched), and the unit lint resolves upstream unit names
+      # from it. Shallow and non-recursive; a step that needs haos/buildroot
+      # fetches it itself.
+      - name: haos/ submodule (upstream HAOS, shallow)
+        run: git submodule update --init --depth 1 haos
+
+      - name: Install jq, busybox
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq busybox
+
+      # Not through apt-install: that action proves each package by a command
+      # of the same name, and the bubblewrap package installs `bwrap`.
+      - name: Install bubblewrap
+        run: |
+          command -v bwrap >/dev/null 2>&1 || {
+            timeout 180 sudo apt-get update -qq || true
+            timeout 180 sudo apt-get install -y -qq bubblewrap
+          }
+          command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
 
       - name: ga-share-publish (/share symlink hardening)
         # GSP-14 runs the rename with BusyBox mv, the device's mv.
@@ -217,104 +349,6 @@ jobs:
         # origin/master before this change: 25 of 31 checks fail.
         timeout-minutes: 10
         run: sh tests/ga_tests/host_control/test.sh
-
-      - name: OTA downloads use the pinned mesh endpoint
-        # Drives the REAL ga-resolve-ota and ga-rauc-install inside a bubblewrap
-        # sandbox with a curl stub that models a server per address. The
-        # resolver must pin only a mesh endpoint that SERVES the probe object
-        # (403/404/TLS failure = not reachable, non-mesh candidates never
-        # probed); the installer must download with `curl --resolve` to that
-        # pin, run the resolver once when there is none, and fail closed —
-        # never through name resolution. Red-proven against origin/master
-        # before this change: 19 of 21 checks fail.
-        timeout-minutes: 10
-        run: sh tests/ga_tests/ota_fetch/test.sh
-
-      - name: ota_bundle_name — ga-rauc-install asks for haos_<board>-<ver>.raucb
-        # The bake names the bundle after the board; the installer must too.
-        # Red-proven against the pre-change script (4 of 8 fail).
-        timeout-minutes: 5
-        run: sh tests/ga_tests/ota_bundle_name/test.sh
-
-      - name: ota_resume — ga-rauc-install fetches resumably, installs only a verified bundle (Odoo #2136)
-        # The REAL installer with the REAL curl against a REAL HTTPS fixture
-        # (Range, ETag/If-Range, cuts, stalls, 404, refused connections) on a
-        # mesh address inside a network+PID namespace (--kill-child: the
-        # installer's detached reboot cannot outlive a case). Resume after
-        # cuts at ~1.0x wire bytes, stall detection, slot choice by sidecar
-        # (prod fallback only on an HTTP error, never on a network error),
-        # sha256 before install, the request surviving a killed run, a new
-        # request superseding, the status-file seam to ga_manager. Red-proven
-        # against origin/feat/1.6-haos18: 16 of 26 checks fail. dash and
-        # busybox sh (the device's shell).
-        timeout-minutes: 15
-        run: |
-          sh tests/ga_tests/ota_resume/test.sh
-          GA_T_SHELL="busybox sh" sh tests/ga_tests/ota_resume/test.sh
-
-      - name: ota_resume selftest — every guard goes red on its own defect
-        # Mutants of the LIVE installer (fallback on any error, no resume,
-        # no sha256 check, request not persisted, a renamed status key, no
-        # stall detection, no supersede, a stale partial kept after a refused
-        # resume, no per-run deadline, attempts reset per run, no heartbeat,
-        # and for the delta path: no full bundle after a failed delta, the
-        # refusal not remembered or tied to the name, the probe retried, its
-        # partial or its decision lost, the prod slot's delta); each must turn
-        # exactly the named check red. A mutation
-        # target no longer in the script fails the step (rule 51).
-        timeout-minutes: 20
-        run: sh tests/ga_tests/ota_resume/selftest.sh
-
-      - name: ota_delta - OS delta bundle generator + install hook (ADR-0056)
-        # Real rauc (signed verity bundles), unsquashfs, xdelta3; the hook runs
-        # with the RAUC slot-hook environment on file "devices". Covers: a
-        # byte-exact apply, a wrong source, a corrupted/truncated patch, the
-        # memory cap, running-slot detection, dispatch to the target's own hook,
-        # the generator's refusals, the static armv7 decoder under qemu-user
-        # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
-        # it is missing), the static aarch64 decoder of the DSGW-210 the same way
-        # (build-xdelta3.sh aarch64; GA_OTD_REQUIRE_AARCH64), the decoder
-        # architecture pinned per board (OTD-18), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and sixteen mutants of the live hook that must each turn
-        # the named case red. The installer side (delta first, full fallback)
-        # is OTAR-D01..D15 in ota_resume above.
-        timeout-minutes: 20
-        run: |
-          sudo apt-get update -qq
-          # ubuntu-latest (26.04) has no qemu-user-static candidate any more: qemu-user carries the
-          # armv7 emulator. The test looks for the qemu-arm-static NAME, so provide it if the package
-          # only ships qemu-arm; then fail loudly if neither exists (no silent SKIP of OTD-11).
-          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user openssl
-          if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
-            sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
-          fi
-          if ! command -v qemu-aarch64-static >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
-            sudo ln -s "$(command -v qemu-aarch64)" /usr/local/bin/qemu-aarch64-static
-          fi
-          command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
-          command -v qemu-aarch64-static || { echo "::error::no aarch64 qemu emulator after install"; exit 1; }
-          scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
-          scripts/ota-delta/build-xdelta3.sh aarch64 "$RUNNER_TEMP/xdelta3-aarch64"
-          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 \
-            GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
-            bash tests/ga_tests/ota_delta/test.sh
-
-      - name: oci_delta_pin - pinned static ga-oci-delta-apply decoder (WP6 container delta)
-        # Pin machinery only (no docker, no network): the pin file, the patch
-        # sha256 checks of the build script, --verify, the unknown-arch refusal,
-        # and a mutant of the live script that must turn the verify case red.
-        # The build itself is proven by the job oci-delta-build below.
-        timeout-minutes: 5
-        run: bash tests/ga_tests/oci_delta_pin/test.sh
-
-      - name: container_delta_index - container-delta index generator, checker and must-flag fixtures (WP6 W1b/c)
-        # Throwaway test keys only (made per run, deleted with the work dir). Every red case
-        # (unsigned, wrong key, index.json changed after signing, base diff_id mismatch, wrong
-        # arch, wrong board, previous release, OS compatible, ratio >= 0.9 as built, release
-        # mismatch, ...) must be refused BY THE CHECK it names; mutants of the live checker must
-        # let their case through. The generator runs with a fake skopeo and a fake create tool
-        # here; the job oci-delta-build runs it with the real, pinned ga-oci-delta-create.
-        timeout-minutes: 10
-        run: bash tests/ga_tests/container_delta_index/test.sh
 
       - name: gen_expected.sh works from any cwd (the release-train's call shape)
         # The generator computed its output path relative to the CALLER's cwd and
@@ -354,22 +388,6 @@ jobs:
         # builders and units (8 of 16 fail) and by two resolver mutations that
         # print prod instead of unknown (TENV-03, TENV-04 each go red).
         run: sh tests/ga_tests/telemetry_env/test.sh
-
-      - name: Install busybox (the device shell) for the ga-addon-prime test
-        uses: ./.github/actions/apt-install
-        with:
-          packages: busybox-static
-
-      - name: ga-addon-prime works on both ha CLI generations (addons / apps)
-        # Drives the REAL script against a stub hassio_cli in three flavours
-        # (2025.11.x: addons only; 2026.10+: apps, with the addons deprecation
-        # notice on stderr; an old CLI that answers an unknown word with its
-        # root help). Red-proven against the previous script (GA_PRIME_BASELINE_REF; incl. the no-store-reload-probe cases).
-        # Run under busybox sh as well, which is what the device has.
-        run: |
-          set -eu
-          sh tests/ga_tests/addon_prime/test.sh
-          GA_T_SHELL="busybox sh" sh tests/ga_tests/addon_prime/test.sh
       - name: iHost root-password bake hook is wired (ADR-0039 start password)
         # Same checks as the DSGW-210 suite for the iHost board: the defconfig
         # points at the post-fakeroot script and the board post-build runner,
@@ -453,9 +471,6 @@ jobs:
         # connection, an alternative uplink that is dead on every try. The live unit/script files are read.
         run: sh tests/ga_tests/lib/rc2_checks_selftest.sh
 
-      - name: OTA identity suite against the live installer (OTAID-06 with the delta path on, mutants red)
-        run: sh tests/ga_tests/ota_identity_device/selftest.sh
-
       - name: CFG-32..34 judge the HTTP config Core RUNS, not the YAML it ignores
         # Core 2026.8 imports a YAML `http:` block once and then ignores it, so
         # the old YAML greps were green while Core refused every proxied request.
@@ -528,50 +543,12 @@ jobs:
         # an override-replaces-default loader fails LAY-01/03; a hand-sourced
         # `. "$CONF_OVERRIDE"` in a consumer fails LAY-11.
         run: sh tests/ga_tests/services_config/layering.sh
-
-      - name: Mesh path watchdog ladder (Odoo #1263 — acts only with the NetBird cloud up, never during an OTA)
-        # Drives the LIVE ga-mesh-watchdog with stub curl / netbird / systemctl /
-        # ip / busctl / date and a movable clock. Must-not-act: a path that
-        # answers (also "connection refused"), a dead path while the NetBird
-        # cloud is unreachable, an OS install or a queued reboot, a route not
-        # via wt0. Must-act: downup -> restart -> reboot in that order, each
-        # after its cooldown, at most one reboot per 24 h, no loop; every action
-        # and "RECOVERED by <step>" at warning. Red-proven: 29/31 fail with no
-        # script; mutants (no cloud gate, no OTA guard, no reboot cap, no
-        # cooldown, refused=dead, RECOVERED at info) each go red on their cases.
-        run: sh tests/ga_tests/mesh_watchdog/selftest.sh
-
-      - name: Storage-liveness watchdog (Odoo #2098 — pings only while /mnt/data answers; reboot step behind GA_STORAGE_WD_REBOOT)
-        # Drives the LIVE ga-storage-watchdog with stub dd / systemd-notify /
-        # sleep and per-tick fault injection (EIO, hang, slow, corrupt
-        # read-back, vanished file). Must-pass: healthy disk pings every tick,
-        # never-armed and flag-OFF failures keep pinging, recovery. Must-fire:
-        # after arming with the flag ON every fault withholds the ping and
-        # leaves the reason in kmsg. Static: unit WatchdogSec / FailureAction=
-        # reboot-force / Type=notify / enabled, flag default 0. Red-proven by
-        # mutants (always ping, flag ignored, no arming, hang counted ok).
-        run: sh tests/ga_tests/storage_watchdog/selftest.sh
       # A pin ahead of the store is baked and never runs; the suite must see that.
       - name: Versions running (an add-on that does not run its pin must go red)
         run: |
           set -eu
           python3 scripts/gen-running-versions.py --check
           sh tests/ga_tests/versions_running/selftest.sh
-
-      - name: On-device suites of 2026-11-17 to 2026-11-19 - host-side selftests (ga_manager_guard_device, ga_manager_stop, uplink_device, ota_identity_device, resident_info_device, baked_boot_device, storage_watchdog_device, uplink_lte_builtin_device, ota_resume_device)
-        # The standing rule "every feature gets an on-device test" ships seven suites that run on
-        # K31 / DUT2. Their LOGIC is proven here, on every pull request, by driving each LIVE
-        # test.sh (and, for the destructive guard cases, the LIVE ga-manager-guard / ga-rauc-install
-        # / ga-uplink-ladder / ga-storage-watchdog) against stubs of the commands only: a
-        # known-good state must PASS, every broken state and mutant must FAIL on the named check,
-        # the destructive steps must SKIP without GA_TEST_DESTRUCTIVE, DSGW rows must SKIP with
-        # their reason. Both dash and busybox sh (the device's shell).
-        run: |
-          for s in ga_manager_guard_device ga_manager_stop uplink_device ota_identity_device resident_info_device baked_boot_device storage_watchdog_device uplink_lte_builtin_device ota_resume_device rauc_slots ota_update onboarding ethernet_force hardware consent_reset_device; do
-            echo "=== $s"
-            sh tests/ga_tests/$s/selftest.sh || exit 1
-            GA_T_SHELL="busybox sh" sh tests/ga_tests/$s/selftest.sh || exit 1
-          done
 
       - name: PING-03 selftest (gateway from the routing table; dash only - busybox ash runs its own ip/ping applets, so the stubs would not be used)
         run: sh tests/ga_tests/ping/selftest.sh
@@ -640,81 +617,11 @@ jobs:
         # a missing 140 line or unreadable regmap must FAIL, the phandle ->
         # regulator-name resolution must tell vcc_1v8 from vcc_3v3.
         run: sh tests/ga_tests/hw_iodomain/selftest.sh
-
-      - name: GOTC-03/04/05 reject a Go binary built with another toolchain than buildroot pins, below the Go floor, or embedding a vendored x/net, x/crypto, x/text, x/mod below its floor
-        # BOSv1.5.0-rc4 shipped netbird, os-agent and runc built with go1.26.5
-        # while buildroot pinned go1.26.8: buildroot does not recompile a package
-        # when host-go changes. Drives the LIVE scripts/lib/go-toolchain.sh over
-        # must-flag scans (the real rc4 target scan, a version-prefix look-alike,
-        # devel/missing versions, an empty scan) and must-pass scans; two
-        # weakened copies of the verdict (prefix compare, empty scan passes)
-        # must each be caught. GOTC-05 (BOSv1.5.1-rc2: x/net 0.55-0.59, x/crypto
-        # 0.48; Critical) has its own must-flag/must-pass `go version -m` scans,
-        # mutants, the stamp that re-runs the hooks on a reused tree, and the
-        # live GOTC block of run_build_tests.sh over a stub `go`.
-        run: bash tests/ga_tests/build/go_toolchain/selftest.sh
-
-      - name: every NEEDED library of every ELF in the rootfs exists (ELF-01; BOSv1.6.3-dev2 shipped ip/ss/tc needing a removed libtirpc)
-        # scripts/lib/needed-libs.sh against rootfs fixtures built from real host ELFs (complete closure,
-        # one library removed, a symlinked soname, a subdirectory, a stripped fixture, an empty rootfs, no
-        # readelf), and the LIVE ELF-01 block of run_build_tests.sh extracted from the runner.
-        run: bash tests/ga_tests/build/needed_libs/selftest.sh
-
-      - name: SBOM carries a pkg:golang component per module embedded in every Go binary, and fails loudly on Go binaries with zero modules (Odoo #1272)
-        # Buildroot's CycloneDX lists the Go packages, not the modules compiled
-        # into them. Drives the LIVE scripts/go-sbom-merge.py and
-        # ga_go_sbom_augment (reader = ga_go_scan_mods, the one GOTC-05 uses) over
-        # recorded `go version -m` fixtures: purls, dependsOn edges, shared
-        # modules counted once, replace lines, idempotence; must-fail: Go
-        # binaries with zero modules (rc 1), no Go binaries (rc 2), no host go
-        # (rc 2); wiring in generate_sbom; four mutants of the merger caught.
-        run: bash tests/ga_tests/build/go_sbom/selftest.sh
-
-      - name: go-modbump hook - a transitive requirement of the module floors that go-modfloor.sum does not pin fails the hook, naming the module
-        # BOSv1.5.1-rc3: the containerd hook died with "verifying go.mod: missing
-        # GOSUMDB" (x/crypto 0.57.0 -> x/sys 0.48.0 was not pinned; buildroot's Go has
-        # no go.env). Drives the LIVE scripts/go-modbump.sh with the real `go` over a
-        # file:// module universe: complete pins green, missing transitive pin red
-        # (named), tampered download refused, three mutants of the hook caught.
-        run: bash tests/ga_tests/build/go_toolchain/hook_selftest.sh
-
-      # Go module floors name each module once; an override file may only raise a floor
-      # (Thomas 2026-12-16; NetBird had otel twice). Live files, 4 mutants.
-      - name: Go module floors - no duplicate module, overrides only raise
-        run: bash tests/gates/go_modfloor_dupes/selftest.sh
       # The live Go module floor check (.github/workflows/go-modfloor-live.yml) runs the hook on
       # the real packages, but only when an input changes. This keeps its package list (read
       # from go-modfloor.mk, at least seven) and its path filter honest on EVERY change.
       - name: Go module floor live check - seven hooked packages, path filter covers every input
         run: bash tests/gates/go_modfloor_live/selftest.sh
-
-      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.27.5 (Odoo #1231) and carry the vendored-module floors hook
-        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9, CVE-2026-97044 ff. in 1.27.5; the buildroot
-        # upstream HAOS pins (haos/buildroot) has 1.27.3. buildroot-external/go-floor.mk (loaded through
-        # buildroot-ihost/local.mk) raises it. This asks buildroot itself what
-        # host-go-src version ga_ihost_full_defconfig resolves to, against a
-        # PINNED minimum, plus the hash entries and the floor's make semantics
-        # (raise, no downgrade, unreadable go.mk is an error). It needs the
-        # submodule: without it the check fails, it does not skip.
-        # Red on master (host-go-src 1.26.8), green on the fix.
-        run: |
-          git submodule update --init --depth 1 haos
-          git -C haos submodule update --init --depth 1 buildroot
-          bash tests/ga_tests/build/go_toolchain/inputs_check.sh
-          # The same inputs for every other board in scripts/lib/tree-paths.sh:
-          # a board whose defconfig does not reach local.mk would build the
-          # Go packages on the submodule's Go with nothing else noticing.
-          GOTC_BOARD=dsgw210 bash tests/ga_tests/build/go_toolchain/inputs_check.sh
-
-      - name: netbird is built for the board's target arch (iHost arm/7, DSGW-210 arm64)
-        # Asks Buildroot for NETBIRD_GO_ENV on each board's defconfig against
-        # pinned expectations. Red-proven against the hard-coded GOARCH=arm
-        # (the DSGW-210 row fails).
-        run: |
-          set -eu
-          git submodule update --init --depth 1 haos
-          git -C haos submodule update --init --depth 1 buildroot
-          tests/gates/netbird_goarch/check.sh
 
       - name: pkg-inputs rebuilds a package when our patches or configure options for it change
         # Buildroot looks at neither BR2_GLOBAL_PATCH_DIR nor <PKG>_CONF_OPTS once
@@ -798,11 +705,6 @@ jobs:
         # lacks the component, BCI-01) and a shared pin lands in the iHost image
         # (BCI-02).
         run: bash tests/ga_tests/board_components/test.sh
-      - name: lte_rat - the BG96 RAT config is read, never written (Odoo #2187)
-        # Live dsgw210-lte-rat.sh against a fake BG96 on a pty that logs every
-        # command; a committed must-fail fixture (the pre-#2187 QCFG writes)
-        # proves the guard can go red.
-        run: sh tests/ga_tests/lte_rat/test.sh
       - name: power_loss - the DSGW-210 shuts down when input power is lost (Odoo #2274)
         # Live dsgw210-power-loss with stub LED/systemctl and fed charger readings,
         # in sh and in busybox sh; seven mutants must each break their own case.
@@ -811,55 +713,6 @@ jobs:
           sh tests/ga_tests/power_loss/test.sh
           GA_T_SHELL="busybox sh" sh tests/ga_tests/power_loss/test.sh
           make -C buildroot-dsgw210/package/dsgw210-led/src test
-
-      - name: build tests - per-board skips (table held to the live runner)
-        # tests/ga_tests/build_board_skips.tsv turns a FAIL into a SKIP with a
-        # stated reason for one board. The gate checks every row against the live
-        # runner (the glob matches a real failure message, the condition is true
-        # for the board) and drives the runner on a fixture: skipped on its board
-        # with the reason, still FAIL on the iHost and for unlisted checks, and
-        # nothing skipped for a row without a reason, an unknown condition or a
-        # missing table. Red-proven with a runner that ignores the board and a
-        # table with a mistyped glob.
-        run: bash tests/gates/build_board_skips/selftest.sh
-
-      - name: build tests - per-board arch, pin file and Core tag (BLD, VER-09, VER-10)
-        # Drives the live runner on fixture bakes of both boards: the iHost stays on
-        # armv7 + the shared pin file, the DSGW-210 is judged on aarch64 + its own pin
-        # file + a -dev Core only on dev with a -devN label; wrong arch/tarball/digest
-        # must still go red. Red-proven against the pre-change runner.
-        run: |
-          git submodule update --init --depth 1 haos
-          bash tests/gates/build_tests_board_arch/selftest.sh
-
-      - name: Install squashfs-tools for the matrix's synthetic release artefacts
-        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
-
-      - name: build tests - host firewall on every board (Odoo #1591)
-        # tests/gates/board_firewall: the image of each board, assembled from the overlay roots its
-        # defconfig names, has ga-firewall enabled and a ruleset that opens only 22222/80/8123 to the
-        # LAN. Red on a DSGW-210 without the GA-layer overlay, without the enable link, without its
-        # board file, with InfluxDB opened, without the drop rule, without nft.
-        run: |
-          git submodule update --init --depth 1 haos
-          bash tests/gates/board_firewall/selftest.sh
-
-      - name: build tests - firewall forward rule + on-device suite parser (Odoo #1610)
-        # tests/gates/fw_forward_dnat: the forward chain must accept DNAT'd LAN traffic by its ORIGINAL port
-        # (a published container port mapping to :80 must NOT be accepted), and the live
-        # tests/ga_tests/firewall/test.sh must parse recorded real `nft list` output (FW-25..29b could never
-        # pass with the first-brace sed). Red on the pre-change gate and the pre-change suite.
-        run: bash tests/gates/fw_forward_dnat/selftest.sh
-
-      - name: mesh audit counters - real traffic, nothing dropped
-        # tests/gates/mesh_audit: the live ga-mesh-audit next to the live firewall gate in network
-        # namespaces; the same flows with and without it, exact counts, and mutants that drop or
-        # miscount. The second script proves mesh_probe.sh (FW-41/FW-43) and FW-60/61.
-        timeout-minutes: 10
-        run: |
-          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
-          bash tests/gates/mesh_audit/selftest.sh
-          python3 -I tests/gates/mesh_audit/probe_selftest.py
 
       - name: logs leave the device only with a per-device Loki credential
         # tests/gates/fluent_bit_no_anonymous: the live ga-fluent-bit-env against a fake data root
@@ -904,29 +757,6 @@ jobs:
         # deletes the table removes the firewall while containers still run. Red before: 3 of 7.
         run: bash tests/gates/fw_stop_keeps_table/selftest.sh
 
-      - name: build tests - board matrix (ALL build tests on fixture outputs of EVERY board)
-        # Runs the live tests/ga_tests/run_build_tests.sh on fixture build outputs captured from
-        # the real bakes (iHost BOSv1.6.0-rc3, DSGW-210 BOSv1.6.0-dev4), for every board in
-        # GA_BOARDS: no test may fail, everything that passed in the real bake still passes, the
-        # SKIP set is pinned. A build test that assumes one board (arch, machine, channel, pin
-        # file, a package) fails HERE in about 90 s instead of after a 75-90 minute bake
-        # (Odoo #1620). Red proofs re-introduce the historical bugs (VER-09/VER-07/VER-10/XVER-06/
-        # XVER-03/VER-05/GAMCAP-01/WIFI-09/pin file) into a copy of the runner.
-        run: |
-          git submodule update --init --depth 1 haos
-          # fdtget/fdtput/dtc for the live vccio5 DTB generator on the iHost fixture (BLD-VCC-01,
-          # Odoo #1900). Not via apt-install: that action proves a package by a command of the
-          # same name, and device-tree-compiler ships dtc/fdtget/fdtput. Same rules here: every
-          # apt call bounded, 3 attempts, then proven by the command the gate actually runs.
-          if ! command -v fdtput >/dev/null; then
-            for a in 1 2 3; do
-              timeout 180 sudo apt-get update -qq && timeout 180 sudo apt-get install -y -qq device-tree-compiler && break
-              echo "device-tree-compiler attempt $a failed (apt mirror)"; sleep 10
-            done
-          fi
-          command -v fdtput >/dev/null || { echo "::error::fdtput not on PATH — device-tree-compiler not installed (apt mirror, not the change under test)"; exit 1; }
-          bash tests/gates/build_tests_board_matrix/selftest.sh
-
       - name: image archive reader (the baked Supervisor's dns.py for BLD-SUP-DNS / INT-05 / SVC-09*, Odoo #1649)
         # docker-archive + OCI archive, gzip + plain layers, last layer wins, whiteouts, rc 3 absent, rc 2 broken.
         run: bash tests/gates/archive_extract/selftest.sh
@@ -956,38 +786,6 @@ jobs:
       - name: Patch directories - a version directory beside .patch files must go red
         run: ./tests/gates/patch_version_dirs/selftest.sh
 
-      - name: ga-manager-guard (watchdog toggle + revive a dead ga_manager, Odoo #2166)
-        # Drives the LIVE script against a stateful stub of `docker exec hassio_cli ha addons`:
-        # must-flag = crash -> started, toggle off -> on, the Supervisor's 5-attempt give-up ->
-        # started, failing start -> loud ERROR; must-not-flag = running, deliberate-stop marker,
-        # grace period, not installed, Supervisor unreachable. Mutants (marker ignored, toggle
-        # never set, no grace, never starts, never loud) are red.
-        run: |
-          sh tests/ga_tests/ga_manager_guard/test.sh
-          GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
-
-      - name: Link repair - last rung of the ladder, common gate, action log (Odoo #2112)
-        # Drives the LIVE ga-uplink-ladder, ga-recover and ga-watchdog-log against
-        # one simulated device. Must act: hung Wi-Fi driver, enabled Ethernet with
-        # a dead link, connected without internet. Must not: router off, Ethernet
-        # not enabled, OS install running, more than 3 reboots in a row. Each
-        # rule's mutant goes red on its own case.
-        run: |
-          sh tests/ga_tests/watchdog_log/test.sh
-          sh tests/ga_tests/link_repair/test.sh
-          sh tests/ga_tests/wifi_watchdog/test.sh
-
-      - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
-        # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB
-        # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and
-        # young files, private directories, sockets, links, the journal. The firewall
-        # cases need real nft in a network namespace; the suite prints how many cases
-        # ran and fails when any firewall case would be skipped. Red on the guard and
-        # gate before the PR and on every mutation listed in the PR.
-        run: |
-          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
-          bash tests/ga_tests/disk_guard_tmp/test.sh
-
       - name: uplink ladder (fallback staircase decisions)
         # Drives the real ladder script against a stub NetworkManager: healthy
         # devices cost no probe traffic, three confirmed strikes switch, the
@@ -995,11 +793,6 @@ jobs:
         # park. Mutation-proven — each rule has a check that fires when the
         # rule is removed.
         run: sh tests/ga_tests/uplink_ladder/test.sh
-      - name: uplink ladder carrier guards (each guard broken once in a copy of the live script; its own check must go red)
-        # Odoo #2373 review: CARRIER_GAP_S, the empty-default-route and readable-carrier conditions of the shortcut, the tried-bar /
-        # score / park drops on a carrier return, the trial block, the strike reset when no spare was found, RECHECK_MAX and the
-        # end-of-run carrier look. A mutant that survives, or one that no longer applies, is red.
-        run: python3 tests/ga_tests/uplink_ladder/carrier_mutants.py
       - name: NetworkManager dispatcher chain for the uplink ladder (static check + its self-test + the build step 11e)
         run: bash tests/gates/nm_dispatcher/selftest.sh
       - name: uplink ladder scenario matrix (real ladder, 6 h of simulated ticks per scenario, invariants I0-I9, mutants)
@@ -1115,12 +908,6 @@ jobs:
       - name: Device-side jq programs use no regex builtins (no oniguruma on the image)
         run: bash tests/gates/jq_regex/selftest.sh
 
-      # The reset drill is device-only, but its verdict logic is not: the LIVE
-      # script runs against a stubbed transport and must go red on each missing
-      # crash-evidence mechanism and green on a healthy / clean-reboot device.
-      - name: Reset drill assertions go red on each defect, green when healthy
-        run: ./tests/gates/reset_drill/selftest.sh
-
       # A systemd input with Read_From_Tail true skips everything journald held
       # before fluent-bit started: ga-boot-check's UNCLEAN SHUTDOWN line never
       # reached Loki. Every shipped systemd input must read from the start with
@@ -1208,12 +995,6 @@ jobs:
         # in make, with a rule table and make-level cases; exits 1 if fewer than 15 cases ran.
         run: ./tests/gates/rc_bake_source/selftest.sh
 
-      - name: RAUC slot contract (parser + fail-closed)
-        run: sh tests/ga_tests/rauc_slots/test.sh
-
-      - name: RAUC second-slot mirror (must-skip / must-run / must-fail + mutants)
-        run: sh tests/ga_tests/rauc_mirror_slot/test.sh
-
       - name: ga-stage-vendored-components (trusted staging root)
         run: sh tests/ga_tests/stage_components/test.sh
 
@@ -1248,13 +1029,514 @@ jobs:
         # single-quoted echo, turned a PASS into a FAIL on a device run.
         run: sudo env GA_RS_REQUIRE_ALL=1 sh tests/ga_tests/root_shadow/selftest.sh
 
-  # Uplink handovers (Odoo #2239) - its own stage. The HOST part of the handover tests: the real
-  # ga-uplink-ladder ticked against a simulated NetworkManager (failover and return, AP gone, two
-  # Wi-Fi networks, Ethernet, all uplinks gone, reboot mid-failover) plus the counter-tests that must
-  # NOT switch, and the meta-tests that prove each check can go red (mutants of the live ladder,
-  # including the ladder before the #2228 fix). No device is touched. The DEVICE part
-  # (tests/ga_tests/uplink_handover_device) is opt-in and needs a free bench device; it is NOT run
-  # here - this job only runs its dry run and refusal paths. About 2 min.
+  host-suites-3:
+    name: host-suites (3 add-ons and device suites)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # haos/ is upstream Home Assistant OS, unmodified (HAOS 18.x layout). The
+      # suites below that judge a GA delta of an upstream file read it through
+      # scripts/apply-haos-patches.sh --cat/--export (upstream + the GA patch set,
+      # working tree untouched), and the unit lint resolves upstream unit names
+      # from it. Shallow and non-recursive; a step that needs haos/buildroot
+      # fetches it itself.
+      - name: haos/ submodule (upstream HAOS, shallow)
+        run: git submodule update --init --depth 1 haos
+
+      - name: Install jq, busybox
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq busybox
+
+      # Not through apt-install: that action proves each package by a command
+      # of the same name, and the bubblewrap package installs `bwrap`.
+      - name: Install bubblewrap
+        run: |
+          command -v bwrap >/dev/null 2>&1 || {
+            timeout 180 sudo apt-get update -qq || true
+            timeout 180 sudo apt-get install -y -qq bubblewrap
+          }
+          command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
+
+      - name: ga-addon-prime works on both ha CLI generations (addons / apps)
+        # Drives the REAL script against a stub hassio_cli in three flavours
+        # (2025.11.x: addons only; 2026.10+: apps, with the addons deprecation
+        # notice on stderr; an old CLI that answers an unknown word with its
+        # root help). Red-proven against the previous script (GA_PRIME_BASELINE_REF; incl. the no-store-reload-probe cases).
+        # Run under busybox sh as well, which is what the device has.
+        run: |
+          set -eu
+          sh tests/ga_tests/addon_prime/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/addon_prime/test.sh
+
+      - name: On-device suites of 2026-11-17 to 2026-11-19 - host-side selftests (ga_manager_guard_device, ga_manager_stop, uplink_device, ota_identity_device, resident_info_device, baked_boot_device, storage_watchdog_device, uplink_lte_builtin_device, ota_resume_device)
+        # The standing rule "every feature gets an on-device test" ships seven suites that run on
+        # K31 / DUT2. Their LOGIC is proven here, on every pull request, by driving each LIVE
+        # test.sh (and, for the destructive guard cases, the LIVE ga-manager-guard / ga-rauc-install
+        # / ga-uplink-ladder / ga-storage-watchdog) against stubs of the commands only: a
+        # known-good state must PASS, every broken state and mutant must FAIL on the named check,
+        # the destructive steps must SKIP without GA_TEST_DESTRUCTIVE, DSGW rows must SKIP with
+        # their reason. Both dash and busybox sh (the device's shell).
+        run: |
+          for s in ga_manager_guard_device ga_manager_stop uplink_device ota_identity_device resident_info_device baked_boot_device storage_watchdog_device uplink_lte_builtin_device ota_resume_device rauc_slots ota_update onboarding ethernet_force hardware consent_reset_device; do
+            echo "=== $s"
+            sh tests/ga_tests/$s/selftest.sh || exit 1
+            GA_T_SHELL="busybox sh" sh tests/ga_tests/$s/selftest.sh || exit 1
+          done
+
+      - name: GOTC-03/04/05 reject a Go binary built with another toolchain than buildroot pins, below the Go floor, or embedding a vendored x/net, x/crypto, x/text, x/mod below its floor
+        # BOSv1.5.0-rc4 shipped netbird, os-agent and runc built with go1.26.5
+        # while buildroot pinned go1.26.8: buildroot does not recompile a package
+        # when host-go changes. Drives the LIVE scripts/lib/go-toolchain.sh over
+        # must-flag scans (the real rc4 target scan, a version-prefix look-alike,
+        # devel/missing versions, an empty scan) and must-pass scans; two
+        # weakened copies of the verdict (prefix compare, empty scan passes)
+        # must each be caught. GOTC-05 (BOSv1.5.1-rc2: x/net 0.55-0.59, x/crypto
+        # 0.48; Critical) has its own must-flag/must-pass `go version -m` scans,
+        # mutants, the stamp that re-runs the hooks on a reused tree, and the
+        # live GOTC block of run_build_tests.sh over a stub `go`.
+        run: bash tests/ga_tests/build/go_toolchain/selftest.sh
+
+      - name: every NEEDED library of every ELF in the rootfs exists (ELF-01; BOSv1.6.3-dev2 shipped ip/ss/tc needing a removed libtirpc)
+        # scripts/lib/needed-libs.sh against rootfs fixtures built from real host ELFs (complete closure,
+        # one library removed, a symlinked soname, a subdirectory, a stripped fixture, an empty rootfs, no
+        # readelf), and the LIVE ELF-01 block of run_build_tests.sh extracted from the runner.
+        run: bash tests/ga_tests/build/needed_libs/selftest.sh
+
+      - name: SBOM carries a pkg:golang component per module embedded in every Go binary, and fails loudly on Go binaries with zero modules (Odoo #1272)
+        # Buildroot's CycloneDX lists the Go packages, not the modules compiled
+        # into them. Drives the LIVE scripts/go-sbom-merge.py and
+        # ga_go_sbom_augment (reader = ga_go_scan_mods, the one GOTC-05 uses) over
+        # recorded `go version -m` fixtures: purls, dependsOn edges, shared
+        # modules counted once, replace lines, idempotence; must-fail: Go
+        # binaries with zero modules (rc 1), no Go binaries (rc 2), no host go
+        # (rc 2); wiring in generate_sbom; four mutants of the merger caught.
+        run: bash tests/ga_tests/build/go_sbom/selftest.sh
+
+      - name: go-modbump hook - a transitive requirement of the module floors that go-modfloor.sum does not pin fails the hook, naming the module
+        # BOSv1.5.1-rc3: the containerd hook died with "verifying go.mod: missing
+        # GOSUMDB" (x/crypto 0.57.0 -> x/sys 0.48.0 was not pinned; buildroot's Go has
+        # no go.env). Drives the LIVE scripts/go-modbump.sh with the real `go` over a
+        # file:// module universe: complete pins green, missing transitive pin red
+        # (named), tampered download refused, three mutants of the hook caught.
+        run: bash tests/ga_tests/build/go_toolchain/hook_selftest.sh
+
+      # Go module floors name each module once; an override file may only raise a floor
+      # (Thomas 2026-12-16; NetBird had otel twice). Live files, 4 mutants.
+      - name: Go module floors - no duplicate module, overrides only raise
+        run: bash tests/gates/go_modfloor_dupes/selftest.sh
+
+      - name: Go toolchain inputs - the rootfs Go packages are built with Go >= 1.27.5 (Odoo #1231) and carry the vendored-module floors hook
+        # GO-2026-6604 / GO-2026-6612 are fixed in Go 1.26.9, CVE-2026-97044 ff. in 1.27.5; the buildroot
+        # upstream HAOS pins (haos/buildroot) has 1.27.3. buildroot-external/go-floor.mk (loaded through
+        # buildroot-ihost/local.mk) raises it. This asks buildroot itself what
+        # host-go-src version ga_ihost_full_defconfig resolves to, against a
+        # PINNED minimum, plus the hash entries and the floor's make semantics
+        # (raise, no downgrade, unreadable go.mk is an error). It needs the
+        # submodule: without it the check fails, it does not skip.
+        # Red on master (host-go-src 1.26.8), green on the fix.
+        run: |
+          git submodule update --init --depth 1 haos
+          git -C haos submodule update --init --depth 1 buildroot
+          bash tests/ga_tests/build/go_toolchain/inputs_check.sh
+          # The same inputs for every other board in scripts/lib/tree-paths.sh:
+          # a board whose defconfig does not reach local.mk would build the
+          # Go packages on the submodule's Go with nothing else noticing.
+          GOTC_BOARD=dsgw210 bash tests/ga_tests/build/go_toolchain/inputs_check.sh
+
+      - name: netbird is built for the board's target arch (iHost arm/7, DSGW-210 arm64)
+        # Asks Buildroot for NETBIRD_GO_ENV on each board's defconfig against
+        # pinned expectations. Red-proven against the hard-coded GOARCH=arm
+        # (the DSGW-210 row fails).
+        run: |
+          set -eu
+          git submodule update --init --depth 1 haos
+          git -C haos submodule update --init --depth 1 buildroot
+          tests/gates/netbird_goarch/check.sh
+
+  host-suites-4:
+    name: host-suites (4 OTA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # haos/ is upstream Home Assistant OS, unmodified (HAOS 18.x layout). The
+      # suites below that judge a GA delta of an upstream file read it through
+      # scripts/apply-haos-patches.sh --cat/--export (upstream + the GA patch set,
+      # working tree untouched), and the unit lint resolves upstream unit names
+      # from it. Shallow and non-recursive; a step that needs haos/buildroot
+      # fetches it itself.
+      - name: haos/ submodule (upstream HAOS, shallow)
+        run: git submodule update --init --depth 1 haos
+
+      - name: Install jq, busybox
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq busybox
+
+      # Not through apt-install: that action proves each package by a command
+      # of the same name, and the bubblewrap package installs `bwrap`.
+      - name: Install bubblewrap
+        run: |
+          command -v bwrap >/dev/null 2>&1 || {
+            timeout 180 sudo apt-get update -qq || true
+            timeout 180 sudo apt-get install -y -qq bubblewrap
+          }
+          command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
+
+      - name: OTA downloads use the pinned mesh endpoint
+        # Drives the REAL ga-resolve-ota and ga-rauc-install inside a bubblewrap
+        # sandbox with a curl stub that models a server per address. The
+        # resolver must pin only a mesh endpoint that SERVES the probe object
+        # (403/404/TLS failure = not reachable, non-mesh candidates never
+        # probed); the installer must download with `curl --resolve` to that
+        # pin, run the resolver once when there is none, and fail closed —
+        # never through name resolution. Red-proven against origin/master
+        # before this change: 19 of 21 checks fail.
+        timeout-minutes: 10
+        run: sh tests/ga_tests/ota_fetch/test.sh
+
+      - name: ota_bundle_name — ga-rauc-install asks for haos_<board>-<ver>.raucb
+        # The bake names the bundle after the board; the installer must too.
+        # Red-proven against the pre-change script (4 of 8 fail).
+        timeout-minutes: 5
+        run: sh tests/ga_tests/ota_bundle_name/test.sh
+
+      - name: ota_resume — ga-rauc-install fetches resumably, installs only a verified bundle (Odoo #2136)
+        # The REAL installer with the REAL curl against a REAL HTTPS fixture
+        # (Range, ETag/If-Range, cuts, stalls, 404, refused connections) on a
+        # mesh address inside a network+PID namespace (--kill-child: the
+        # installer's detached reboot cannot outlive a case). Resume after
+        # cuts at ~1.0x wire bytes, stall detection, slot choice by sidecar
+        # (prod fallback only on an HTTP error, never on a network error),
+        # sha256 before install, the request surviving a killed run, a new
+        # request superseding, the status-file seam to ga_manager. Red-proven
+        # against origin/feat/1.6-haos18: 16 of 26 checks fail. dash and
+        # busybox sh (the device's shell).
+        timeout-minutes: 15
+        run: |
+          sh tests/ga_tests/ota_resume/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/ota_resume/test.sh
+
+      - name: ota_resume selftest — every guard goes red on its own defect
+        # Mutants of the LIVE installer (fallback on any error, no resume,
+        # no sha256 check, request not persisted, a renamed status key, no
+        # stall detection, no supersede, a stale partial kept after a refused
+        # resume, no per-run deadline, attempts reset per run, no heartbeat,
+        # and for the delta path: no full bundle after a failed delta, the
+        # refusal not remembered or tied to the name, the probe retried, its
+        # partial or its decision lost, the prod slot's delta); each must turn
+        # exactly the named check red. A mutation
+        # target no longer in the script fails the step (rule 51).
+        timeout-minutes: 20
+        run: sh tests/ga_tests/ota_resume/selftest.sh
+
+      - name: ota_delta - OS delta bundle generator + install hook (ADR-0056)
+        # Real rauc (signed verity bundles), unsquashfs, xdelta3; the hook runs
+        # with the RAUC slot-hook environment on file "devices". Covers: a
+        # byte-exact apply, a wrong source, a corrupted/truncated patch, the
+        # memory cap, running-slot detection, dispatch to the target's own hook,
+        # the generator's refusals, the static armv7 decoder under qemu-user
+        # (built by build-xdelta3-armv7.sh; GA_OTD_REQUIRE_ARM fails the step if
+        # it is missing), the static aarch64 decoder of the DSGW-210 the same way
+        # (build-xdelta3.sh aarch64; GA_OTD_REQUIRE_AARCH64), the decoder
+        # architecture pinned per board (OTD-18), a page cache that cannot be dropped, the install-check refusals (#2285 B1), and sixteen mutants of the live hook that must each turn
+        # the named case red. The installer side (delta first, full fallback)
+        # is OTAR-D01..D15 in ota_resume above.
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update -qq
+          # ubuntu-latest (26.04) has no qemu-user-static candidate any more: qemu-user carries the
+          # armv7 emulator. The test looks for the qemu-arm-static NAME, so provide it if the package
+          # only ships qemu-arm; then fail loudly if neither exists (no silent SKIP of OTD-11).
+          sudo apt-get install -y -qq rauc xdelta3 squashfs-tools qemu-user openssl
+          if ! command -v qemu-arm-static >/dev/null 2>&1 && command -v qemu-arm >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-arm)" /usr/local/bin/qemu-arm-static
+          fi
+          if ! command -v qemu-aarch64-static >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
+            sudo ln -s "$(command -v qemu-aarch64)" /usr/local/bin/qemu-aarch64-static
+          fi
+          command -v qemu-arm-static || { echo "::error::no armv7 qemu emulator after install"; exit 1; }
+          command -v qemu-aarch64-static || { echo "::error::no aarch64 qemu emulator after install"; exit 1; }
+          scripts/ota-delta/build-xdelta3-armv7.sh "$RUNNER_TEMP/xdelta3-armv7"
+          scripts/ota-delta/build-xdelta3.sh aarch64 "$RUNNER_TEMP/xdelta3-aarch64"
+          GA_OTD_ARM_STATIC="$RUNNER_TEMP/xdelta3-armv7" GA_OTD_REQUIRE_ARM=1 \
+            GA_OTD_AARCH64_STATIC="$RUNNER_TEMP/xdelta3-aarch64" GA_OTD_REQUIRE_AARCH64=1 \
+            bash tests/ga_tests/ota_delta/test.sh
+
+      - name: oci_delta_pin - pinned static ga-oci-delta-apply decoder (WP6 container delta)
+        # Pin machinery only (no docker, no network): the pin file, the patch
+        # sha256 checks of the build script, --verify, the unknown-arch refusal,
+        # and a mutant of the live script that must turn the verify case red.
+        # The build itself is proven by the job oci-delta-build below.
+        timeout-minutes: 5
+        run: bash tests/ga_tests/oci_delta_pin/test.sh
+
+      - name: container_delta_index - container-delta index generator, checker and must-flag fixtures (WP6 W1b/c)
+        # Throwaway test keys only (made per run, deleted with the work dir). Every red case
+        # (unsigned, wrong key, index.json changed after signing, base diff_id mismatch, wrong
+        # arch, wrong board, previous release, OS compatible, ratio >= 0.9 as built, release
+        # mismatch, ...) must be refused BY THE CHECK it names; mutants of the live checker must
+        # let their case through. The generator runs with a fake skopeo and a fake create tool
+        # here; the job oci-delta-build runs it with the real, pinned ga-oci-delta-create.
+        timeout-minutes: 10
+        run: bash tests/ga_tests/container_delta_index/test.sh
+
+      - name: OTA identity suite against the live installer (OTAID-06 with the delta path on, mutants red)
+        run: sh tests/ga_tests/ota_identity_device/selftest.sh
+
+      - name: RAUC slot contract (parser + fail-closed)
+        run: sh tests/ga_tests/rauc_slots/test.sh
+
+      - name: RAUC second-slot mirror (must-skip / must-run / must-fail + mutants)
+        run: sh tests/ga_tests/rauc_mirror_slot/test.sh
+
+  host-suites-5:
+    name: host-suites (5 guards, mesh and watchdogs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # haos/ is upstream Home Assistant OS, unmodified (HAOS 18.x layout). The
+      # suites below that judge a GA delta of an upstream file read it through
+      # scripts/apply-haos-patches.sh --cat/--export (upstream + the GA patch set,
+      # working tree untouched), and the unit lint resolves upstream unit names
+      # from it. Shallow and non-recursive; a step that needs haos/buildroot
+      # fetches it itself.
+      - name: haos/ submodule (upstream HAOS, shallow)
+        run: git submodule update --init --depth 1 haos
+
+      - name: Install jq, busybox
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq busybox
+
+      # Not through apt-install: that action proves each package by a command
+      # of the same name, and the bubblewrap package installs `bwrap`.
+      - name: Install bubblewrap
+        run: |
+          command -v bwrap >/dev/null 2>&1 || {
+            timeout 180 sudo apt-get update -qq || true
+            timeout 180 sudo apt-get install -y -qq bubblewrap
+          }
+          command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
+
+      - name: Mesh path watchdog ladder (Odoo #1263 — acts only with the NetBird cloud up, never during an OTA)
+        # Drives the LIVE ga-mesh-watchdog with stub curl / netbird / systemctl /
+        # ip / busctl / date and a movable clock. Must-not-act: a path that
+        # answers (also "connection refused"), a dead path while the NetBird
+        # cloud is unreachable, an OS install or a queued reboot, a route not
+        # via wt0. Must-act: downup -> restart -> reboot in that order, each
+        # after its cooldown, at most one reboot per 24 h, no loop; every action
+        # and "RECOVERED by <step>" at warning. Red-proven: 29/31 fail with no
+        # script; mutants (no cloud gate, no OTA guard, no reboot cap, no
+        # cooldown, refused=dead, RECOVERED at info) each go red on their cases.
+        run: sh tests/ga_tests/mesh_watchdog/selftest.sh
+
+      - name: Storage-liveness watchdog (Odoo #2098 — pings only while /mnt/data answers; reboot step behind GA_STORAGE_WD_REBOOT)
+        # Drives the LIVE ga-storage-watchdog with stub dd / systemd-notify /
+        # sleep and per-tick fault injection (EIO, hang, slow, corrupt
+        # read-back, vanished file). Must-pass: healthy disk pings every tick,
+        # never-armed and flag-OFF failures keep pinging, recovery. Must-fire:
+        # after arming with the flag ON every fault withholds the ping and
+        # leaves the reason in kmsg. Static: unit WatchdogSec / FailureAction=
+        # reboot-force / Type=notify / enabled, flag default 0. Red-proven by
+        # mutants (always ping, flag ignored, no arming, hang counted ok).
+        run: sh tests/ga_tests/storage_watchdog/selftest.sh
+      - name: lte_rat - the BG96 RAT config is read, never written (Odoo #2187)
+        # Live dsgw210-lte-rat.sh against a fake BG96 on a pty that logs every
+        # command; a committed must-fail fixture (the pre-#2187 QCFG writes)
+        # proves the guard can go red.
+        run: sh tests/ga_tests/lte_rat/test.sh
+
+      - name: mesh audit counters - real traffic, nothing dropped
+        # tests/gates/mesh_audit: the live ga-mesh-audit next to the live firewall gate in network
+        # namespaces; the same flows with and without it, exact counts, and mutants that drop or
+        # miscount. The second script proves mesh_probe.sh (FW-41/FW-43) and FW-60/61.
+        timeout-minutes: 10
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/gates/mesh_audit/selftest.sh
+          python3 -I tests/gates/mesh_audit/probe_selftest.py
+
+      - name: ga-manager-guard (watchdog toggle + revive a dead ga_manager, Odoo #2166)
+        # Drives the LIVE script against a stateful stub of `docker exec hassio_cli ha addons`:
+        # must-flag = crash -> started, toggle off -> on, the Supervisor's 5-attempt give-up ->
+        # started, failing start -> loud ERROR; must-not-flag = running, deliberate-stop marker,
+        # grace period, not installed, Supervisor unreachable. Mutants (marker ignored, toggle
+        # never set, no grace, never starts, never loud) are red.
+        run: |
+          sh tests/ga_tests/ga_manager_guard/test.sh
+          GA_T_SHELL="busybox sh" sh tests/ga_tests/ga_manager_guard/test.sh
+
+      - name: Disk guard for /tmp (Odoo #2112 - a full /tmp fails every container health check)
+        # The LIVE ga_disk_guard and ga-host-stats in a sandbox with a real 15 MB
+        # /tmp. Must delete: old files nobody uses. Must keep: open, mapped and
+        # young files, private directories, sockets, links, the journal. The firewall
+        # cases need real nft in a network namespace; the suite prints how many cases
+        # ran and fails when any firewall case would be skipped. Red on the guard and
+        # gate before the PR and on every mutation listed in the PR.
+        run: |
+          command -v nft >/dev/null 2>&1 || [ -x /usr/sbin/nft ] || sudo apt-get install -y -qq nftables
+          bash tests/ga_tests/disk_guard_tmp/test.sh
+      - name: uplink ladder carrier guards (each guard broken once in a copy of the live script; its own check must go red)
+        # Odoo #2373 review: CARRIER_GAP_S, the empty-default-route and readable-carrier conditions of the shortcut, the tried-bar /
+        # score / park drops on a carrier return, the trial block, the strike reset when no spare was found, RECHECK_MAX and the
+        # end-of-run carrier look. A mutant that survives, or one that no longer applies, is red.
+        run: python3 tests/ga_tests/uplink_ladder/carrier_mutants.py
+
+      # The reset drill is device-only, but its verdict logic is not: the LIVE
+      # script runs against a stubbed transport and must go red on each missing
+      # crash-evidence mechanism and green on a healthy / clean-reboot device.
+      - name: Reset drill assertions go red on each defect, green when healthy
+        run: ./tests/gates/reset_drill/selftest.sh
+
+  host-suites-6:
+    name: host-suites (6 link repair and Wi-Fi watchdog)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # haos/ is upstream Home Assistant OS, unmodified (HAOS 18.x layout). The
+      # suites below that judge a GA delta of an upstream file read it through
+      # scripts/apply-haos-patches.sh --cat/--export (upstream + the GA patch set,
+      # working tree untouched), and the unit lint resolves upstream unit names
+      # from it. Shallow and non-recursive; a step that needs haos/buildroot
+      # fetches it itself.
+      - name: haos/ submodule (upstream HAOS, shallow)
+        run: git submodule update --init --depth 1 haos
+
+      - name: Install jq, busybox
+        uses: ./.github/actions/apt-install
+        with:
+          packages: jq busybox
+
+      # Not through apt-install: that action proves each package by a command
+      # of the same name, and the bubblewrap package installs `bwrap`.
+      - name: Install bubblewrap
+        run: |
+          command -v bwrap >/dev/null 2>&1 || {
+            timeout 180 sudo apt-get update -qq || true
+            timeout 180 sudo apt-get install -y -qq bubblewrap
+          }
+          command -v bwrap || { echo "::error::bwrap not on PATH after install"; exit 1; }
+
+      - name: Install busybox (the device shell) for the ga-addon-prime test
+        uses: ./.github/actions/apt-install
+        with:
+          packages: busybox-static
+
+      - name: Install squashfs-tools for the matrix's synthetic release artefacts
+        run: command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+
+      # Added by scripts/ci/host_suites_shards.py: the single host-suites job installed these
+      # inline in earlier steps (ota_delta, the board matrix, the nftables / busybox suites) and
+      # later steps relied on them (pstore/ramoops needs dtc). Every shard gets them.
+      - name: Install the tools that earlier steps of the single job left installed
+        run: |
+          timeout 300 sudo apt-get update -qq || true
+          timeout 300 sudo apt-get install -y -qq --no-install-recommends \
+            device-tree-compiler nftables busybox-static rauc xdelta3 squashfs-tools qemu-user openssl
+          for c in dtc fdtget nft busybox rauc xdelta3 unsquashfs qemu-arm openssl; do
+            command -v "$c" >/dev/null || [ -x "/usr/sbin/$c" ] || { echo "::error::$c missing after the install"; exit 1; }
+          done
+
+      - name: Link repair - last rung of the ladder, common gate, action log (Odoo #2112)
+        # Drives the LIVE ga-uplink-ladder, ga-recover and ga-watchdog-log against
+        # one simulated device. Must act: hung Wi-Fi driver, enabled Ethernet with
+        # a dead link, connected without internet. Must not: router off, Ethernet
+        # not enabled, OS install running, more than 3 reboots in a row. Each
+        # rule's mutant goes red on its own case.
+        run: |
+          sh tests/ga_tests/watchdog_log/test.sh
+          sh tests/ga_tests/link_repair/test.sh
+          sh tests/ga_tests/wifi_watchdog/test.sh
+
+  # The one check name branch protection and people read. Red unless EVERY shard succeeded:
+  # a failed, cancelled or skipped shard is red (if: always() makes this job run in all cases,
+  # the step judges each result itself). It also re-checks the split from the live file:
+  # every suite step in exactly one shard, every shard with the same setup prelude.
+  host-suites:
+    if: always()
+    needs: [host-suites-1, host-suites-2, host-suites-3, host-suites-4, host-suites-5, host-suites-6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: PyYAML for the checker
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet "PyYAML==6.0.2"
+      - name: every shard succeeded (failed, cancelled or skipped is red)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/host_suites_shards.py results .github/workflows/lint.yml
+      - name: every suite step runs in exactly one shard
+        run: python3 scripts/ci/host_suites_shards.py check .github/workflows/lint.yml
+
   uplink-handover:
     runs-on: ubuntu-latest
     steps:
@@ -1332,6 +1614,13 @@ jobs:
         run: git submodule update --init --depth 1 haos
       - name: Gate self-tests (each pattern fires on known-bad, stays quiet on known-good)
         run: ./tests/gates/run_gate_selftests.sh
+      # host-suites runs as parallel shards plus one aggregator (scripts/ci/host_suites_shards.py):
+      # the checker's fixtures over the live lint.yml - a dropped, duplicated or misplaced step,
+      # an aggregator that skips a shard or does not always run, and every shard result.
+      - name: host-suites shards - every suite step in exactly one shard, aggregator red on any non-success
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet "PyYAML==6.0.2"
+          bash tests/gates/host_suites_shards/selftest.sh
       - name: No grep -q pipelines under pipefail (red demonstrations + lint fixtures + live scan)
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet "PyYAML==6.0.2"
