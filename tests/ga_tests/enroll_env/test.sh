@@ -277,5 +277,20 @@ run_enroll "" ep-full
 run_test "ENV-EP-09" "full enrol with the directory present publishes it in the same run (must-pass)" \
   "[ \"\$(cat '$W/ep-full.rc')\" = 0 ] && jq -e '.fleet_url_ip == \"http://198.51.100.9:8090\"' '$W/gmdata/ga-host-fleet.json' >/dev/null"
 
+# One question to Docker per run: while dockerd is still starting, `docker inspect` blocks until
+# the resolver's own timeout (10 s). Two resolver calls ran past the unit's start timeout on the
+# first boot after an OS update (seen on a bench device with BOSv1.6.3-rc2, 2026-12-28).
+mkdir -p "$W/dkbin" "$W/sup/apps/data/99f1cad4_ga_manager"; : > "$W/dk.calls"
+printf '#!/bin/sh\necho "$*" >> "%s/dk.calls"\necho 2026.10.5.6\n' "$W" > "$W/dkbin/docker"; chmod +x "$W/dkbin/docker"
+DRL="$SCRIPT_DIR/../../../buildroot-external/rootfs-overlay/usr/libexec/ga-data-root.sh"
+env -u GA_GM_DATA_DIR PATH="$W/dkbin:$PATH" GA_SUPERVISOR_DIR="$W/sup" GA_DATA_ROOT_LIB="$DRL" GA_RELEASE_FILE="$W/ga-release" GA_GM_HOST_FLEET="$GMF" GA_ENROLL_ENDPOINT_FILE="$W/endpoint.json" GA_SHARE_PUBLISH="$PUB" GA_SHARE_STAGE_DIR="$W/stage" sh "$GMR" >"$W/dk.out" 2>&1
+run_test "ENV-EP-10" "ga-gm-host-release asks Docker for the data root exactly once and still publishes both files" \
+  "[ \"\$(grep -c inspect '$W/dk.calls')\" = 1 ] && jq -e .fleet_url '$W/sup/apps/data/99f1cad4_ga_manager/ga-host-fleet.json' >/dev/null && grep -q BOSv1.6.2 '$W/sup/apps/data/99f1cad4_ga_manager/ga-host-release'"
+UD="$SCRIPT_DIR/../../../buildroot-external/rootfs-overlay/usr/lib/systemd/system"
+for _u in ga-gm-host-release.service ga-gm-host-release-install.service; do
+  run_test "ENV-EP-11" "$_u (read LIVE): start timeout at least 20 s above the resolver's own 10 s wait" \
+    "grep -q 'timeout 10\"' '$DRL' && s=\$(sed -n 's/^TimeoutStartSec=\\([0-9]*\\)s\$/\\1/p' '$UD/$_u') && [ -n \"\$s\" ] && [ \"\$s\" -ge 30 ]"
+done
+
 rm -rf "$W" 2>/dev/null
 suite_end

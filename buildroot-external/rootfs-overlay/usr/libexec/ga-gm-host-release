@@ -28,7 +28,8 @@
 # never created here: before the add-on is installed there is nobody to tell.
 #
 # GA_GM_DATA_DIR / GA_RELEASE_FILE / GA_SHARE_PUBLISH relocate the paths (host
-# tests only; nothing on a device sets them).
+# tests only; no unit sets them. This script itself passes GA_GM_DATA_DIR on to
+# ga-gm-host-fleet).
 set -u
 
 if [ -n "${GA_GM_DATA_DIR:-}" ]; then
@@ -50,7 +51,11 @@ log() { echo "ga-gm-host-release: $*" >&2; }
 # boot and when the data directory first appears, so a fresh device gets it as soon as
 # ga_manager is installed. Independent of the release label below: a failure here
 # neither blocks nor is blocked by it.
-"${GA_GM_HOST_FLEET:-/usr/libexec/ga-gm-host-fleet}" || log "WARNING: ga-gm-host-fleet did not publish the fleet endpoint"
+#
+# The directory resolved above is handed over: the resolver asks Docker (up to 10 s while
+# dockerd is still starting), and asking it a second time ran past this unit's start timeout
+# on the first boot after an OS update.
+GA_GM_DATA_DIR="$GM_DATA_DIR" "${GA_GM_HOST_FLEET:-/usr/libexec/ga-gm-host-fleet}" || log "WARNING: ga-gm-host-fleet did not publish the fleet endpoint"
 
 if [ -L "$GM_DATA_DIR" ] || [ ! -d "$GM_DATA_DIR" ]; then
     log "no ga_manager data directory at $GM_DATA_DIR (add-on not installed yet) — nothing written"
