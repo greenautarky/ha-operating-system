@@ -54,7 +54,7 @@ log() { echo "ga-gm-host-release: $*" >&2; }
 #
 # The directory resolved above is handed over: the resolver asks Docker (up to 10 s while
 # dockerd is still starting), and asking it a second time ran past this unit's start timeout
-# on the first boot after an OS update.
+# at every boot (Odoo #2267).
 GA_GM_DATA_DIR="$GM_DATA_DIR" "${GA_GM_HOST_FLEET:-/usr/libexec/ga-gm-host-fleet}" || log "WARNING: ga-gm-host-fleet did not publish the fleet endpoint"
 
 if [ -L "$GM_DATA_DIR" ] || [ ! -d "$GM_DATA_DIR" ]; then

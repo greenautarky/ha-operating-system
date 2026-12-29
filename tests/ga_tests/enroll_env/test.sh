@@ -278,8 +278,8 @@ run_test "ENV-EP-09" "full enrol with the directory present publishes it in the 
   "[ \"\$(cat '$W/ep-full.rc')\" = 0 ] && jq -e '.fleet_url_ip == \"http://198.51.100.9:8090\"' '$W/gmdata/ga-host-fleet.json' >/dev/null"
 
 # One question to Docker per run: while dockerd is still starting, `docker inspect` blocks until
-# the resolver's own timeout (10 s). Two resolver calls ran past the unit's start timeout on the
-# first boot after an OS update (seen on a bench device with BOSv1.6.3-rc2, 2026-12-28).
+# the resolver's own timeout (10 s). Two resolver calls ran past the unit's start timeout at
+# every boot since BOSv1.6.2 (Odoo #2267).
 mkdir -p "$W/dkbin" "$W/sup/apps/data/99f1cad4_ga_manager"; : > "$W/dk.calls"
 printf '#!/bin/sh\necho "$*" >> "%s/dk.calls"\necho 2026.10.5.6\n' "$W" > "$W/dkbin/docker"; chmod +x "$W/dkbin/docker"
 DRL="$SCRIPT_DIR/../../../buildroot-external/rootfs-overlay/usr/libexec/ga-data-root.sh"
