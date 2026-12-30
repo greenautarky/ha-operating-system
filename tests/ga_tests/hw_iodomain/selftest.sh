@@ -223,4 +223,34 @@ show_verdict ISO-74 "without a journal: dmesg fallback, and its rotated content 
 _c=$(grep -n 'iod_klog_capture "\$_dm"' "$HERE/test.sh" | head -n1 | cut -d: -f1)
 _p=$(grep -n 'iod_pinconf_verdict "\${_pc' "$HERE/test.sh" | head -n1 | cut -d: -f1)
 show_verdict ISO-75 "test.sh captures the kernel log before the IOD-06 pinconf read" "$([ -n "$_c" ] && [ -n "$_p" ] && [ "$_c" -lt "$_p" ] && echo 0 || echo 1)" "capture line ${_c:-none}, pinconf line ${_p:-none}"
+# --- IOD-07 after a long uptime: the journal lost the boot, the trail did not --------
+# The trail fixture is WRITTEN BY THE LIVE ga-journal-trail (a fake journalctl is its input),
+# so a change to the marker or the line format turns these red.
+JT="$HERE/../../../buildroot-external/rootfs-overlay/usr/libexec/ga-journal-trail"
+[ -x "$JT" ] || [ -f "$JT" ] || { echo "FATAL: $JT missing"; exit 1; }
+trail() { # <name> <kernel message>  -> $T/<name>/trail.log, boot id abcdef01
+  mkdir -p "$T/$1/proc/sys/kernel/random" "$T/$1/bin"
+  cat > "$T/$1/bin/journalctl" <<EOF
+#!/bin/sh
+case " \$* " in *" -k "*) printf '{"__REALTIME_TIMESTAMP":"1000000","PRIORITY":"3","_TRANSPORT":"kernel","SYSLOG_IDENTIFIER":"kernel","MESSAGE":"%s"}\\n' "$2" ;; esac
+EOF
+  chmod +x "$T/$1/bin/journalctl"
+  GA_JT_DIR="$T/$1/d" GA_JT_RUN="$T/$1/run" GA_JT_JOURNALCTL="$T/$1/bin/journalctl" GA_JT_PROC="$T/$1/proc" \
+    GA_JT_SYS="$T/$1/nosys" GA_JT_MIN_FREE_KB=1 GA_JT_BOOT_ID=abcdef01-2345 sh "$JT" flush >/dev/null 2>&1
+  [ -s "$T/$1/d/trail.log" ] || { echo "FATAL: the live ga-journal-trail wrote nothing"; exit 1; }
+}
+trail ok "some unrelated driver warning"
+trail bad "rockchip-iodomain fe020000.syscon:io-domains: Couldn't write to GRF"
+v() { OUT=$(iod_klog_verdict "$1" "$2" "$3"); RC=$?; }
+is_rc() { show_verdict "$1" "$2" "$([ "$RC" = "$3" ] && echo 0 || echo 1)" "rc=$RC (want $3): $OUT"; }
+v "$T/k-rotated" "$T/ok/d" abcdef01;  is_rc ISO-90 "journal lost the boot, trail of this boot is clean -> PASS" 0
+v "$T/k-rotated" "$T/bad/d" abcdef01; is_rc ISO-91 "boot-time error that only the trail still has -> FAIL" 1
+v "$T/k-rotated" "$T/bad/d" 99999999; is_rc ISO-92 "trail holds only ANOTHER boot -> NOT OBSERVABLE (2), not a pass" 2
+v "$T/k-rotated" "$T/none" abcdef01;  is_rc ISO-93 "no trail at all -> NOT OBSERVABLE (2)" 2
+v "$T/k-rotated" "$T/ok/d" "";        is_rc ISO-94 "boot id unreadable -> NOT OBSERVABLE (2)" 2
+{ cat "$T/k-rotated"; echo "[ 900.0] x May damage SoC"; } > "$T/k-late"
+v "$T/k-late" "$T/none" abcdef01;     is_rc ISO-95 "error still in the rotated log -> FAIL, trail or not" 1
+: > "$T/k-empty"; v "$T/k-empty" "$T/ok/d" abcdef01; is_rc ISO-96 "no kernel log at all -> FAIL, the trail does not excuse it" 1
+mkdir -p "$T/gap"; { cat "$T/ok/d/trail.log"; echo "2026-01-01T00:00:00Z ga-journal-trail: FLUSH CAPPED - 90000 bytes selected"; } > "$T/gap/trail.log"
+v "$T/k-rotated" "$T/gap" abcdef01;   is_rc ISO-97 "capped flush in this boot's trail -> NOT OBSERVABLE (2)" 2
 suite_end

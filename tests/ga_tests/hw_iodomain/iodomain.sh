@@ -248,6 +248,45 @@ iod_dmesg_verdict() {
   echo "no io-domain error strings in the kernel log of the whole boot"; return 0
 }
 
+# iod_boot_id — first 8 hex of the running boot's id, as ga-journal-trail writes it
+iod_boot_id() {
+  _b=${IOD_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)}
+  printf '%s' "$_b" | tr -d '-' | head -c 8
+}
+
+# iod_trail_section <trail dir> <boot id> — the part of ga-journal-trail's log that
+# belongs to this boot (from its "===== boot <id> " marker on). rc 1 = no marker.
+iod_trail_section() {
+  [ -n "$2" ] || return 1
+  cat "$1/trail.log.1" "$1/trail.log" 2>/dev/null | awk -v m="===== boot $2 " '
+    index($0, "===== boot ") { on = index($0, m) ? 1 : 0 }
+    on { print; n++ }
+    END { exit n ? 0 : 1 }'
+}
+
+# iod_klog_verdict <kernel-log-file> <trail dir> <boot id> — IOD-07 on a device of any
+# uptime. The volatile journal (64 MB) drops the boot lines after about half a day,
+# while ga-journal-trail has already kept every kernel line of warning level or worse of
+# this boot on the data partition (the three error strings are dev_err / dev_crit).
+#   rc 0  no error string, and the whole boot was looked at (log or trail)
+#   rc 1  an error string (in either), or no kernel log at all
+#   rc 2  NOT OBSERVABLE: the log lost the boot and the trail cannot stand in
+iod_klog_verdict() {
+  _v=$(iod_dmesg_verdict "$1") && { printf '%s\n' "$_v"; return 0; }
+  if [ ! -s "$1" ] || grep -qE "$IOD_DMESG_BAD" "$1"; then printf '%s\n' "$_v"; return 1; fi
+  if ! _sec=$(iod_trail_section "$2" "$3"); then
+    echo "kernel log no longer reaches back to the boot and the journal trail ($2) has no section for this boot — boot-time io-domain errors are NOT observable"
+    return 2
+  fi
+  _h=$(printf '%s\n' "$_sec" | grep -E "$IOD_DMESG_BAD" | head -n3)
+  [ -z "$_h" ] || { printf 'journal trail of this boot: %s\n' "$_h"; return 1; }
+  if printf '%s\n' "$_sec" | grep -qE 'FLUSH CAPPED|journal query failed'; then
+    echo "kernel log no longer reaches back to the boot and the journal trail of this boot has a gap (capped flush or failed query) — NOT observable"
+    return 2
+  fi
+  echo "no io-domain error strings: boot part from the journal trail of this boot, rest from the kernel log"; return 0
+}
+
 # iod_eth_verdict <speed> <duplex> <phy_id> <carrier_changes_before> <after> <rx_before> <rx_after>
 iod_eth_verdict() {
   _bad=0
