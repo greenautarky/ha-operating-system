@@ -24,7 +24,8 @@
 # target is replaced, never followed.
 #
 # GA_GM_DATA_DIR / GA_ENROLL_ENDPOINT_FILE / GA_SHARE_PUBLISH relocate the paths
-# (host tests only; nothing on a device sets them).
+# (host tests; on a device only ga-gm-host-release sets GA_GM_DATA_DIR, to the
+# directory it has just resolved, so Docker is asked once and not twice).
 set -u
 
 SRC="${GA_ENROLL_ENDPOINT_FILE:-/mnt/data/ga-enroll-endpoint.json}"

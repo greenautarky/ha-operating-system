@@ -12,6 +12,12 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): ga-gm-host-release no longer runs into its start timeout at boot
+
+- **Why:** since BOSv1.6.2 `ga-gm-host-release.service` ended with `Result: timeout` (15 s) at every boot, on both boards, and the Supervisor start waited for it (Odoo #2267). The script and its helper `ga-gm-host-fleet` each asked Docker for the Supervisor version, and each question waits up to 10 s while dockerd is still starting. The second question came with the fleet endpoint change (Odoo #2232). The `.path` unit wrote the release about a minute later, so ga_manager ended up with the right value.
+- **What:** the script hands the directory it resolved to the helper (one question instead of two), and both units have 30 s.
+- **Tests:** ENV-EP-10 counts the Docker calls of the real script with the real resolver; ENV-EP-11 reads the timeout of both live units.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): the os-agent download is checked against a hash; the Go module floor hook is tested on the real packages before a bake
 
 - **os-agent hash (changes what a bake accepts):** HAOS's os-agent package ships no hash file, so buildroot took `os-agent-1.14.0-go2.tar.gz` without checking it. `buildroot-external/patches/os-agent/os-agent.hash` now pins the tarball and `LICENSE`. A bake whose download differs stops at the download. The hash comes from two independent downloads that agree (the bake cache's copy of 2026-11-02 and a fresh CI download of 2026-12-24). When the HAOS submodule moves os-agent, this file must move with it.
