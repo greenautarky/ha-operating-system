@@ -12,6 +12,11 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (next release): boot units' start timeouts cover what their start can wait for
+
+- **What:** `ga-ssh-principal-label.service` is ordered after `docker.service` and has 30 s instead of 15 s; its script can wait 10 s for Docker (same class as `ga-gm-host-release`).
+- **Gate:** `tests/gates/unit_start_budget` adds up the bounded waits of every unit's start and fails when the timeout does not cover them, or when a wait loop states no bound. Findings that predate it are listed in its `baseline.txt`.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): ga-gm-host-release no longer runs into its start timeout at boot
 
 - **Why:** since BOSv1.6.2 `ga-gm-host-release.service` ended with `Result: timeout` (15 s) at every boot, on both boards, and the Supervisor start waited for it (Odoo #2267). The script and its helper `ga-gm-host-fleet` each asked Docker for the Supervisor version, and each question waits up to 10 s while dockerd is still starting. The second question came with the fleet endpoint change (Odoo #2232). The `.path` unit wrote the release about a minute later, so ga_manager ended up with the right value.

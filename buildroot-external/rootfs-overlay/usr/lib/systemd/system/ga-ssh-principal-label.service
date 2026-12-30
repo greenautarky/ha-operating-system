@@ -2,14 +2,17 @@
 Description=Apply the fleet label SSH principal from ga_manager (ADR-0019)
 ConditionPathExists=/etc/ssh/ga_user_ca.pub
 RequiresMountsFor=/mnt/data
-After=etc-ssh-principals.mount mnt-data.mount
+# docker.service: the script asks Docker which data directory is live; before dockerd answers,
+# that question only waits (ga-data-root.sh, up to 10 s). Ordering only, no Requires=.
+After=etc-ssh-principals.mount mnt-data.mount docker.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/ga-ssh-principal-label
-# The script reads at most 32 bytes from a regular file, so it finishes in
-# milliseconds. The bound is for whatever that assumption misses.
-TimeoutStartSec=15s
+# The script reads at most 32 bytes from a regular file, but the data-root resolver may
+# wait 10 s for Docker first; the rest is CPU time on a busy boot.
+# tests/gates/unit_start_budget keeps this timeout above the waits.
+TimeoutStartSec=30s
 
 [Install]
 WantedBy=multi-user.target

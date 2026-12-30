@@ -1,0 +1,18 @@
+# Findings that predate the gate (2026-12-31). One line each: <unit> <why it is still open>.
+# The list only shrinks: a line whose unit has no finding any more fails the gate.
+fluent-bit-tier0.service      open: ExecStartPre env script waits in a 6 x 5 s loop next to resolver calls; bound not yet added up against 90 s
+fluent-bit.service            open: as fluent-bit-tier0.service
+telegraf.service              open: env script loop 6 x 5 s plus a 60 s config check plus resolver calls can pass 90 s
+ga-addon-prime.service        open: retry loop has its own global deadline; state it with ga-start-wait and compare with 600 s
+ga-ethernet-request.service   open: poll loops in ga-manage-ethernet; bound not yet stated
+ga-ha-dns-fallback.service    open: poll loop; bound not yet stated
+ga-ha-init.service            open: waits for the Supervisor API (its own limit variable); state it and compare with 1500 s
+ga-journal-trail.service      open: two journal queries, each 30 s (90 s on the first flush of a boot), against 120 s
+ga-rtw-recover.service        open: two poll loops; bound not yet stated
+ga-storage-watchdog.service   open: notify unit; which loop runs before READY is not yet read
+ga-supervisor-cli-watchdog.service   open: timeouts of one run add up to more than 300 s if every call hangs
+ga-telemetry-profile-runtime.service open: verify loops in ga-telemetry-profile-apply; bound not yet stated
+ga-telemetry-profile.service  open: as ga-telemetry-profile-runtime.service, against 60 s
+ga-uplink-ladder.service      open: ga-recover poll loops; bound not yet stated
+ga-wifi-watchdog.service      open: ga-recover poll loops; bound not yet stated
+ga-wlan0-powersave-assert.service    open: bounded poll loop (WAIT_S); state it and compare with 60 s
