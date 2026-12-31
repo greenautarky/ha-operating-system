@@ -43,7 +43,11 @@ iso_age() {   # iso_age <iso8601> -> seconds ago (empty on a parse failure)
 run_test "UPL-01" "ga-uplink-ladder is installed and executable" "test -x '$LADDER'"
 run_test "UPL-02" "ga-uplink-ladder.timer is ACTIVE" \
   "[ \"\$(systemctl is-active ga-uplink-ladder.timer 2>/dev/null)\" = active ]"
-N=$(systemctl show -p NextElapseUSecMonotonic --value ga-uplink-ladder.timer 2>/dev/null)
+# While the ladder itself runs, systemd reports "infinity": OnUnitActiveSec counts from its end (2026-12-31,
+# a healthy device). So wait, bounded, for a real value; a timer that never gets one still fails.
+next_elapse() { N=$(systemctl show -p NextElapseUSecMonotonic --value ga-uplink-ladder.timer 2>/dev/null); case "$N" in ""|0|n/a|infinity) return 1 ;; esac; }
+wait_for "${GA_DEVT_WAIT_S:-120}" next_elapse
+next_elapse
 case "$N" in ""|0|n/a|infinity) _rc=1 ;; *) _rc=0 ;; esac
 show_verdict "UPL-03" "the timer has a next elapse scheduled" "$_rc" "next elapse (monotonic)=${N:-empty}"
 
