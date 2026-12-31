@@ -273,4 +273,12 @@ fi
 run_test "DG-21" "Fluent-Bit config includes ga-disk-guard.service" \
   "grep -q 'ga-disk-guard.service' /etc/fluent-bit/fluent-bit.conf 2>/dev/null"
 
+# DG-22/23: neither daemon may depend on the shared /tmp. /proc/<pid>/environ holds the environment the
+# process was STARTED with, which is what counts: dockerd changes TMPDIR later, but too late for this.
+for d in containerd dockerd; do
+  [ "$d" = containerd ] && id=DG-22 || id=DG-23
+  run_test "$id" "$d was started with its own temp directory" \
+    "tr '\\0' '\\n' < /proc/\$(pidof $d | cut -d' ' -f1)/environ | grep -qx TMPDIR=/run/ga-docker-tmp"
+done
+
 suite_end
