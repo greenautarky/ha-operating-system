@@ -17,6 +17,13 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 - **What:** `ga-ssh-principal-label.service` is ordered after `docker.service` and has 30 s instead of 15 s; its script can wait 10 s for Docker (same class as `ga-gm-host-release`).
 - **Gate:** `tests/gates/unit_start_budget` adds up the bounded waits of every unit's start and fails when the timeout does not cover them, or when a wait loop states no bound. Findings that predate it are listed in its `baseline.txt`, each pinned: the line exempts that finding only.
 
+## Unreleased (BOSv1.6.3, feat/1.6-haos18): greenautarky-site 2.18.4, parity with BOSv1.6.2
+
+- **Why:** the 1.6.3 line pinned 2.18.1. That version refuses the PIN-only password reset that BOSv1.6.2 (2.17.3) has, and its first rooms sync can delete empty rooms a resident created.
+- **What:** pin 2.18.4: the reset works again, the sync deletes only untouched Home Assistant defaults, the setup wizard has no dead ends after an interruption, and members that join the registry late are placed in their room.
+- **Tests:** PW-02/PW-03 expect the reset to be on (they expected 403 before), and the device suite `pin_reset_device` comes over from release/1.6.2, on the device lane and in the host-suites self-test.
+- iHost marker BOSv1.6.3-rc3.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): ga-gm-host-release no longer runs into its start timeout at boot
 
 - **Why:** since BOSv1.6.2 `ga-gm-host-release.service` ended with `Result: timeout` (15 s) at every boot, on both boards, and the Supervisor start waited for it (Odoo #2267). The script and its helper `ga-gm-host-fleet` each asked Docker for the Supervisor version, and each question waits up to 10 s while dockerd is still starting. The second question came with the fleet endpoint change (Odoo #2232). The `.path` unit wrote the release about a minute later, so ga_manager ended up with the right value.
