@@ -15,7 +15,7 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 ## Unreleased (next release): boot units' start timeouts cover what their start can wait for
 
 - **What:** `ga-ssh-principal-label.service` is ordered after `docker.service` and has 30 s instead of 15 s; its script can wait 10 s for Docker (same class as `ga-gm-host-release`).
-- **Gate:** `tests/gates/unit_start_budget` adds up the bounded waits of every unit's start and fails when the timeout does not cover them, or when a wait loop states no bound. Findings that predate it are listed in its `baseline.txt`.
+- **Gate:** `tests/gates/unit_start_budget` adds up the bounded waits of every unit's start and fails when the timeout does not cover them, or when a wait loop states no bound. Findings that predate it are listed in its `baseline.txt`, each pinned: the line exempts that finding only.
 
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): ga-gm-host-release no longer runs into its start timeout at boot
 

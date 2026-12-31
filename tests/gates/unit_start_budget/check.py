@@ -21,8 +21,10 @@ Which units have a timeout at all (systemd): TimeoutStartSec=/TimeoutSec= of the
 drop-in; else infinite for Type=oneshot, else 90 s. What the timeout covers: ExecStartPre +
 ExecStartPost always, ExecStart only for Type=oneshot/forking/notify/dbus.
 
-Findings that predate the gate are listed in baseline.txt (unit, then why it is still
-open). A listed unit that no longer has a finding is an error: the list only shrinks.
+Findings that predate the gate are listed in baseline.txt:  <unit> | <finding> | <why>.
+The line exempts THAT finding only: <finding> pins the timeout, the added-up seconds and
+the loops (script and wait, without line numbers). A new wait in a listed unit changes it
+and fails. A listed unit that no longer has a finding is an error: the list only shrinks.
 
   check.py [--root <tree>] [--baseline <file>] [--report]
 exit 0 ok, 1 finding, 2 could not look
@@ -137,7 +139,7 @@ class Tree:
             for tok in re.findall(r"(?<![\w-])sleep\s+(\"?\$\{?[\w:-]+\}?\"?|\d+(?:\.\d+)?)", bare if '"$' not in line else line):
                 found.append((f"sleep {tok}", num(tok)))
             for label, secs in found:
-                if in_loop and (label.startswith("sleep")):
+                if in_loop:  # a sleep, or a timed command: either one repeats
                     loops.append(f"{script.name}:{n} {label} in a loop")
                     continue
                 if secs is None:
@@ -149,6 +151,9 @@ class Tree:
                 sub = self.scripts.get(helper)
                 if sub and not helper.endswith(".sh"):
                     s, w, lp = self.waits(sub, seen + (script,))
+                    if in_loop and s:
+                        loops.append(f"{script.name}:{n} {helper} (waits {s:g}s) in a loop")
+                        s, w = 0.0, []
                     total, what, loops = total + s, what + w, loops + lp
         return total, what, loops
 
@@ -194,6 +199,12 @@ def finding(u: dict) -> str | None:
     return None
 
 
+def signature(u: dict) -> str:
+    """What a baseline line pins. Line numbers are left out: unrelated edits move them."""
+    loops = sorted(re.sub(r":\d+ ", ":", l, count=1).removesuffix(" in a loop") for l in u["loops"])
+    return f"limit={u['limit']:g}s waits={u['waits']:g}s loops={', '.join(loops) or '-'}"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[3]))
@@ -206,10 +217,13 @@ def main(argv=None) -> int:
         base = {}
         for line in pathlib.Path(a.baseline).read_text().splitlines():
             if line.strip() and not line.startswith("#"):
-                name, _, why = line.partition(" ")
-                if not why.strip():
-                    raise CannotCheck(f"baseline entry without a reason: {name}")
-                base[name] = why.strip()
+                name, _, rest = (x.strip() for x in line.partition("|"))
+                pinned, _, why = (x.strip() for x in rest.rpartition("|"))
+                if not (name and pinned and why):
+                    raise CannotCheck(f"baseline line is not '<unit> | <finding> | <reason>': {line[:80]}")
+                if name in base:
+                    raise CannotCheck(f"baseline lists {name} twice")
+                base[name] = pinned
     except (CannotCheck, OSError) as e:
         print(f"CANNOT CHECK: {e}")
         return 2
@@ -222,8 +236,10 @@ def main(argv=None) -> int:
         if a.report and (u["waits"] or u["loops"]):
             print(f"  {key}: type={u['type']} timeout={u['limit']:g} waits={u['waits']:g} loops={len(u['loops'])}")
         f = finding(u)
-        if f and key in base:
+        if f and base.get(key) == signature(u):
             known.append(f"{key}: {f}")
+        elif f and key in base:
+            bad.append(f"{key}: the finding differs from the baselined one.\n  baselined: {base[key]}\n  now:       {signature(u)}")
         elif f:
             bad.append(f"{key}: {f}")
     stale = [k for k in base if k not in units or not finding(units[k])]

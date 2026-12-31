@@ -1,18 +1,19 @@
-# Findings that predate the gate (2026-12-31). One line each: <unit> <why it is still open>.
-# The list only shrinks: a line whose unit has no finding any more fails the gate.
-fluent-bit-tier0.service      open: ExecStartPre env script waits in a 6 x 5 s loop next to resolver calls; bound not yet added up against 90 s
-fluent-bit.service            open: as fluent-bit-tier0.service
-telegraf.service              open: env script loop 6 x 5 s plus a 60 s config check plus resolver calls can pass 90 s
-ga-addon-prime.service        open: retry loop has its own global deadline; state it with ga-start-wait and compare with 600 s
-ga-ethernet-request.service   open: poll loops in ga-manage-ethernet; bound not yet stated
-ga-ha-dns-fallback.service    open: poll loop; bound not yet stated
-ga-ha-init.service            open: waits for the Supervisor API (its own limit variable); state it and compare with 1500 s
-ga-journal-trail.service      open: two journal queries, each 30 s (90 s on the first flush of a boot), against 120 s
-ga-rtw-recover.service        open: two poll loops; bound not yet stated
-ga-storage-watchdog.service   open: notify unit; which loop runs before READY is not yet read
-ga-supervisor-cli-watchdog.service   open: timeouts of one run add up to more than 300 s if every call hangs
-ga-telemetry-profile-runtime.service open: verify loops in ga-telemetry-profile-apply; bound not yet stated
-ga-telemetry-profile.service  open: as ga-telemetry-profile-runtime.service, against 60 s
-ga-uplink-ladder.service      open: ga-recover poll loops; bound not yet stated
-ga-wifi-watchdog.service      open: ga-recover poll loops; bound not yet stated
-ga-wlan0-powersave-assert.service    open: bounded poll loop (WAIT_S); state it and compare with 60 s
+# Findings that predate the gate (2026-12-31). One line each: <unit> | <finding> | <why it is still open>.
+# The line exempts that finding only. The list only shrinks: a line whose unit has no finding any more fails the gate.
+fluent-bit-tier0.service | limit=90s waits=34s loops=ga-fluent-bit-env:sleep 5 | open: ExecStartPre env script waits in a 6 x 5 s loop next to resolver calls; bound not yet added up against 90 s
+fluent-bit.service | limit=90s waits=34s loops=ga-fluent-bit-env:sleep 5 | open: as fluent-bit-tier0.service
+ga-addon-prime.service | limit=600s waits=0s loops=ga-addon-prime:sleep "$_delay", ga-addon-prime:sleep 5, ga-addon-prime:sleep 5 | open: retry loop has its own global deadline; state it with ga-start-wait and compare with 600 s
+ga-ethernet-request.service | limit=120s waits=12s loops=ga-manage-ethernet:sleep 1, ga-uplink-path-probe:curl max-time "$TIMEOUT_S" | open: poll loops in ga-manage-ethernet; bound not yet stated
+ga-ha-dns-fallback.service | limit=180s waits=0s loops=ga-ha-dns-fallback:sleep 2 | open: poll loop; bound not yet stated
+ga-ha-init.service | limit=1500s waits=0s loops=ga-ha-init:sleep 5 | open: waits for the Supervisor API (its own limit variable); state it and compare with 1500 s
+ga-journal-trail.service | limit=120s waits=120s loops=- | open: two journal queries, each 30 s (90 s on the first flush of a boot), against 120 s
+ga-mesh-watchdog.service | limit=120s waits=55s loops=ga-mesh-watchdog:curl max-time "$PROBE_TIMEOUT_S", ga-mesh-watchdog:curl max-time "$PROBE_TIMEOUT_S" | open: probes its ports in a loop, one curl per port; bound not yet stated against 120 s
+ga-rtw-recover.service | limit=30s waits=0s loops=ga-rtw-recover:sleep 1 | open: two poll loops; bound not yet stated
+ga-storage-watchdog.service | limit=90s waits=0s loops=ga-storage-watchdog:sleep "$INTERVAL_S", ga-storage-watchdog:sleep 1 | open: notify unit; which loop runs before READY is not yet read
+ga-supervisor-cli-watchdog.service | limit=300s waits=315s loops=- | open: timeouts of one run add up to more than 300 s if every call hangs
+ga-telemetry-profile-runtime.service | limit=120s waits=10s loops=ga-telemetry-profile-apply:sleep 1 | open: verify loops in ga-telemetry-profile-apply; bound not yet stated
+ga-telemetry-profile.service | limit=60s waits=10s loops=ga-telemetry-profile-apply:sleep 1 | open: as ga-telemetry-profile-runtime.service, against 60 s
+ga-uplink-ladder.service | limit=720s waits=144s loops=ga-recover:sleep 1, ga-uplink-path-probe:curl max-time "$TIMEOUT_S" | open: ga-recover poll loops; bound not yet stated
+ga-wifi-watchdog.service | limit=300s waits=288s loops=ga-recover:sleep 1, ga-recover:sleep 1 | open: ga-recover poll loops; bound not yet stated
+ga-wlan0-powersave-assert.service | limit=60s waits=0s loops=ga-wlan0-powersave-assert:sleep 2 | open: bounded poll loop (WAIT_S); state it and compare with 60 s
+telegraf.service | limit=90s waits=84s loops=ga-telegraf-env:sleep 5 | open: env script loop 6 x 5 s plus a 60 s config check plus resolver calls can pass 90 s

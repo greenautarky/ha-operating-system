@@ -45,10 +45,24 @@ mut $U/ga-ssh-principal-label.service 's/^Type=oneshot/Type=simple/'; mut $L/ga-
 t "MUST-PASS a long ExecStart of a simple unit (does not count against its start)" 0 ' 0 failing'
 fresh; mut $U/ga-journal-trail.service 's/^TimeoutStartSec=120s/TimeoutStartSec=900s/'
 t "MUST-FLAG a baseline line whose finding is gone" 1 'ga-journal-trail.service: listed in the baseline'
+fresh; mut $L/ga-ssh-principal-label 's/^log() {/for i in 1 2 3 4 5 6 7 8; do\n    timeout 20 docker info \&\& break\ndone\nlog() {/'
+t "MUST-FLAG a loop of timed commands without a sleep" 1 'ga-ssh-principal-label.service: unbounded: .*timeout 20 in a loop'
+fresh; mut $L/ga-ssh-principal-label 's/^log() {/for i in 1 2 3; do\n    \/usr\/libexec\/ga-fixture-wait\ndone\nlog() {/'
+printf '#!/bin/sh\ntimeout 20 docker info\n' > "$W/t/$L/ga-fixture-wait"
+t "MUST-FLAG a waiting helper run in a loop" 1 'ga-ssh-principal-label.service: unbounded: .*ga-fixture-wait'
+# a baselined unit is exempt from the finding that was baselined, from nothing else
+fresh; mut $U/ga-journal-trail.service 's/^ExecStart=/ExecStartPre=\/bin\/sleep 4000\nExecStart=/'
+t "MUST-FLAG a new wait in a baselined unit" 1 '^FAIL ga-journal-trail.service: the finding differs'
+fresh; mut $U/ga-journal-trail.service 's/^TimeoutStartSec=120s/TimeoutStartSec=20s/'
+t "MUST-FLAG a lowered timeout on a baselined unit" 1 '^FAIL ga-journal-trail.service: the finding differs'
+fresh; mut buildroot-external/package/fluent-bit-config/ga-fluent-bit-env '$ a while :; do curl --max-time 30 http://x; done'
+t "MUST-FLAG a new loop in a script of a unit baselined for another loop" 1 '^FAIL fluent-bit.service: the finding differs'
+fresh; mut $L/ga-journal-trail '1a # an unrelated comment line'
+t "MUST-PASS moved line numbers in a baselined script" 0 ' 0 failing'
 fresh; mut $L/ga-data-root.sh 's/_gdr_to_cmd="timeout 10"/_gdr_to_cmd="timeout $X"/'
 t "CANNOT CHECK when the resolver's timeout cannot be read" 2 'CANNOT CHECK'
 fresh; find "$W/t" -name '*.service' ! -name 'ga-ssh-principal-label.service' -delete
 t "CANNOT CHECK when almost no unit is found" 2 'only [0-9]+ units'
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -ge 13 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
+[ $((pass+fail)) -ge 19 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
 [ "$fail" = 0 ]
