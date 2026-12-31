@@ -16,10 +16,11 @@
 #   IOD-04  GRF 0x70 bit6 set, bit4 clear (RMII interface select)
 #   IOD-05  regulator_summary: io-domains-vccio5 under vcc_1v8, vccio3/4/6 under vcc_3v3
 #   IOD-06  pinconf: gpio2 pins 83/84/86 = 12 mA (both modes, REAL captures); pin 82 not judged (#2007)
-#   IOD-07  kernel log of the WHOLE boot (journal; captured before IOD-06) free of io-domain errors
-#           Known limit (Odoo #1961): run it after a FRESH boot. On a long uptime with a
-#           volatile journal, vacuuming can drop the boot lines; IOD-07 then FAILS loudly
-#           ("does not reach back to the boot") — fail-closed, never a false green.
+#   IOD-07  kernel log of the WHOLE boot (journal; captured before IOD-06) free of io-domain errors.
+#           After a long uptime the volatile journal has dropped the boot lines (Odoo #1961): the
+#           boot part then comes from ga-journal-trail's section of this boot on the data partition,
+#           if that section was started within 10 min of boot.
+#           Neither there = a loud SKIP "NOT OBSERVABLE", never a PASS; an error string is a FAIL.
 #   IOD-08  Ethernet outcome (only with carrier; no carrier = SKIP, never PASS)
 # Known-good values: hardware investigation, measured on two units, 2026-11-05.
 # Fail closed: an unreadable regmap / missing 140 line is a FAIL, not a skip.
@@ -82,8 +83,12 @@ else
   _msg=$(iod_pinconf_verdict "${_pc:-/nonexistent}"); _rc=$?
   show_verdict "IOD-06" "pinconf: pins 83/84/86 = 12 mA (pin 82 not judged, #2007)" "$_rc" "$_msg"
 
-  _msg=$(iod_dmesg_verdict "$_dm"); _rc=$?; rm -f "$_dm"
-  show_verdict "IOD-07" "kernel log ($_dmsrc) reaches back to the boot and has no io-domain error strings" "$_rc" "$_msg"
+  _msg=$(iod_klog_verdict "$_dm" "${IOD_TRAIL_DIR:-/mnt/data/journal-trail}" "$(iod_boot_id)"); _rc=$?; rm -f "$_dm"
+  if [ "$_rc" -eq 2 ]; then
+    skip_test "IOD-07" "kernel log has no io-domain error strings" "NOT OBSERVABLE, not a pass: $_msg; IOD-01..06 check the state itself"
+  else
+    show_verdict "IOD-07" "boot and later kernel messages ($_dmsrc) have no io-domain error strings" "$_rc" "$_msg"
+  fi
 
   _e=${IOD_NETDIR:-/sys/class/net/eth0}
   if [ "$(cat "$_e/carrier" 2>/dev/null)" = 1 ]; then

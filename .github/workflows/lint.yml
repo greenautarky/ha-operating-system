@@ -774,6 +774,9 @@ jobs:
         # pre-change script.
         run: bash tests/gates/check_images_board/selftest.sh
 
+      - name: check-images survives a short outage (503/429/connection) and never calls it a missing image
+        run: bash tests/gates/fetch_retry/selftest.sh
+
       # NET-11, reboot -08, FW-27, FEAT-02, ETHF-04, hw_iodomain on an iHost- and a DSGW-shaped fixture.
       - name: Device suites take the network names from the board's pins (both boards)
         run: ./tests/gates/device_board_pins/selftest.sh

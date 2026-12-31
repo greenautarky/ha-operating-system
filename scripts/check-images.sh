@@ -99,6 +99,9 @@ NC='\033[0m'
 
 fail_count=0
 pass_count=0
+# A host that did not answer (5xx, 429, connection) even after the retries. Not
+# "missing", not "drift": nothing to publish or bump, the check could not look.
+unreachable_count=0
 auth_count=0
 # Availability and lockstep are different failures with different fixes, so they
 # are counted apart: fail_count means "the registry does not have this image",
@@ -127,11 +130,84 @@ _is_auth_error() {
     grep -qiE 'unauthorized|authentication required|denied|403|401' <<<"$1"
 }
 
+# Bounded retry with back-off (2026-12-27: raw.githubusercontent.com answered 503 to
+# hosted runners for minutes, and this script stopped a bake on the first try).
+# TRANSIENT = HTTP 5xx, 429, connection errors. Never 404 or any other answer, never a
+# parse error. Same rule as ga-ops scripts/net_retry.py. GA_FETCH_DELAYS overrides the
+# waits ("" = no retry); GA_FETCH_BUDGET caps the total waiting of one run (seconds).
+FETCH_DELAYS="${GA_FETCH_DELAYS-10,20,40,80}"
+FETCH_BUDGET="${GA_FETCH_BUDGET:-420}"
+_fetch_spent=0
+
+_is_transient_text() {
+    grep -qiE '(HTTP status:?[[:space:]]*(5[0-9][0-9]|429)|returned error:[[:space:]]*(5[0-9][0-9]|429)|toomanyrequests|too many requests|service unavailable|bad gateway|gateway time-?out|connection (refused|reset|timed out)|i/o timeout|TLS handshake timeout|no such host|temporary failure in name resolution|could not resolve host|network is unreachable|unexpected EOF|context deadline exceeded)' <<<"$1"
+}
+
+# _retry_wait <attempts so far - 1> <what> <why>: sleeps and returns 0, or 1 when used up.
+_retry_wait() {
+    local -a d
+    IFS=, read -ra d <<<"$FETCH_DELAYS"
+    [ "$1" -lt "${#d[@]}" ] || return 1
+    [ $((_fetch_spent + d[$1])) -le "$FETCH_BUDGET" ] || return 1
+    printf 'retry %d/%d in %ss: %s: %s\n' "$(($1 + 1))" "${#d[@]}" "${d[$1]}" "$2" "$3" >&2
+    _fetch_spent=$((_fetch_spent + d[$1]))
+    sleep "${d[$1]}"
+}
+
+# fetch_url <url> [curl args...]. Sets FETCH_CODE, FETCH_BODY, FETCH_WHY.
+# 0 = the host answered (any status), 1 = curl failed for a non-transient reason,
+# 3 = unreachable after the retries.
+fetch_url() {
+    local url="$1" i=0 ex tmp
+    shift
+    tmp=$(mktemp)
+    while :; do
+        ex=0
+        FETCH_CODE=$(curl -s -o "$tmp" -w '%{http_code}' --connect-timeout 15 --max-time 60 "$@" "$url" 2>/dev/null) || ex=$?
+        FETCH_BODY=$(cat "$tmp")
+        case "$ex:$FETCH_CODE" in
+            0:429|0:5??) FETCH_WHY="HTTP ${FETCH_CODE}" ;;
+            0:*)         FETCH_WHY="HTTP ${FETCH_CODE}"; rm -f "$tmp"; return 0 ;;
+            5:*|6:*|7:*|16:*|18:*|28:*|35:*|52:*|55:*|56:*|92:*) FETCH_WHY="connection error (curl exit ${ex})" ;;
+            *)           FETCH_WHY="curl exit ${ex}"; rm -f "$tmp"; return 1 ;;
+        esac
+        _retry_wait "$i" "$url" "$FETCH_WHY" || break
+        i=$((i + 1))
+    done
+    FETCH_WHY="${FETCH_WHY}, still failing after $((i + 1)) attempt(s)"
+    rm -f "$tmp"
+    return 3
+}
+
+# retry_cmd <what> <command...>: run while it fails with a transient-looking message.
+# Sets CMD_OUT (stdout) and CMD_ERR. Returns the command's status, or 3 when the
+# failure is still transient after the retries.
+retry_cmd() {
+    local what="$1" i=0 rc tmp
+    shift
+    tmp=$(mktemp)
+    while :; do
+        rc=0
+        CMD_OUT=$("$@" 2>"$tmp") || rc=$?
+        CMD_ERR=$(cat "$tmp")
+        [ "$rc" -ne 0 ] && _is_transient_text "$CMD_ERR" || break
+        _retry_wait "$i" "$what" "$(tail -n 1 <<<"$CMD_ERR" | cut -c1-200)" || { rc=3; break; }
+        i=$((i + 1))
+    done
+    rm -f "$tmp"
+    return "$rc"
+}
+
+_unreachable() {  # <what> <why>
+    printf "${YELLOW}UNREACHABLE${NC}  %s (%s) — existence UNVERIFIED\n" "$1" "$2"
+    unreachable_count=$((unreachable_count + 1))
+}
+
 check_image() {
     local image="$1"
     local tag="$2"
     local full="${image}:${tag}"
-    local err=""
+    local err="" rc=0
 
     if command -v skopeo >/dev/null 2>&1; then
         if skopeo inspect --raw "docker://${full}" >/dev/null 2>&1; then
@@ -140,10 +216,16 @@ check_image() {
             return 0
         fi
         # Try with arch override for multi-arch images
-        if err=$(skopeo inspect $SKOPEO_PLATFORM --raw "docker://${full}" 2>&1 >/dev/null); then
+        retry_cmd "$full" skopeo inspect $SKOPEO_PLATFORM --raw "docker://${full}" || rc=$?
+        err="$CMD_ERR"
+        if [ "$rc" -eq 0 ]; then
             printf "${GREEN}  OK${NC}  %s (multi-arch)\n" "$full"
             pass_count=$((pass_count + 1))
             return 0
+        fi
+        if [ "$rc" -eq 3 ]; then
+            _unreachable "$full" "$(tail -n 1 <<<"$err" | cut -c1-200)"
+            return 1
         fi
         if _is_auth_error "$err"; then
             printf "${YELLOW}AUTH${NC}  %s (private — not authenticated, existence UNVERIFIED)\n" "$full"
@@ -176,7 +258,12 @@ check_image() {
         # (Measured 2026-07-29 against ga_manager-armv7 right after it was
         # switched to private.)
         local token_resp token
-        token_resp=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" 2>/dev/null || true)
+        fetch_url "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" || rc=$?
+        if [ "$rc" -eq 3 ]; then
+            _unreachable "$full" "registry token: ${FETCH_WHY}"
+            return 1
+        fi
+        token_resp="$FETCH_BODY"
         if grep <<<"$token_resp" -qE '"code"[[:space:]]*:[[:space:]]*"(UNAUTHORIZED|DENIED|FORBIDDEN)"'; then
             printf "${YELLOW}AUTH${NC}  %s (private — not authenticated, existence UNVERIFIED)\n" "$full"
             auth_count=$((auth_count + 1))
@@ -186,7 +273,13 @@ check_image() {
 
         if [ -n "$token" ]; then
             local http_code
-            http_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json" "$api_url" 2>/dev/null || echo "000")
+            rc=0
+            fetch_url "$api_url" -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json" || rc=$?
+            if [ "$rc" -eq 3 ]; then
+                _unreachable "$full" "$FETCH_WHY"
+                return 1
+            fi
+            http_code="${FETCH_CODE:-000}"
             if [ "$http_code" = "200" ]; then
                 printf "${GREEN}  OK${NC}  %s\n" "$full"
                 pass_count=$((pass_count + 1))
@@ -224,7 +317,17 @@ echo ""
 
 if [[ "$STABLE_JSON_URL" == http* ]]; then
     echo "Fetching stable.json from: $STABLE_JSON_URL"
-    stable_json=$(curl -sf "$STABLE_JSON_URL") || { echo "ERROR: Cannot fetch stable.json"; exit 1; }
+    rc=0
+    fetch_url "$STABLE_JSON_URL" || rc=$?
+    if [ "$rc" -eq 3 ]; then
+        echo "UNREACHABLE: cannot fetch ${STABLE_JSON_URL} (${FETCH_WHY}). The host did not answer: nothing to publish or bump, re-run later."
+        exit 2
+    fi
+    if [ "$rc" -ne 0 ] || [ "$FETCH_CODE" != 200 ]; then
+        echo "ERROR: Cannot fetch stable.json: ${FETCH_WHY} from ${STABLE_JSON_URL}"
+        exit 1
+    fi
+    stable_json="$FETCH_BODY"
 else
     echo "Reading stable.json from: $STABLE_JSON_URL"
     stable_json=$(cat "$STABLE_JSON_URL")
@@ -330,9 +433,9 @@ if [ -f "$ADDON_IMAGES_JSON" ] && command -v git >/dev/null 2>&1; then
     trap 'rm -rf "$VIBE_TMP"' EXIT
     VIBE_REPO_URL="${VIBE_ADDONS_REPO_URL:-https://github.com/greenautarky/vibe_addons}"
     VIBE_REPO_REF="${VIBE_ADDONS_REPO_REF:-main}"
-    if ! git clone --depth=1 --quiet --branch "$VIBE_REPO_REF" "$VIBE_REPO_URL" "$VIBE_TMP/vibe_addons" 2>/dev/null; then
-        printf "${YELLOW}WARN${NC}: could not clone %s @ %s — skipping vibe_addons lockstep check\n" \
-            "$VIBE_REPO_URL" "$VIBE_REPO_REF"
+    if ! retry_cmd "git clone ${VIBE_REPO_URL}" git clone --depth=1 --quiet --branch "$VIBE_REPO_REF" "$VIBE_REPO_URL" "$VIBE_TMP/vibe_addons"; then
+        printf "${YELLOW}WARN${NC}: could not clone %s @ %s — skipping vibe_addons lockstep check (%s)\n" \
+            "$VIBE_REPO_URL" "$VIBE_REPO_REF" "$(tail -n 1 <<<"$CMD_ERR" | cut -c1-200)"
     else
         for key in $(jq -r '.addons | keys[]' "$ADDON_IMAGES_JSON"); do
             expected_image=$(jq -r ".addons.\"${key}\".image" "$ADDON_IMAGES_JSON")
@@ -464,7 +567,8 @@ if [ -f "$ADDON_IMAGES_JSON" ] && command -v skopeo >/dev/null 2>&1; then
         # private one went unexamined, and the log gave no reason. Found when
         # ga_manager became private and the job started failing on every PR
         # while master's last run was still green.
-        newest=$(skopeo list-tags "docker://${image}" 2>/dev/null \
+        retry_cmd "list-tags ${image}" skopeo list-tags "docker://${image}" || CMD_OUT=""
+        newest=$(printf '%s' "$CMD_OUT" \
             | jq -r '.Tags[]?' 2>/dev/null \
             | grep -E "$RELEASE_TAG_RE" \
             | sort -V | tail -1) || newest=""
@@ -540,6 +644,7 @@ echo "=== Summary ==="
 echo "Passed:       ${pass_count}"
 echo "Failed:       $((fail_count + lockstep_count))  (missing from registry: ${fail_count}, out of lockstep: ${lockstep_count})"
 echo "Unverified:   ${auth_count} (private, no registry credentials)"
+echo "Unreachable:  ${unreachable_count} (host did not answer after the retries — nothing to publish or bump)"
 echo "Pre-release:  ${prerelease_count} (store on a canary, pin on a release — deliberate, not drift)"
 echo "Held:         ${held_count:-0} (pin deliberately behind the newest published image — declared hold with reason and end date)"
 echo "Ahead-of-store: ${ahead_count:-0} (pin deliberately newer than the store - declared store_ahead with reason and end date)"
@@ -580,6 +685,11 @@ if [ "$fail_count" -gt 0 ] || [ "$lockstep_count" -gt 0 ]; then
         printf "${RED}bump whichever is behind; the store is what a device installs from.${NC}\n"
     fi
     exit 1
+elif [ "$unreachable_count" -gt 0 ]; then
+    echo ""
+    printf "${YELLOW}UNVERIFIED: ${unreachable_count} image(s) could not be checked — the registry did not answer.${NC}\n"
+    printf "${YELLOW}This is NOT a pass. Re-run when it answers again.${NC}\n"
+    exit 2
 elif [ "$auth_count" -gt 0 ]; then
     echo ""
     printf "${YELLOW}UNVERIFIED: ${auth_count} private image(s) could not be checked — no credentials.${NC}\n"

@@ -2447,13 +2447,15 @@ if [[ "$MODE" == "full" || "$MODE" == "partial" || "$MODE" == "update" ]]; then
           echo "Pre-flight passed."
           ;;
         2)
-          # Private image could not be verified for lack of credentials. Since
-          # 2026-07-29 the ga_manager packages are private; the builder pulls
-          # them via /root/.docker/config.json. Exit 2 means that credential is
-          # gone or expired — the build WOULD fail later at `skopeo copy`, just
-          # 20 minutes deeper in. Stop here instead.
-          echo "ERROR: Pre-flight could not verify private image(s) — no registry credentials." >&2
-          echo "  The build would fail later at skopeo copy. Log in first:" >&2
+          # Not verified, for one of two reasons check-images.sh names per image:
+          # AUTH = no registry credential (since 2026-07-29 the ga_manager packages
+          # are private; the builder pulls them via /root/.docker/config.json, and
+          # the build would fail later at `skopeo copy`, just 20 minutes deeper in),
+          # or UNREACHABLE = the channel host or registry did not answer after the
+          # retries (2026-12-27: HTTP 503). Stop here either way, and name both.
+          echo "ERROR: Pre-flight could not verify every image (check-images.sh exit 2). See the lines above:" >&2
+          echo "  UNREACHABLE: the registry or channel host is not reachable. Nothing to publish or bump, re-run later." >&2
+          echo "  AUTH: missing registry login, the build would fail later at skopeo copy. Log in first:" >&2
           echo "    skopeo login ghcr.io -u <user> -p <read:packages token>" >&2
           echo "  Run: ./scripts/check-images.sh   (for details)" >&2
           exit 1
