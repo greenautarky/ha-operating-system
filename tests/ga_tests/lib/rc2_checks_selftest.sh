@@ -19,6 +19,7 @@ for v in info 6 debug 7 -1 "" warning 4; do no "MUST-FLAG '$v' (not capped at no
 grep -qx 'LogLevelMax=notice' "$ROOT/buildroot-external/rootfs-overlay/usr/lib/systemd/system/ga-journal-trail.service" && ok "live unit file: LogLevelMax=notice" || bad "live unit file lost LogLevelMax=notice"
 
 echo "== PSD-01 ramoops line"
+export GA_SYS_MODULE="$W/nosys"   # the host's own /sys/module must not answer for the fixtures
 G='[    0.661809] ramoops: using 0x100000@0x30000000, ecc: 16'
 yes "good line"                                   ck_ramoops_window_ok "$G"
 no  "MUST-FLAG 2 MiB region"                      ck_ramoops_window_ok '[    0.6] ramoops: using 0x200000@0x30000000, ecc: 16'
@@ -29,6 +30,18 @@ ck_kernel_log() { echo '[ 1800.1] kernel: rockchip-pinctrl pinctrl: unsupported 
 [ -z "$(ck_ramoops_line)" ] && ok "MUST-FLAG source: no 'ramoops: using' line anywhere gives no line" || bad "invented a line"
 ck_kernel_log() { echo '[ 1800.1] kernel: rockchip-pinctrl pinctrl: unsupported pinctrl type'; echo "$G"; }  # dmesg rolled, journal kept it
 yes "line survives in the journal when dmesg rolled (the rc2 case)" ck_ramoops_window_ok "$(ck_ramoops_line)"
+
+# sysfs: what a device with days of uptime still has (boot lines gone from dmesg and journal)
+ck_kernel_log() { echo '[99999.1] nothing about ramoops'; }
+S="$W/sys/module"; mkdir -p "$S/pstore/parameters" "$S/ramoops/parameters"
+sysfs() { echo "$1" > "$S/pstore/parameters/backend"; echo "$2" > "$S/ramoops/parameters/mem_address"; echo "$3" > "$S/ramoops/parameters/mem_size"; }
+psd() { GA_SYS_MODULE="$S"; ck_ramoops_window_ok "$(ck_ramoops_line)"; }
+sysfs ramoops 805306368 1048576;   yes "sysfs alone, no log line (the long-uptime case)" psd
+sysfs '(null)' 805306368 1048576;  no  "MUST-FLAG no pstore backend registered" psd
+sysfs ramoops 0 0;                 no  "MUST-FLAG ramoops loaded but probed no region" psd
+sysfs ramoops 805306368 2097152;   no  "MUST-FLAG sysfs says 2 MiB" psd
+sysfs ramoops 134217728 1048576;   no  "MUST-FLAG sysfs says a base below the window" psd
+GA_SYS_MODULE="$W/nosys"
 
 echo "== CFG-40 env-builder reads the cred sidecar from the pinned dir"
 F="$ROOT/buildroot-external/package/fluent-bit-config/ga-fluent-bit-env"
