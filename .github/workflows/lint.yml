@@ -1607,6 +1607,7 @@ jobs:
   # slower way of having no gate at all.
   gate-selftest:
     runs-on: ubuntu-latest
+    timeout-minutes: 45  # normal 12-13 min; without it a waiting fixture holds a green-looking run for up to 6 h
     steps:
       - uses: actions/checkout@v4
 

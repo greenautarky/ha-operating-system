@@ -8,6 +8,7 @@
 # (skopeo) and the store (a git repo built from the pins under test) are stand-ins. The stub records every
 # image it is asked about, so "which arch was asked" is read from what the check did, not from what it said.
 set -u
+export GA_FETCH_DELAYS=""  # the stubs fail on purpose: no retry, no waiting (tests/gates/fetch_retry owns the retry)
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../../.." && pwd)"
 # shellcheck source=../../../scripts/lib/tree-paths.sh
 . "$ROOT/scripts/lib/tree-paths.sh"

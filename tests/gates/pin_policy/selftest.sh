@@ -13,6 +13,7 @@
 # Plus the module's own rules (is_prerelease, ordering) via its CLI, and a
 # guard that no consumer re-declares the rules.
 set -uo pipefail
+export GA_FETCH_DELAYS=""  # fixture addresses refuse on purpose: no retry, no waiting (tests/gates/fetch_retry owns the retry)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 POL="$ROOT/scripts/lib/pin_policy.py"

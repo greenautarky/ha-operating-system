@@ -86,6 +86,16 @@ preflight() { RC_STUB="$1" MODE=full BOARD=ihost SCRIPT_DIR="$W/stub" GA_SKIP_IM
 preflight 2; t "ga_build.sh on exit 2 stops and names BOTH causes: not reachable and missing login" all 'is 1' 'said "not reachable"' 'said "re-run"' 'said "missing registry login"' 'said "skopeo login"'
 preflight 0; t "ga_build.sh on exit 0 goes on"                                                     all 'is 0' 'said "Pre-flight passed"'
 
+# Every other selftest that runs check-images.sh points it at addresses that refuse on purpose. With the
+# default waits each run burns the whole budget (2026-12-31: the lockstep selftest took 63 min instead of 8 s
+# on a runner with skopeo, green all the way), so each of them must switch the waiting off.
+RC=0; users=0; waiting=""
+while IFS= read -r f; do
+    [ "$f" = "tests/gates/fetch_retry/selftest.sh" ] && continue
+    users=$((users+1)); grep -qE '^export GA_FETCH_DELAYS=""' "$ROOT/$f" || waiting="$waiting $f"
+done < <(cd "$ROOT" && grep -lE '^GATE="\$ROOT/scripts/check-images\.sh"|(run|bash) .*"\$ROOT/scripts/check-images\.sh"' tests/gates/*/selftest.sh)
+t "the $users other selftests that run check-images.sh never wait for a retry:${waiting:- none waits}" all '[ "$users" -ge 5 ]' '[ -z "$waiting" ]'
+
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -ge 11 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
+[ $((pass+fail)) -ge 12 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
 [ "$fail" = 0 ]
