@@ -13,7 +13,8 @@ Before=haos-supervisor.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/ga-gm-host-release
-TimeoutStartSec=15s
+# the data-root resolver may wait 10 s for Docker; the rest needs about 1 s of CPU on a busy boot
+TimeoutStartSec=30s
 
 [Install]
 WantedBy=multi-user.target

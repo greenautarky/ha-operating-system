@@ -12,7 +12,18 @@ ck_loglevel_is_notice() { [ "$1" = notice ] || [ "$1" = 5 ]; }
 # kernel message flood overwrites (IOD-06 alone writes ~4,300 lines); the journal keeps the kernel
 # lines of the whole boot, so both are read. ck_kernel_log is replaced by the selftest.
 ck_kernel_log() { dmesg 2>/dev/null; journalctl -k -b --no-pager -o cat 2>/dev/null; }
-ck_ramoops_line() { ck_kernel_log | grep -m1 'ramoops: using 0x'; }
+# Both rot with uptime (the volatile journal is capped, too), so sysfs is read first: pstore names
+# its registered backend, and ramoops writes the region it probed into its module parameters only
+# AFTER a successful registration (fs/pstore/ram.c). Printed in the shape of the kernel's line.
+ck_ramoops_sysfs() {
+  _m="${GA_SYS_MODULE:-/sys/module}"
+  [ "$(cat "$_m/pstore/parameters/backend" 2>/dev/null)" = ramoops ] || return 1
+  _a="$(cat "$_m/ramoops/parameters/mem_address" 2>/dev/null)"; _z="$(cat "$_m/ramoops/parameters/mem_size" 2>/dev/null)"
+  case "$_a" in ''|0|*[!0-9]*) return 1 ;; esac
+  case "$_z" in ''|0|*[!0-9]*) return 1 ;; esac
+  printf 'ramoops: using 0x%x@0x%x (sysfs: pstore backend=ramoops)\n' "$_z" "$_a"
+}
+ck_ramoops_line() { ck_ramoops_sysfs || ck_kernel_log | grep -m1 'ramoops: using 0x'; }
 # ck_ramoops_window_ok <line>: 1 MiB, region inside the pinned window [0x10000000, 0x38000000)
 ck_ramoops_window_ok() {
   _b="$(printf '%s\n' "$1" | sed -n 's/.*using 0x\([0-9a-f]*\)@0x\([0-9a-f]*\).*/\2/p')"

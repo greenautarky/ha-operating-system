@@ -27,13 +27,14 @@ STATUS="${GA_PSD_STATUS:-/run/ga-pstore.json}"
 IS_IHOST=0; grep -qi 'sonoff' /proc/device-tree/model 2>/dev/null && IS_IHOST=1
 
 # PSD-01
-# The line is read from dmesg AND the journal's kernel lines of this boot: the dmesg ring (128 KiB) loses
-# the boot-time line as soon as anything floods the kernel log (rc2: IOD-06 writes ~4,300 lines).
+# The region is read from sysfs, which does not age: dmesg (a 128 KiB ring) loses the boot-time line as
+# soon as anything floods the kernel log, and the volatile journal drops it after about half a day of
+# uptime. The log line is only the fallback.
 LINE="$(ck_ramoops_line)"
 _rc=1
 if ck_ramoops_window_ok "$LINE" \
    && [ ! -d /sys/module/ramoops/holders ] && ! lsmod 2>/dev/null | grep -q '^ramoops '; then _rc=0; fi
-show_verdict "PSD-01" "ramoops registered, built in, 1 MiB inside the pinned window" "$_rc" "${LINE:-no 'ramoops: using' line in dmesg or the kernel journal}"
+show_verdict "PSD-01" "ramoops registered, built in, 1 MiB inside the pinned window" "$_rc" "${LINE:-ramoops is not the registered pstore backend (sysfs) and there is no 'ramoops: using' line in the kernel log}"
 
 # PSD-02
 if mount 2>/dev/null | grep -q ' /sys/fs/pstore '; then _rc=0; else _rc=1; fi
