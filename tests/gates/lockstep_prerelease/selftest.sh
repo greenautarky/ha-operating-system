@@ -24,6 +24,7 @@
 # spot. No registry, no network, no credentials — so the *lockstep* verdict is
 # what is under test and nothing else can colour it.
 set -uo pipefail
+export GA_FETCH_DELAYS=""  # fixture addresses refuse on purpose: no retry, no waiting (tests/gates/fetch_retry owns the retry)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
