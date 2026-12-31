@@ -28,6 +28,7 @@
 # "out of lockstep" counter, never the gate's overall exit code (its system-image
 # lookups fail on purpose here).
 set -uo pipefail
+export GA_FETCH_DELAYS=""  # fixture addresses refuse on purpose: no retry, no waiting (tests/gates/fetch_retry owns the retry)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"

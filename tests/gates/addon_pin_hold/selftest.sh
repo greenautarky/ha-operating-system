@@ -19,6 +19,7 @@
 # answers "image exists" and lists the tags given per case, stable.json is a
 # local file, and the store is a git repo built on the spot.
 set -uo pipefail
+export GA_FETCH_DELAYS=""  # fixture addresses refuse on purpose: no retry, no waiting (tests/gates/fetch_retry owns the retry)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 GATE="$ROOT/scripts/check-images.sh"

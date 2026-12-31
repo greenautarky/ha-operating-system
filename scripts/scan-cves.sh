@@ -747,7 +747,7 @@ if [[ "$SCAN_IMAGES" == "true" ]]; then
     VERSION_URL="${HASSIO_VERSION_URL:-${_mk_url}}${CH_DIR}${BAKE_SRC}.json"
     echo "  Channel:  ${CHANNEL} (${VERSION_URL})"
     STABLE=""
-    [[ "$CHANNEL" != "unknown" ]] && STABLE=$(curl -sf "$VERSION_URL" 2>/dev/null || true)
+    [[ "$CHANNEL" != "unknown" ]] && STABLE=$(curl -sf --retry 4 --retry-connrefused --retry-max-time 180 "$VERSION_URL" 2>/dev/null || true)
 
     IMAGES=()
     if [[ -n "$STABLE" ]]; then
