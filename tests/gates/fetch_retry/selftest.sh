@@ -76,6 +76,16 @@ run "200" "503" "ok";                    t "registry 503 for good -> 2, UNREACHA
 run "200" "404" "ok";                    t "manifest unknown -> 1, not retried (plain + arch probe)"    all 'is 1' '[ $(calls skopeo) = 2 ]' 'said "not found in registry"'
 run "200" "ok" "503 503 ok";             t "store clone 503 twice -> cloned, lockstep checked"          all 'is 0' '[ $(calls git) = 3 ]' 'said "vibe_addons in lockstep"'
 
+# ga_build.sh's words for exit 2: it cannot tell the two causes apart, so it must name both.
+# The LIVE pre-flight block, run against a check-images.sh that exits with $RC_STUB.
+GB="${GA_BUILD_SCRIPT:-$ROOT/scripts/ga_build.sh}"
+sed -n '/^if \[\[ "\$MODE" == "full" || "\$MODE" == "partial".*then$/,/^fi$/p' "$GB" > "$W/preflight.sh"
+grep -q 'check-images.sh' "$W/preflight.sh" || { echo "FATAL: the pre-flight block was not found in $GB"; exit 2; }
+mkdir -p "$W/stub"; echo 'exit "$RC_STUB"' > "$W/stub/check-images.sh"; chmod +x "$W/stub/check-images.sh"
+preflight() { RC_STUB="$1" MODE=full BOARD=ihost SCRIPT_DIR="$W/stub" GA_SKIP_IMAGE_CHECK=0 bash -eu "$W/preflight.sh" > "$W/out" 2>&1; RC=$?; }
+preflight 2; t "ga_build.sh on exit 2 stops and names BOTH causes: not reachable and missing login" all 'is 1' 'said "not reachable"' 'said "re-run"' 'said "missing registry login"' 'said "skopeo login"'
+preflight 0; t "ga_build.sh on exit 0 goes on"                                                     all 'is 0' 'said "Pre-flight passed"'
+
 echo "$((pass+fail)) checks, $fail failed"
-[ $((pass+fail)) -ge 9 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
+[ $((pass+fail)) -ge 11 ] || { echo "only $((pass+fail)) checks ran"; exit 2; }
 [ "$fail" = 0 ]
