@@ -18,7 +18,8 @@
 #   IOD-06  pinconf: gpio2 pins 83/84/86 = 12 mA (both modes, REAL captures); pin 82 not judged (#2007)
 #   IOD-07  kernel log of the WHOLE boot (journal; captured before IOD-06) free of io-domain errors.
 #           After a long uptime the volatile journal has dropped the boot lines (Odoo #1961): the
-#           boot part then comes from ga-journal-trail's section of this boot on the data partition.
+#           boot part then comes from ga-journal-trail's section of this boot on the data partition,
+#           if that section was started within 10 min of boot.
 #           Neither there = a loud SKIP "NOT OBSERVABLE", never a PASS; an error string is a FAIL.
 #   IOD-08  Ethernet outcome (only with carrier; no carrier = SKIP, never PASS)
 # Known-good values: hardware investigation, measured on two units, 2026-11-05.

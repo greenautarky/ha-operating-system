@@ -264,6 +264,21 @@ iod_trail_section() {
     END { exit n ? 0 : 1 }'
 }
 
+# iod_trail_from_boot <trail section> — was the section's marker written shortly after
+# boot? The marker only says "first successful flush of this boot". When that was late
+# (data partition full, unit failing) the RAM journal may already have dropped the boot
+# lines. Marker time is compared with btime; a clock that was not yet synchronised when
+# the marker was written fails this too, which is the safe direction.
+IOD_TRAIL_MAX_AGE=${IOD_TRAIL_MAX_AGE:-600}
+iod_trail_from_boot() {
+  _bt=$(awk '$1 == "btime" {print $2}' "${IOD_PROC_STAT:-/proc/stat}" 2>/dev/null)
+  _ts=$(printf '%s\n' "$1" | head -n1 | cut -d' ' -f1 | sed -n 's/^\([0-9-]\{10\}\)T\([0-9:]\{8\}\)Z$/\1 \2/p')
+  [ -n "$_bt" ] && [ -n "$_ts" ] || return 1
+  _ts=$(date -u -d "$_ts" +%s 2>/dev/null) || return 1
+  _age=$((_ts - _bt))
+  [ "$_age" -ge -60 ] && [ "$_age" -le "$IOD_TRAIL_MAX_AGE" ]
+}
+
 # iod_klog_verdict <kernel-log-file> <trail dir> <boot id> — IOD-07 on a device of any
 # uptime. The volatile journal (64 MB) drops the boot lines after about half a day,
 # while ga-journal-trail has already kept every kernel line of warning level or worse of
@@ -280,6 +295,10 @@ iod_klog_verdict() {
   fi
   _h=$(printf '%s\n' "$_sec" | grep -E "$IOD_DMESG_BAD" | head -n3)
   [ -z "$_h" ] || { printf 'journal trail of this boot: %s\n' "$_h"; return 1; }
+  if ! iod_trail_from_boot "$_sec"; then
+    echo "kernel log no longer reaches back to the boot and the journal trail of this boot was not started within ${IOD_TRAIL_MAX_AGE} s of it (or the time cannot be read) — NOT observable"
+    return 2
+  fi
   if printf '%s\n' "$_sec" | grep -qE 'FLUSH CAPPED|journal query failed'; then
     echo "kernel log no longer reaches back to the boot and the journal trail of this boot has a gap (capped flush or failed query) — NOT observable"
     return 2

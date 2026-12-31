@@ -228,14 +228,17 @@ show_verdict ISO-75 "test.sh captures the kernel log before the IOD-06 pinconf r
 # so a change to the marker or the line format turns these red.
 JT="$HERE/../../../buildroot-external/rootfs-overlay/usr/libexec/ga-journal-trail"
 [ -x "$JT" ] || [ -f "$JT" ] || { echo "FATAL: $JT missing"; exit 1; }
-trail() { # <name> <kernel message>  -> $T/<name>/trail.log, boot id abcdef01
+BT=1767225600  # 2026-01-01T00:00:00Z, the fixtures' boot time
+echo "btime $BT" > "$T/stat"; export IOD_PROC_STAT="$T/stat"
+trail() { # <name> <kernel message> [time of the first flush] [journalctl exit code]  -> $T/<name>/d/trail.log, boot id abcdef01
   mkdir -p "$T/$1/proc/sys/kernel/random" "$T/$1/bin"
   cat > "$T/$1/bin/journalctl" <<EOF
 #!/bin/sh
+[ "${4:-0}" = 0 ] || exit ${4:-0}
 case " \$* " in *" -k "*) printf '{"__REALTIME_TIMESTAMP":"1000000","PRIORITY":"3","_TRANSPORT":"kernel","SYSLOG_IDENTIFIER":"kernel","MESSAGE":"%s"}\\n' "$2" ;; esac
 EOF
   chmod +x "$T/$1/bin/journalctl"
-  GA_JT_DIR="$T/$1/d" GA_JT_RUN="$T/$1/run" GA_JT_JOURNALCTL="$T/$1/bin/journalctl" GA_JT_PROC="$T/$1/proc" \
+  GA_JT_NOW="${3:-2026-01-01T00:01:40Z}" GA_JT_DIR="$T/$1/d" GA_JT_RUN="$T/$1/run" GA_JT_JOURNALCTL="$T/$1/bin/journalctl" GA_JT_PROC="$T/$1/proc" \
     GA_JT_SYS="$T/$1/nosys" GA_JT_MIN_FREE_KB=1 GA_JT_BOOT_ID=abcdef01-2345 sh "$JT" flush >/dev/null 2>&1
   [ -s "$T/$1/d/trail.log" ] || { echo "FATAL: the live ga-journal-trail wrote nothing"; exit 1; }
 }
@@ -253,4 +256,17 @@ v "$T/k-late" "$T/none" abcdef01;     is_rc ISO-95 "error still in the rotated l
 : > "$T/k-empty"; v "$T/k-empty" "$T/ok/d" abcdef01; is_rc ISO-96 "no kernel log at all -> FAIL, the trail does not excuse it" 1
 mkdir -p "$T/gap"; { cat "$T/ok/d/trail.log"; echo "2026-01-01T00:00:00Z ga-journal-trail: FLUSH CAPPED - 90000 bytes selected"; } > "$T/gap/trail.log"
 v "$T/k-rotated" "$T/gap" abcdef01;   is_rc ISO-97 "capped flush in this boot's trail -> NOT OBSERVABLE (2)" 2
+trail qf "unused" "" 1
+grep -q 'journal query failed' "$T/qf/d/trail.log" || { echo "FATAL: the live ga-journal-trail did not record the failed query"; exit 1; }
+v "$T/k-rotated" "$T/qf/d" abcdef01;  is_rc ISO-98 "failed journal query in this boot's trail -> NOT OBSERVABLE (2)" 2
+# the marker means "first successful flush", not "from boot"
+trail late "some unrelated driver warning" 2026-01-01T14:00:00Z
+v "$T/k-rotated" "$T/late/d" abcdef01; is_rc ISO-99 "trail started 14 h after boot -> NOT OBSERVABLE (2), not a pass" 2
+trail unsynced "some unrelated driver warning" 2025-12-30T00:00:00Z
+v "$T/k-rotated" "$T/unsynced/d" abcdef01; is_rc ISO-100 "marker written before the boot (unsynced clock) -> NOT OBSERVABLE (2)" 2
+trail latebad "rockchip-iodomain fe020000.syscon:io-domains: Couldn't write to GRF" 2026-01-01T14:00:00Z
+v "$T/k-rotated" "$T/latebad/d" abcdef01; is_rc ISO-101 "error in a late trail is still a FAIL" 1
+: > "$T/stat"
+v "$T/k-rotated" "$T/ok/d" abcdef01;  is_rc ISO-102 "btime unreadable -> NOT OBSERVABLE (2)" 2
+echo "btime $BT" > "$T/stat"
 suite_end
