@@ -20,7 +20,11 @@ cat > "$W/bin/systemctl" <<'STUB'
 #!/bin/sh
 case "$*" in
   is-active*) echo "${FAKE_TIMER:-active}" ;;
-  *NextElapseUSecMonotonic*) echo 90000000 ;;
+  *NextElapseUSecMonotonic*)
+    # FAKE_NEXT_FILE: one answer per call, the last one repeats
+    if [ -s "${FAKE_NEXT_FILE:-}" ]; then
+      head -n 1 "$FAKE_NEXT_FILE"; [ "$(wc -l < "$FAKE_NEXT_FILE")" -gt 1 ] && sed -i 1d "$FAKE_NEXT_FILE"
+    else echo 90000000; fi ;;
 esac
 STUB
 cat > "$W/bin/journalctl" <<'STUB'
@@ -58,7 +62,11 @@ run
 ds_expect UPL-04 PASS "status file written by the live ga-uplink-ladder"
 ds_expect UPL-04b PASS "...with the types the suite expects"
 
+echo "== the ladder is running at the moment of the check: wait, then green"
+good; printf 'infinity\n3h 35.573674s\n' > "$W/next"; run FAKE_NEXT_FILE="$W/next" GA_DEVT_WAIT_S=10; ds_expect UPL-03 PASS "infinity first, a time after it"
+
 echo "== must-flag"
+good; echo infinity > "$W/next"; run FAKE_NEXT_FILE="$W/next";                ds_expect UPL-03 FAIL "the timer never gets a next elapse"
 good; echo inactive > "$W/t"; run FAKE_TIMER=inactive;                       ds_expect UPL-02 FAIL "ladder timer not active"
 good; printf '{"rung":"eth0","verdict":"full","strikes":0,"parked":"","updated_at":"x"}\n' > "$W/status.json"; run
 ds_expect UPL-04 FAIL "old schema without spare/last_rung/searching/last_rescan"
