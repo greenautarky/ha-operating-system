@@ -232,14 +232,17 @@ SCAN="buildroot-external/rootfs-overlay buildroot-external/package buildroot-dsg
 left=$(cd "$ROOT" && { grep -rnIE '/tmp([/}"'"'"' ]|$)' $SCAN; grep -rnIE 'mktemp( +-[a-zA-Z]+)* *[)`|;&]' $SCAN; grep -rnIE 'mktemp[^#|;)]* -[a-zA-Z]*t([ a-zA-Z]|$)' $SCAN; } 2>/dev/null \
     | grep -vE ':[0-9]+: *#|/mnt/data|\.md:|/(ga_disk_guard|ga-host-stats|ga-disk-guard\.service|collect_crash_bundle\.sh|build-ga-oci-delta-apply\.sh):|0110-ga-rauc-signing-keyring' )   # 0110: a genimage build-host script, not on a device
 if [ -z "$left" ]; then pass=$((pass+1)); echo "  PASS  DGT-31 no GA script writes to /tmp"; else fail=$((fail+1)); echo "  FAIL  DGT-31 $left"; fi
-C="$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"; T="$OV/lib/tmpfiles.d/ga-docker-tmp.conf"
-# dockerd resets TMPDIR to a directory below its data root, so a docker.service entry would be dead; it must not come back.
-if grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$C" && grep -q '^ExecStartPre=-/bin/mkdir -p -m 0700 /run/ga-docker-tmp$' "$C" \
-   && grep -qx 'd /run/ga-docker-tmp 0700 root root -' "$T" && [ ! -e "$OV/lib/systemd/system/docker.service.d/20-ga-tmpdir.conf" ]
+T="$OV/lib/tmpfiles.d/ga-docker-tmp.conf"
+# Both daemons need the entry. containerd passes it on to the shims and runc. dockerd resets TMPDIR to a
+# directory below its data root, but the mount package inside it reads the variable once at process start.
+own_tmp() { grep -qx 'Environment=TMPDIR=/run/ga-docker-tmp' "$1" && grep -q '^ExecStartPre=-/bin/mkdir -p -m 0700 /run/ga-docker-tmp$' "$1" && grep -qx 'd /run/ga-docker-tmp 0700 root root -' "$T"; }
+if own_tmp "$OV/lib/systemd/system/containerd.service.d/20-ga-tmpdir.conf"
 then pass=$((pass+1)); echo "  PASS  DGT-32 containerd (and so the shims and runc) has its own temp directory, made at boot, and its failure cannot stop containerd"; else fail=$((fail+1)); echo "  FAIL  DGT-32"; fi
+if own_tmp "$OV/lib/systemd/system/docker.service.d/20-ga-tmpdir.conf"
+then pass=$((pass+1)); echo "  PASS  DGT-70 dockerd has it from process start, so a full /tmp cannot stop it from creating a container"; else fail=$((fail+1)); echo "  FAIL  DGT-70"; fi
 U="$ROOT/buildroot-external/rootfs-overlay/etc/systemd/system/ga-disk-guard.service"
 if grep -Eq '^TimeoutStartSec=[0-9]+s?$' "$U"; then pass=$((pass+1)); echo "  PASS  DGT-61 ga-disk-guard.service has a start timeout"; else fail=$((fail+1)); echo "  FAIL  DGT-61 ga-disk-guard.service has no TimeoutStartSec"; fi
 echo "$((pass+fail)) checks executed, 0 skipped, $fail failed ($fw_run firewall cases executed)"
 [ "$fw_run" -eq 9 ] || { echo "FAIL: $fw_run of 9 firewall cases ran"; exit 1; }
-[ $((pass+fail)) -eq 59 ] || { echo "FAIL: expected 59 checks"; exit 1; }
+[ $((pass+fail)) -eq 60 ] || { echo "FAIL: expected 60 checks"; exit 1; }
 [ $fail = 0 ]
