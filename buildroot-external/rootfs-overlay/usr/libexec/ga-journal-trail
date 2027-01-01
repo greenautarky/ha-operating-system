@@ -58,7 +58,8 @@
 # a "<4>" line on stdout (journald priority warning) and a line in the trail.
 #
 # Test hooks (host tests only; nothing on a device sets them): GA_JT_DIR, GA_JT_RUN,
-# GA_JT_JOURNALCTL, GA_JT_PROC, GA_JT_SYS, GA_JT_MIN_FREE_KB, GA_JT_BOOT_ID, GA_JT_NOW.
+# GA_JT_JOURNALCTL, GA_JT_PROC, GA_JT_SYS, GA_JT_MIN_FREE_KB, GA_JT_BOOT_ID, GA_JT_NOW,
+# GA_JT_LOCK_WAIT.
 
 MAX_FILE=524288
 MAX_APPEND=65536
@@ -78,6 +79,7 @@ JCTL="${GA_JT_JOURNALCTL:-journalctl}"
 PROC="${GA_JT_PROC:-/proc}"
 SYS="${GA_JT_SYS:-/sys}"
 MIN_FREE_KB="${GA_JT_MIN_FREE_KB:-$MIN_FREE_KB_DEFAULT}"
+LOCK_WAIT="${GA_JT_LOCK_WAIT:-10}"   # s; ga-journal-dump-shutdown.service has 30 s for the trail and the dump
 TRAIL="$DIR/trail.log"
 OLD="$DIR/trail.log.1"
 
@@ -86,6 +88,22 @@ note() { LOUD_LINES="${LOUD_LINES:+$LOUD_LINES
 }$*"; }   # a degraded-path line that also goes into the trail itself
 
 mkdir -p "$RUN" 2>/dev/null || { loud "cannot create $RUN - no trail this tick"; exit 0; }
+
+# --- one run at a time --------------------------------------------------------
+# The timer, the shutdown flush and the import share the query files and cursors in $RUN. Two runs
+# that overlapped lost a warning and wrote others twice (bench, 2027-01-01). The lock ends with the process.
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"$RUN/lock"
+    if ! flock -w "$LOCK_WAIT" 9; then
+        case "$MODE" in
+            shutdown) loud "another run is still active after ${LOCK_WAIT}s - flushing anyway, this is the last chance" ;;
+            import-journal) loud "another run is still active after ${LOCK_WAIT}s - nothing imported"; exit 1 ;;
+            *) loud "another run is still active after ${LOCK_WAIT}s - events stay in the RAM journal for the next tick"; exit 0 ;;
+        esac
+    fi
+else
+    loud "flock is missing - overlapping runs can lose or repeat lines"
+fi
 T=""
 command -v timeout >/dev/null 2>&1 && T="timeout 30"
 
