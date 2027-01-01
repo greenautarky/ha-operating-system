@@ -148,21 +148,31 @@ test.describe.serial('RLM - late member placement', () => {
   });
 
   test.afterAll(async () => {
-    if (!sent) return;
+    if (!tok) return;
     test.setTimeout(6 * 60_000);
-    if (!(await coreRunning())) throw new Error(`Core is down. Left behind: room "${room.name}", devices ${members.join(', ')}`);
-    // A member that never appeared stays pending for 30 days: let both appear once, then remove them.
-    await cmd(...members.map((m) => discovery(m, true)));
-    for (let i = 0; i < 15 && (await pending()).pending.some((x) => members.includes(x.ieee)); i++) await sleep(2000);
-    await cmd(...members.map((m) => discovery(m, false)));
-    await sleep(3000);
-    const a = (await areas()).find((x) => x.name === room.name);
-    if (a) await cmd({ type: 'config/area_registry/delete', area_id: a.area_id });
-    expect((await devices()).filter(isMade).length, 'made-up devices are gone').toBe(0);
-    expect((await areas()).filter((x) => x.name === room.name).length, 'the room is gone').toBe(0);
-    expect((await pending()).pending.filter((x) => members.includes(x.ieee)).length, 'nothing is pending').toBe(0);
-    const [own] = ((await cmd({ type: 'auth/refresh_tokens' }))[0] as any[]).filter((x) => x.is_current);
-    // Core may close the connection instead of answering: the login it belongs to is gone.
-    if (own) await cmd({ type: 'auth/delete_refresh_token', refresh_token_id: own.id }).catch(() => undefined);
+    try {
+      if (sent) {
+        if (!(await coreRunning())) throw new Error(`Core is down. Left behind: room "${room.name}", devices ${members.join(', ')}`);
+        // A member that never appeared stays pending for 30 days: let both appear once, then remove them.
+        await cmd(...members.map((m) => discovery(m, true)));
+        for (let i = 0; i < 15 && (await pending()).pending.some((x) => members.includes(x.ieee)); i++) await sleep(2000);
+        await cmd(...members.map((m) => discovery(m, false)));
+        await sleep(3000);
+        const a = (await areas()).find((x) => x.name === room.name);
+        if (a) await cmd({ type: 'config/area_registry/delete', area_id: a.area_id });
+        expect((await devices()).filter(isMade).length, 'made-up devices are gone').toBe(0);
+        expect((await areas()).filter((x) => x.name === room.name).length, 'the room is gone').toBe(0);
+        expect((await pending()).pending.filter((x) => members.includes(x.ieee)).length, 'nothing is pending').toBe(0);
+      }
+    } finally {
+      // Remove the login of this run, never a token the operator passed in (HA_TOKEN). Core may close the
+      // connection instead of answering: the login it belongs to is gone then.
+      if (!process.env.HA_TOKEN) {
+        const list = await cmd({ type: 'auth/refresh_tokens' }).catch(() => [[]]);
+        const own = (list[0] as any[]).find((x) => x.is_current);
+        const r = own && (await cmd({ type: 'auth/delete_refresh_token', refresh_token_id: own.id }).catch(() => undefined));
+        expect.soft(r?.[0]?.error, 'the login of this run is removed').toBeUndefined();
+      }
+    }
   });
 });
