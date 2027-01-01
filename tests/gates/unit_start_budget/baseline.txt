@@ -1,4 +1,4 @@
-# Findings that predate the gate (2026-12-31). One line each: <unit> | <finding> | <why it is still open>.
+# Findings that predate the gate (2026-12-31). One line each: <unit> | <finding> | <why it is listed>.
 # The line exempts that finding only. The list only shrinks: a line whose unit has no finding any more fails the gate.
 fluent-bit-tier0.service | limit=90s waits=34s loops=ga-fluent-bit-env:sleep 5 | open: ExecStartPre env script waits in a 6 x 5 s loop next to resolver calls; bound not yet added up against 90 s
 fluent-bit.service | limit=90s waits=34s loops=ga-fluent-bit-env:sleep 5 | open: as fluent-bit-tier0.service

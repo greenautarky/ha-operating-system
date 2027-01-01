@@ -108,15 +108,15 @@ class Tree:
             return float(said.group(1)), [f"{script.name}: declared {said.group(1)}s"], []
         values = dict(re.findall(r"^\s*([A-Za-z_]\w*)=\"?(?:\$\{\w+:-)?(\d+(?:\.\d+)?)\}?\"?\s*(?:#.*)?$", text, re.M))
 
-        def num(token: str) -> float | None:
-            token = token.strip("\"'")
-            m = re.fullmatch(r"\$\{?\w+:-(\d+(?:\.\d+)?)\}?", token)
+        def num(word: str) -> float | None:
+            word = word.strip("\"'")
+            m = re.fullmatch(r"\$\{?\w+:-(\d+(?:\.\d+)?)\}?", word)
             if m:
                 return float(m.group(1))
-            m = re.fullmatch(r"\$\{?(\w+)\}?", token)
+            m = re.fullmatch(r"\$\{?(\w+)\}?", word)
             if m:
                 return float(values[m.group(1)]) if m.group(1) in values else None
-            return float(token) if re.fullmatch(r"\d+(?:\.\d+)?", token) else None
+            return float(word) if re.fullmatch(r"\d+(?:\.\d+)?", word) else None
 
         total, what, loops, depth = 0.0, [], [], 0
         for n, raw in enumerate(text.splitlines(), 1):
