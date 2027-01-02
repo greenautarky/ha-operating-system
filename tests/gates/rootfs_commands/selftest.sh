@@ -58,6 +58,17 @@ mk 'cat x'; rm "$W/t/usr/bin/"c1*; gate; [ "$rc" = 2 ]; check "MUST-FAIL-CLOSED 
 mk 'cat x'; out="$(python3 "$GATE" --board ihost --repo "$W/r" --target "$W/t" 2>&1)"; [ $? = 2 ]; check "MUST-FAIL-CLOSED almost no scripts" $? "$out"
 
 echo "== the LIVE scripts against the recorded targets"
+# ga-boot-timing is a Tier-2 file: judge the one at the version.yaml pin, not the one in the recording.
+# GA_BOOT_TIMING_SCRIPT=<file> judges a local one instead (a component version not tagged yet).
+TC_VER="$(sed -n 's/^[[:space:]]*ga-telemetry-config:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/version.yaml")"
+[ -n "$TC_VER" ] || { echo "FATAL: no ga-telemetry-config pin in version.yaml"; exit 2; }
+if [ -n "${GA_BOOT_TIMING_SCRIPT:-}" ]; then
+  cp "$GA_BOOT_TIMING_SCRIPT" "$W/ga-boot-timing" || { echo "FATAL: cannot read $GA_BOOT_TIMING_SCRIPT"; exit 2; }
+else
+  curl -fsS --retry 3 --max-time 30 -o "$W/ga-boot-timing" \
+    "https://raw.githubusercontent.com/greenautarky/ga-telemetry-config/v${TC_VER}/src/ga-telemetry-config/usr/libexec/ga-boot-timing" \
+    || { echo "FATAL: cannot fetch ga-boot-timing at ga-telemetry-config v$TC_VER"; exit 2; }
+fi
 for b in ihost dsgw210; do
   # only the recorded target is needed: unpacked as make-fixture.sh does, without the rest of the bake
   FX="$ROOT/tests/gates/build_tests_board_matrix/fixtures/$b"; mkdir -p "$W/fx-$b"
@@ -70,6 +81,7 @@ for b in ihost dsgw210; do
   cp -r "$ROOT/buildroot-external/rootfs-overlay" "$ROOT/buildroot-external/package" "$ROOT/buildroot-external/rootfs-commands.allow" "$L/buildroot-external/"; cp -r "$ROOT/buildroot-$b" "$L/"
   tar -xJf "$FX/synced.tar.xz" -C "$L/buildroot-external/rootfs-overlay" --strip-components=1 || { echo "FATAL: cannot unpack the $b Tier-2 files"; exit 2; }
   for f in usr/libexec/ga-boot-timing usr/sbin/ga-bootstrap; do [ -f "$L/buildroot-external/rootfs-overlay/$f" ] || { echo "FATAL: Tier-2 file $f is not in the $b recording"; exit 2; }; done
+  cp "$W/ga-boot-timing" "$L/buildroot-external/rootfs-overlay/usr/libexec/ga-boot-timing"
   # the recordings predate CONFIG_LOGGER; the command counts only while the fragment really sets it
   plus=(); grep -qx 'CONFIG_LOGGER=y' "$ROOT/buildroot-external/busybox-ga.fragment" && [ ! -e "$T/usr/bin/logger" ] && plus=(--plus logger)
   out="$(python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
@@ -81,12 +93,10 @@ for b in ihost dsgw210; do
     out="$(python3 "$GATE" --board "$b" --repo "$L" --target "$T" 2>&1)"; rc=$?
     { [ "$rc" = 1 ] && grep -q 'MISSING   logger' <<<"$out" && [ "$(grep -c MISSING <<<"$out")" = 1 ]; }; check "$b: RED without logger, and only for logger" $? "$out"
   fi
-  sed -i '/^systemd-analyze/d' "$L/buildroot-external/rootfs-commands.allow"
+  # the gate still reads the Tier-2 file: a call to an absent command there goes red (the rc5 stop)
+  printf '\nsystemd-analyze\n' >> "$L/buildroot-external/rootfs-overlay/usr/libexec/ga-boot-timing"
   out="$(python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
-  { [ "$rc" = 1 ] && grep -q 'MISSING   systemd-analyze' <<<"$out" && [ "$(grep -c MISSING <<<"$out")" = 1 ]; }; check "$b: RED on the Tier-2 script without its allow entry (the rc5 stop)" $? "$out"
-  cp "$ROOT/buildroot-external/rootfs-commands.allow" "$L/buildroot-external/"
-  out="$(GA_TODAY=2099-01-01 python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
-  { [ "$rc" = 1 ] && grep -q 'EXPIRED   allowlist entry systemd-analyze' <<<"$out"; }; check "$b: RED after the entry's date" $? "$out"
+  { [ "$rc" = 1 ] && grep -q 'MISSING   systemd-analyze' <<<"$out" && [ "$(grep -c MISSING <<<"$out")" = 1 ]; }; check "$b: RED on an absent command in the Tier-2 script" $? "$out"
 done
 
 echo "== the LIVE 11d block of ga_build.sh"
@@ -99,5 +109,5 @@ for want in 0 1 2; do
   check "gate exit $want -> build $([ "$want" = 0 ] && echo goes on || echo stops)" "$st"
 done
 echo "rootfs_commands selftest: $ran checks, $fails failed"
-[ "$ran" -ge 41 ] || { echo "FATAL: only $ran checks ran"; exit 2; }
+[ "$ran" -ge 39 ] || { echo "FATAL: only $ran checks ran"; exit 2; }
 [ "$fails" = 0 ]

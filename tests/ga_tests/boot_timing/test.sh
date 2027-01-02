@@ -11,12 +11,19 @@ run_test "BOOT-01" "Boot timing script exists and executable" \
 run_test "BOOT-02" "Script produces InfluxDB line protocol" \
   "/usr/libexec/ga-boot-timing 2>/dev/null | grep -q '^boot_timing'"
 
-# systemd-analyze may not be installed (HAOS minimal image)
-if command -v systemd-analyze >/dev/null 2>&1; then
-  run_test "BOOT-03" "Kernel time present in output" \
-    "/usr/libexec/ga-boot-timing 2>/dev/null | grep -qE 'kernel=[0-9]'"
+# Boot totals: ga-boot-timing reads them from the systemd manager (the image has
+# no systemd-analyze). Userspace and total exist only once the boot has finished,
+# which the manager says with a non-zero finish timestamp. Only that answer
+# skips; a manager that cannot be asked runs the test.
+run_test "BOOT-03" "Kernel time present in output" \
+  "/usr/libexec/ga-boot-timing 2>/dev/null | grep -qE '[ ,]kernel=[0-9]'"
+
+BOOT_FINISH=$(systemctl show -p FinishTimestampMonotonic 2>/dev/null | cut -d= -f2)
+if [ "$BOOT_FINISH" = "0" ]; then
+  skip_test "BOOT-03b" "Userspace and total time present" "boot not finished: FinishTimestampMonotonic=0"
 else
-  skip_test "BOOT-03" "Kernel time present in output" "systemd-analyze not available"
+  run_test "BOOT-03b" "Userspace and total time present" \
+    "OUT=\$(/usr/libexec/ga-boot-timing 2>/dev/null); echo \"\$OUT\" | grep -qE '[ ,]userspace=[0-9]' && echo \"\$OUT\" | grep -qE '[ ,]total=[0-9]'"
 fi
 
 run_test "BOOT-04a" "network_online milestone present" \

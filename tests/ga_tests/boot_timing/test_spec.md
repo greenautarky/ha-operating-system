@@ -3,11 +3,11 @@
 ## Components
 - `/usr/libexec/ga-boot-timing` (metrics script, InfluxDB line protocol)
 - Telegraf `inputs.exec` (calls script hourly, reports to InfluxDB)
-- `systemd-analyze` + `systemctl show` (data sources)
+- `systemctl show` (data source: unit and manager monotonic timestamps)
 
 ## Prerequisites
 - Device booted and telegraf running
-- `systemd-analyze` available (part of systemd)
+- The OS image has no `systemd-analyze`; nothing here needs it
 
 ## Tests
 
@@ -23,9 +23,11 @@
 - **Example**: `boot_timing,boot_id=abc123 kernel=2.345,userspace=12.456,total=14.801,...`
 
 ### BOOT-03: Kernel and userspace times present
-- **Action**: Verify systemd-analyze breakdown is captured
+- **Action**: Verify the manager's `UserspaceTimestampMonotonic` is reported as `kernel`
 - **Command**: `/usr/libexec/ga-boot-timing | grep -oE 'kernel=[0-9.]+'`
 - **Expected**: Non-empty output like `kernel=2.345`
+- **BOOT-03b**: `userspace` and `total` are present once `FinishTimestampMonotonic` is not 0;
+  skipped (with that reason) only while the boot has not finished
 
 ### BOOT-04: Key service milestones present
 - **Action**: Verify per-service timing fields
