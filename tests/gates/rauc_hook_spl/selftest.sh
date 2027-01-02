@@ -47,6 +47,10 @@
 # Needs: bash, sh (dash), python3, sfdisk, jq, GNU dd/cmp; sgdisk (hybrid case); sudo
 # for the loop-device section (GA_GATE_REQUIRE_LOOP=1 makes its absence a failure).
 # The scratch dir must support O_DIRECT (a disk filesystem; GA_GATE_TMP=<dir>).
+# The GNU profile uses GNU dd (gnudd where `dd` is uutils, Ubuntu 26.04). uutils dd 0.10 hands O_DIRECT
+# a buffer that is not 512-byte aligned; the kernel answers EINVAL where the disk below the filesystem
+# asks for that alignment (dm, loop; dma_alignment=511) and accepts it elsewhere, so the same image
+# passed or failed by the runner's root device.
 # What only a device can show (O_DIRECT on the real eMMC/SD, the flush reaching the
 # media, a real power cut) is listed in docs/RAUC-SLOTS.md; no unit test claims it.
 # -----------------------------------------------------------------------------
@@ -57,7 +61,13 @@ FX="$HERE/fx.py"
 fx() { python3 -I "$FX" "$@"; }
 [[ $EUID -ne 0 ]] || { echo "FATAL: run as a normal user (the loop section uses sudo itself)"; exit 1; }
 for t in python3 sfdisk jq dd cmp sgdisk; do command -v "$t" > /dev/null || { echo "FATAL: $t is missing"; exit 1; }; done
-REAL_DD="$(command -v dd)"
+REAL_DD=""
+for c in "$(command -v dd)" "$(command -v gnudd || true)"; do
+  [[ -n "$c" ]] || continue
+  v="$("$c" --version 2> /dev/null)"
+  [[ "$v" == *"dd (coreutils)"* ]] && { REAL_DD="$c"; break; }
+done
+[[ -n "$REAL_DD" ]] || { echo "FATAL: no GNU dd (neither 'dd' nor 'gnudd' is GNU coreutils) - the GNU profile would test another tool"; exit 1; }
 REAL_SYNC="$(command -v sync)"
 BB="$(command -v busybox || true)"
 
@@ -67,7 +77,7 @@ BB="$(command -v busybox || true)"
 odirect_ok() { # DIR -> 0 when a file in DIR can be read with O_DIRECT
   local d; d="$(mktemp -d -p "$1" odirect-probe.XXXXXX 2> /dev/null)" || return 1
   head -c 4096 /dev/zero > "$d/probe"
-  "$REAL_DD" if="$d/probe" iflag=direct bs=512 count=1 of=/dev/null 2> /dev/null; local rc=$?
+  ODIRECT_ERR="$("$REAL_DD" if="$d/probe" iflag=direct bs=512 count=1 of=/dev/null 2>&1)"; local rc=$?
   rm -rf "$d"; return "$rc"
 }
 if [[ -n "${GA_GATE_TMP:-}" ]]; then
@@ -87,7 +97,7 @@ else
   for c in "${TMPDIR:-/tmp}" "${RUNNER_TEMP:-}" "${HOME:-}/.cache" /var/tmp; do
     [[ -n "$c" && -d "$c" ]] || continue
     if odirect_ok "$c"; then TMPBASE="$c"; break; fi
-    echo "  note  $c does not support a 512-byte O_DIRECT read ($(fs_info "$c")) - trying the next scratch dir"
+    echo "  note  $c does not support a 512-byte O_DIRECT read ($(fs_info "$c"); dd: $(head -n 1 <<< "$ODIRECT_ERR")) - trying the next scratch dir"
   done
   if [[ -z "$TMPBASE" ]]; then
     # No candidate: build one. The hook writes with oflag=direct bs=512, so the scratch dir needs
@@ -109,6 +119,7 @@ else
     TMPBASE="$SCRATCH_BASE/mnt"
   fi
 fi
+echo "  GNU dd: $REAL_DD"
 echo "  scratch dir: $TMPBASE${SCRATCH_DEV:+ (built: loop $SCRATCH_DEV, 512-byte sectors, ext4)}"
 T="$(mktemp -d -p "$TMPBASE" rauc-hook-spl.XXXXXX)"
 LOOPS=()
