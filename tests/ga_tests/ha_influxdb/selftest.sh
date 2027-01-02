@@ -112,6 +112,13 @@ if grep -qF "WHERE time > now() - 900s AND \"domain\" != ''" "$GA_HAIX_TMP/curl-
 else
   echo "  FAIL  any-measurement query wrong:"; sed 's/^/          | /' "$GA_HAIX_TMP/curl-args.must-pass-slow-celsius.log"; fails=$((fails + 1))
 fi
+echo "== must-fail-celsius-missed (°C changed 26 min ago, long after Core's start: no point, other measurements flow) =="
+expect must-fail-celsius-missed HAIX-02 FAIL
+expect_detail must-fail-celsius-missed "a °C change Core had to write is missing"
+expect must-fail-celsius-missed-no-point HAIX-02 FAIL
+expect_detail must-fail-celsius-missed-no-point "a °C change Core had to write is missing"
+echo "== must-pass-celsius-in-grace (the same change 10 min after Core's start: states restored before the influx listener) =="
+expect must-pass-celsius-in-grace HAIX-02 PASS
 echo "== must-fail-point-before-start (only a point from before Core's start) =="
 expect must-fail-point-before-start HAIX-02 FAIL
 echo "== must-fail-any-old (other measurements hold only old points) =="
@@ -129,6 +136,6 @@ expect must-skip-no-celsius HAIX-01 PASS
 expect must-skip-no-celsius HAIX-02 SKIP
 
 echo
-if [[ "$ran" -lt 23 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
+if [[ "$ran" -lt 35 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
 if [[ "$fails" -gt 0 ]]; then echo "ha_influxdb selftest: $fails/$ran FAILED"; exit 1; fi
 echo "ha_influxdb selftest: $ran/$ran as expected"

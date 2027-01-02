@@ -388,6 +388,13 @@ expect must-fail-no-valve-core-unreadable HEAT-00 FAIL
 expect must-fail-valve-db-unreadable HEAT-00 FAIL
 expect must-fail-valve-unidentified HEAT-00 FAIL
 expect must-fail-valve-only-in-registry HEAT-00 FAIL
+# no coordinator line: the table is not the one zigbee2mqtt keeps, so "none" is unproven
+expect must-fail-valve-no-coordinator HEAT-00 FAIL
+# a thermostat known by its model alone (join without a cluster list) still counts
+expect must-fail-valve-trvzb-no-clusters HEAT-00 FAIL
+expect_detail must-fail-valve-trvzb-no-clusters "without a room (no area in Core's registry): 0x0cae5ffffeab3333"
+expect must-fail-valve-trvzbt-no-clusters HEAT-00 FAIL
+expect_detail must-fail-valve-trvzbt-no-clusters "without a room (no area in Core's registry): 0x0cae5ffffeab4444"
 expect must-fail-valve-without-room HEAT-01 FAIL
 expect_detail must-fail-valve-without-room "paired valve(s) without a room (no area in Core's registry): 0x0cae5ffffeab11e8"
 expect base HEAT-01 PASS

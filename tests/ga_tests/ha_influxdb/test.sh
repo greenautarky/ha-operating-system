@@ -19,6 +19,11 @@
 #            is younger than 15 min AND newer than Core's current start - a
 #            device whose only °C entity reports hourly writes correctly and
 #            fails (a). Neither = FAIL; no point at all is the rc2 shape.
+#            (b) never excuses a missed °C change: if a °C state changed at
+#            least 900 s after Core's start and at least 120 s ago, and the
+#            newest "°C" point is missing or more than 120 s older than that
+#            change, HAIX-02 FAILS. The 900 s cover states that Core restores
+#            before its InfluxDB listener runs.
 #            Queried as Core's own entry credential, read from .storage into
 #            shell variables and handed to curl via --data-urlencode — never
 #            echoed; every message is built from the response.
@@ -48,6 +53,8 @@ INFLUX_URL="http://127.0.0.1:8086"     # ga_influxdbv1 maps 8086/tcp onto the ho
 DB="ga_homeassistant_db"
 USER_WANT="ga_ha_influx_user"
 LAG_MAX_S=900
+START_GRACE_S=900   # a °C change earlier than this after Core's start proves nothing
+SETTLE_S=120        # a change younger than this may still be on its way
 
 ctr_of() { ga_ctr_of "$1"; }   # app_ (BOSv1.6) or addon_ (BOSv1.5.x), see lib/test_helpers.sh
 
@@ -91,12 +98,15 @@ entry_cred() {
   _ip=$(jq -r '[.data.entries[]? | select(.domain == "influxdb")][0].data.password // empty' "$ENTRIES" 2>/dev/null)
   [ -n "$_iu" ] && [ -n "$_ip" ]
 }
+core_start() {   # epoch of Core's current start; empty when unreadable
+  docker inspect -f '{{.State.StartedAt}}' homeassistant 2>/dev/null \
+    | jq -R -r '.[0:19] + "Z" | fromdateiso8601' 2>/dev/null
+}
 # fresh_any - "<epoch> <measurement>" of the newest point Core wrote since it
 # started and within LAG_MAX_S; rc 1 and no output when there is none (or Core's
 # start time is unreadable: a point from before the start proves nothing).
 fresh_any() {
-  _start=$(docker inspect -f '{{.State.StartedAt}}' homeassistant 2>/dev/null \
-             | jq -R -r '.[0:19] + "Z" | fromdateiso8601' 2>/dev/null)
+  _start=$(core_start)
   [ -n "$_start" ] || return 1
   entry_cred || return 1
   _body=$(curl -s -m 15 -G "$INFLUX_URL/query" \
@@ -119,7 +129,28 @@ newest_point() {
   unset _iu _ip
   printf '%s' "$_body" | jq -r '.results[0].series[0].values[0][0] // empty' 2>/dev/null
 }
+# celsius_missed - rc 0 and a message when a °C change that Core had to write is
+# not in the database. rc 1 otherwise, also when that cannot be told (no entry,
+# Core's start unreadable, no change old enough): the checks in haix02 decide.
+celsius_missed() {
+  entry_cred || return 1
+  unset _iu _ip
+  _start=$(core_start)
+  [ -n "$_start" ] || return 1
+  _now="${GA_HAIX_NOW:-$(date +%s)}"
+  _u=$(jq -r --argjson lo "$((_start + START_GRACE_S))" --argjson hi "$((_now - SETTLE_S))" '
+         [ .[] | .last_updated[0:19] + "Z" | fromdateiso8601 | select(. >= $lo and . <= $hi) ]
+         | max // empty' "$STATES" 2>/dev/null)
+  [ -n "$_u" ] || return 1
+  _pt=$(newest_point)
+  case "$_pt" in
+    ''|*[!0-9]*) ;;
+    *) [ "$_pt" -lt "$((_u - SETTLE_S))" ] || return 1 ;;
+  esac
+  echo "a °C change Core had to write is missing: a °C state changed $(( (_now - _u) / 60 )) min ago, the newest \"°C\" point in $DB is older or absent"
+}
 haix02() {
+  if _miss=$(celsius_missed); then echo "$_miss"; return 1; fi
   if _msg=$(haix02_celsius); then echo "$_msg"; return 0; fi
   if _any=$(fresh_any); then
     echo "Core writes: fresh \"${_any#* }\" point since Core's start (°C check alone: $_msg)"
