@@ -452,6 +452,18 @@ jobs:
         # guessing 80 when nothing is readable fails the 3 refusal cases.
         run: sh tests/ga_tests/lib/ha_port_selftest.sh
 
+      - name: suite preflight waits for the apps, not just the containers (lib/app_ready.sh)
+        # A container reads Up long before InfluxDB answers /ping or Core's API
+        # answers. Drives the live helper and the live run_all.sh through
+        # scripted answers, both ways.
+        run: sh tests/ga_tests/lib/app_ready_selftest.sh
+
+      - name: boot-settle wait of TEL-10 / NET-03 / NET-03b / NET-04 (lib/boot_settle.sh, Odoo #1222)
+        # Within ~10 min of boot the shippers log connection errors that the
+        # "last 5 min" checks read as a regression. The helper waits (bounded) or
+        # SKIPS with the stated uptime; a broken condition still fails.
+        run: sh tests/ga_tests/lib/boot_settle_selftest.sh
+
       - name: idle_perf sample window (IDLE-05 / IDLE-10b judged on a p90, not one sample)
         # A periodic burst (the ga_manager health tick, ~one per 65 s) must not
         # fail an idle device; a Supervisor that stays busy still must. Replays

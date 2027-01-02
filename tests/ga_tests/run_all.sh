@@ -178,6 +178,10 @@ _os_version=$(. /etc/os-release 2>/dev/null && echo "${GA_BUILD_TIMESTAMP:-unkno
 # that finds it unresolved records its own failure; see lib/ha_port.sh.
 . "$SCRIPT_DIR/lib/ha_port.sh"
 _ga_ha_port_resolve 2>/dev/null || true
+# Preflight helper: wait for the APPS inside the containers, not just for the
+# containers to be Up (lib/app_ready.sh). Guarded: the serial-console runner
+# ships libs one by one, and sourcing a missing file ends a POSIX shell.
+[ -f "$SCRIPT_DIR/lib/app_ready.sh" ] && . "$SCRIPT_DIR/lib/app_ready.sh"
 _ha_port_line=$(ga_ha_port_explain)
 
 echo "=============================================="
@@ -196,6 +200,33 @@ echo "  Uptime:   $_uptime"
 echo "  Suites:   $SUITES"
 echo "=============================================="
 
+# Preflight: a container reads Up long before its app listens (InfluxDB /ping,
+# Core's API). Suites that start in that gap fail for a timing reason. Bounded
+# (GA_PREFLIGHT_TIMEOUT, default 300 s). When it runs out the suites run all the
+# same - one dead app must not hide every other result, os_integrity included -
+# and the preflight counts as one failure with its own report row.
+# GA_PREFLIGHT=0 skips the wait (an operator who knows an app is down on purpose).
+PREFLIGHT_FAIL=0
+if [ "${GA_PREFLIGHT:-1}" != "0" ]; then
+  echo ""
+  echo "=== preflight ==="
+  if ! command -v ga_wait_apps_ready >/dev/null 2>&1; then
+    echo "  WARNING: lib/app_ready.sh was not shipped - apps are NOT waited for"
+  elif ! ga_wait_apps_ready; then
+    echo "  PREFLIGHT FAILED - running the suites anyway; counted as one failure."
+    echo "  Read failures that name these apps with that in mind (GA_PREFLIGHT=0 skips the wait)."
+    PREFLIGHT_FAIL=1
+    TOTAL_FAIL=1
+    EXIT=1
+    SUITE_RESULTS="PREFLIGHT|0|1|0|FAIL\n"
+  fi
+fi
+
+# A suite's output is shown when the suite ends. lib/boot_settle.sh may wait for
+# minutes, so the suites that use it get this runner's stdout as fd 3 to say so.
+# Only they: a process any other suite leaves behind must not hold the session.
+exec 4>&1
+
 for suite in $SUITES; do
   test_script="$SCRIPT_DIR/$suite/test.sh"
   if [ ! -f "$test_script" ]; then
@@ -207,7 +238,11 @@ for suite in $SUITES; do
   fi
 
   # Run in subshell, capture output
-  output=$(sh "$test_script" 2>&1)
+  if grep -q 'boot_settle\.sh' "$test_script"; then
+    output=$(sh "$test_script" 2>&1 3>&4 4>&-)
+  else
+    output=$(sh "$test_script" 2>&1 4>&-)
+  fi
   rc=$?
   echo "$output"
 
@@ -254,7 +289,7 @@ done
 echo "  ────────────────────────────────────────────"
 printf "  %-20s %4s  %4s  %4s\n" "TOTAL" "$TOTAL_PASS" "$TOTAL_FAIL" "$TOTAL_SKIP"
 echo ""
-if [ "$((TOTAL_PASS + TOTAL_FAIL))" -eq 0 ]; then
+if [ "$((TOTAL_PASS + TOTAL_FAIL - PREFLIGHT_FAIL))" -eq 0 ]; then
   # Zero executed tests is not a pass. A suite name that resolves to no test.sh,
   # a wrong argument, or a tree that shipped without its suites all end here —
   # and each of them used to print "ALL PASS (0 tests)" with exit 0.
