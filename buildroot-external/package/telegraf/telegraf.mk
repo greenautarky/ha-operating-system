@@ -26,6 +26,12 @@ TELEGRAF_GOMOD = github.com/influxdata/telegraf
 # Build the telegraf CLI
 TELEGRAF_BUILD_TARGETS = ./cmd/telegraf
 
+# Stamp the version into the binary: telegraf reads internal.Version, which is
+# "unknown" unless set at link time (Odoo #1219). The value is TELEGRAF_VERSION
+# itself, so a bump moves binary and pin together. Checked at build time by
+# TEL-VER-01 (this line) and on the device by TEL-VER-02 (the binary).
+TELEGRAF_LDFLAGS += -X github.com/influxdata/telegraf/internal.Version=$(TELEGRAF_VERSION)
+
 # Optional but useful
 TELEGRAF_GO_ENV += GOPROXY=https://proxy.golang.org,direct
 

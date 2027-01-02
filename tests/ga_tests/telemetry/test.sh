@@ -353,4 +353,9 @@ run_test "TEL-39" "consent watcher active (ga-telemetry-consent-refresh.path)" \
 run_test "TEL-40" "consent apply script present and executable" \
   "test -x /usr/sbin/ga-telemetry-consent-apply"
 
+# TEL-VER-02: the shipped binary carries a version (Odoo #1219: unstamped builds
+# say "Telegraf unknown", also towards InfluxDB). Runs without config or consent.
+run_test "TEL-VER-02" "telegraf reports a version, not 'unknown'" \
+  "/usr/bin/telegraf --version | grep -qE '^Telegraf [0-9]+\.[0-9]+\.[0-9]+'"
+
 suite_end
