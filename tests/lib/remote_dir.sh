@@ -35,7 +35,9 @@ ga_remote_token() {
 }
 
 # ga_remote_prepare_cmd <dir> <token> - device script; prints exactly one of
-# GA_DIR=ready | no-data-partition | foreign | failed
+# GA_DIR=ready | no-data-partition | foreign | busy | failed
+# busy = suites of an earlier run are executing from it (a forced or stale lock, or
+# a runner that takes none); deleting it would pull the files out from under them.
 # ONE line and no `exit`: serial mode types it into an interactive console. The
 # answers are written as re''ady etc. so that the console's echo of the command
 # can never be read as the answer.
@@ -43,6 +45,7 @@ ga_remote_prepare_cmd() {
     printf "d='%s'; " "$1"
     printf 'if case $d in /mnt/data/*) ! mountpoint -q /mnt/data ;; *) false ;; esac; then echo GA_DIR=no-data-parti%s; ' "''tion"
     printf 'elif [ -h $d ] || { [ -e $d ] && [ ! -d $d ]; } || { [ -d $d ] && [ ! -f $d/%s ]; }; then echo GA_DIR=fore%s; ' "$GA_DIR_MARKER" "''ign"
+    printf 'elif grep -qs "$d/[A-Za-z0-9_/-]*[.]s[h]" /proc/[0-9]*/cmdline; then echo GA_DIR=bu%s; ' "''sy"
     printf "elif rm -rf \$d && mkdir -p \"\$(dirname \$d)\" && mkdir -m 700 \$d && echo '%s' > \$d/%s; then echo GA_DIR=re%s; " "$2" "$GA_DIR_MARKER" "''ady"
     printf 'else echo GA_DIR=fai%s; fi\n' "''led"
 }
@@ -69,6 +72,9 @@ ga_remote_dir_explain() {
             echo "ERROR: $2 exists on the device and was not created by a test run"
             echo "       (no $GA_DIR_MARKER in it). It is left untouched. Look at it, then remove"
             echo "       it by hand or name another directory: GA_TEST_REMOTE_DIR=/path" ;;
+        busy)
+            echo "ERROR: suites of an earlier run are executing from $2."
+            echo "       Nothing was touched. Wait for that run to end, or reboot the device." ;;
         *)
             echo "ERROR: could not create $2 on the device." ;;
     esac >&2

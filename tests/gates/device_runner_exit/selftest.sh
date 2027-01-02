@@ -55,7 +55,8 @@ mkdir -p "$W/bin" "$W/dev"
 # the device's /mnt/data and /run remapped into $FAKE_DEV, so the real lock, the
 # real directory preparation, the real unpacking and the real cleanup run against
 # real directories. FAKE_TAR_FAIL=1 = the copy breaks off; FAKE_INTERRUPT=1 = the
-# run is cut off while run_all.sh keeps running on the device.
+# run is cut off while run_all.sh keeps running on the device; FAKE_CLEANUP_LOST=1 =
+# the cleanup call gets no answer.
 # `mountpoint` answers for the fake device: FAKE_NO_DATA=1 = /mnt/data missing.
 cat > "$W/bin/ssh" <<'STUB'
 #!/bin/sh
@@ -75,6 +76,7 @@ case "$last" in
                  echo "RAN_SUITES rc=$FAKE_RUN_RC"; exit "$FAKE_RUN_RC" ;;
   *"tar xf"*)    [ "${FAKE_TAR_FAIL:-0}" = 1 ] && { cat >/dev/null; exit 1; } ;;   # else: unpacked for real, below
   *-xf*)         cat >/dev/null; exit 0 ;;                # the handover runner's tar
+  *'&& rm -rf $d; fi')  [ "${FAKE_CLEANUP_LOST:-0}" = 1 ] && exit 255 ;;   # the link drops before the cleanup
   *uplink_handover_device/test.sh*) exit 0 ;;             # never run the device test here
   *"docker ps"*) exit 0 ;;
 esac
@@ -151,12 +153,27 @@ check DRX-22b "…the half-made directory and the locks are gone" \
 
 # the run is cut off while the suites go on running on the device
 FAKE_INTERRUPT=1 runner 0
-check DRX-23a "suites still running -> their directory is not deleted" \
+check DRX-23a "suites not finished -> their directory is not deleted" \
   bash -c '[ "$1" -ne 0 ] && [ -f "$2/run_all.sh" ]' _ "$RC" "$D"
 check DRX-23b "…the locks stay, and the output says why" \
-  bash -c '[ -d "$1" ] && [ -d "$2" ] && grep -q "still running on the device" <<<"$3"' \
+  bash -c '[ -d "$1" ] && [ -d "$2" ] && grep -q "have not finished on the device" <<<"$3"' \
   _ "$LOCK" "$W/dev/tmp/ga_tests.lock" "$OUT"
-[[ -s "$W/dev/orphan.pid" ]] && kill "$(cat "$W/dev/orphan.pid")" 2>/dev/null
+
+# the next run gets past the lock (forced, stale, or a runner without one): the suites keep their files
+rm -rf "$LOCK" "$W/dev/tmp/ga_tests.lock"
+KEEP_DEV=1 runner 0
+check DRX-26 "a new run finds suites executing from the directory -> refused, nothing deleted" \
+  bash -c '[ "$1" -ne 0 ] && grep -q "are executing from" <<<"$2" && grep -qx "sleep 60" "$3/run_all.sh" && ! grep -q "tar xf" "$4"' \
+  _ "$RC" "$OUT" "$D" "$LOG"
+kill_orphan() { [[ -s "$W/dev/orphan.pid" ]] && kill "$(cat "$W/dev/orphan.pid")" 2>/dev/null; }
+kill_orphan
+
+# …and the cleanup call gets no answer: whether the suites have ended is unknown
+FAKE_INTERRUPT=1 FAKE_CLEANUP_LOST=1 runner 0
+check DRX-27 "no answer to the cleanup -> the locks stay, and the output says why" \
+  bash -c '[ "$1" -ne 0 ] && [ -d "$2" ] && [ -d "$3" ] && grep -q "no answer from the device" <<<"$4"' \
+  _ "$RC" "$LOCK" "$W/dev/tmp/ga_tests.lock" "$OUT"
+kill_orphan
 
 # the detached handover run stages the same way (its own directory)
 fresh_dev; : > "$W/ssh.handover.log"
@@ -165,6 +182,25 @@ HRC=0; SSH_LOG="$W/ssh.handover.log" FAKE_DEV="$W/dev" FAKE_RUN_RC=0 PATH="$W/bi
 check DRX-19 "the handover runner stages below /mnt/data and runs from there" \
   bash -c '[ "$1" -eq 0 ] && [ -f "$2/.ga-test-run" ] && grep -q "sh /mnt/data/tmp/ga_tests_handover/ga_tests/uplink_handover_device/test.sh" "$3"' \
   _ "$HRC" "$W/dev/mnt/data/tmp/ga_tests_handover" "$W/ssh.handover.log"
+
+# …and it refuses a directory it did not make, before copying anything into it
+H="$W/dev/mnt/data/tmp/ga_tests_handover"
+fresh_dev; mkdir -p "$H"; echo keep > "$H/precious"; : > "$W/ssh.handover.log"
+HRC=0; SSH_LOG="$W/ssh.handover.log" FAKE_DEV="$W/dev" FAKE_RUN_RC=0 PATH="$W/bin:$PATH" GA_HANDOVER_RUN=1 \
+  sh "$ROOT/tests/ga_tests/uplink_handover/run.sh" run root@198.51.100.9 >/dev/null 2>&1 || HRC=$?
+check DRX-25 "handover runner, foreign directory -> refused, nothing copied, nothing run" \
+  bash -c '[ "$1" -ne 0 ] && [ -f "$2/precious" ] && ! grep -qE "xf -|uplink_handover_device/test.sh" "$3"' \
+  _ "$HRC" "$H" "$W/ssh.handover.log"
+
+# the OTA runner too: it stops before the install phase
+O="$W/dev/mnt/data/tmp/ga_tests_ota"
+fresh_dev; mkdir -p "$O"; echo keep > "$O/precious"; : > "$W/ssh.ota.log"; : > "$W/bundle.raucb"; : > "$W/key"
+printf '#!/bin/sh\nexit 0\n' > "$W/bin/scp"; chmod +x "$W/bin/scp"
+ORC=0; OOUT=$(SSH_LOG="$W/ssh.ota.log" FAKE_DEV="$W/dev" FAKE_RUN_RC=0 PATH="$W/bin:$PATH" SSH_KEY="$W/key" \
+  bash "$ROOT/tests/run_ota_test.sh" --device-ip 198.51.100.9 --raucb "$W/bundle.raucb" --timeout 1 2>&1) || ORC=$?
+check DRX-28 "OTA runner, foreign directory -> refused, nothing copied, no install" \
+  bash -c '[ "$1" -eq 4 ] && [ -f "$2/precious" ] && grep -q "was not created by a test run" <<<"$4" && ! grep -qE "tar xf|ota_update/test.sh" "$3"' \
+  _ "$ORC" "$O" "$W/ssh.ota.log" "$OOUT"
 
 # a leftover of a run that was killed carries the marker and is replaced
 fresh_dev; mkdir -p "$D"; echo "old:1:1" > "$D/.ga-test-run"; echo stale > "$D/stale.sh"
@@ -203,7 +239,7 @@ sh -c "$(ga_remote_cleanup_cmd "$D" "me:1:1")" || true
 check DRX-18 "cleanup leaves a directory marked by another run" [ -f "$D/.ga-test-run" ]
 
 # as sshd runs it (the whole command is one shell's argument): the "is something
-# still running from here" test must not see the cleanup itself
+# not finished here" test must not see the cleanup itself
 fresh_dev; mkdir -p "$D"; echo "me:1:1" > "$D/.ga-test-run"
 sh -c "$(ga_remote_cleanup_cmd "$D" "me:1:1")" >/dev/null || true
 check DRX-24 "cleanup removes its own idle directory" [ ! -e "$D" ]
@@ -235,7 +271,7 @@ check DRX-09 "all fixture suites green -> exit 0" [ "$RA" -eq 0 ]
 
 echo ""
 echo "$ran checks, $fails failed"
-EXPECTED=39
+EXPECTED=43
 [[ "$ran" -ge "$EXPECTED" ]] || { echo "FATAL: only $ran of $EXPECTED checks ran"; exit 2; }
 [[ "$fails" -eq 0 ]] || exit 1
 echo "device runner exit selftest: all green"

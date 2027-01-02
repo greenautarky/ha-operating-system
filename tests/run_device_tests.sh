@@ -171,14 +171,20 @@ DEVICE_BUSY=0
 # persistent data partition now, so a reboot no longer clears a leftover.
 cleanup_remote_dir() {
     [[ -n "$DIR_TOKEN" ]] || return 0
-    local out
+    local out rc=0
     # shellcheck disable=SC2086
-    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null) || true
+    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null) || rc=$?
     DIR_TOKEN=""
+    if [[ "$rc" -eq 255 ]]; then   # ssh itself failed: nobody knows whether the suites have ended
+        DEVICE_BUSY=1
+        echo "WARNING: no answer from the device while cleaning up $REMOTE_DIR." >&2
+        echo "         The directory and the run lock are left in place. Once the suites have" >&2
+        echo "         ended: --force-unlock (the next run replaces the directory)." >&2
+    fi
     case "$out" in
         *GA_DIR=busy*)
             DEVICE_BUSY=1
-            echo "WARNING: suites from $REMOTE_DIR are still running on the device." >&2
+            echo "WARNING: suites from $REMOTE_DIR have not finished on the device." >&2
             echo "         The directory and the run lock are left in place. Once that run has" >&2
             echo "         ended: --force-unlock (the next run replaces the directory)." >&2 ;;
     esac
