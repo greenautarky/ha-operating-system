@@ -53,7 +53,9 @@ mkdir -p "$W/bin" "$W/dev"
 # stub ssh — the last argument is the remote command, as the runner always
 # calls it. run_all.sh exits $FAKE_RUN_RC; file operations are EVALUATED with
 # the device's /mnt/data and /run remapped into $FAKE_DEV, so the real lock, the
-# real directory preparation and the real cleanup run against real directories.
+# real directory preparation, the real unpacking and the real cleanup run against
+# real directories. FAKE_TAR_FAIL=1 = the copy breaks off; FAKE_INTERRUPT=1 = the
+# run is cut off while run_all.sh keeps running on the device.
 # `mountpoint` answers for the fake device: FAKE_NO_DATA=1 = /mnt/data missing.
 cat > "$W/bin/ssh" <<'STUB'
 #!/bin/sh
@@ -65,20 +67,25 @@ case "$last" in
   *run_all.sh*)  # what the directory looked like WHILE the suites ran
                  d=$(printf '%s' "$last" | sed "s#^.* sh \(/[^ ]*\)/run_all.sh.*#\1#; s#/mnt/data#$FAKE_DEV/mnt/data#")
                  [ -f "$d/.ga-test-run" ] && stat -c %a "$d" > "$FAKE_DEV/mode_during_run"
+                 if [ "${FAKE_INTERRUPT:-0}" = 1 ]; then
+                   echo 'sleep 60' > "$d/run_all.sh"
+                   sh "$d/run_all.sh" </dev/null >/dev/null 2>&1 &
+                   echo $! > "$FAKE_DEV/orphan.pid"; sleep 1; exit 130
+                 fi
                  echo "RAN_SUITES rc=$FAKE_RUN_RC"; exit "$FAKE_RUN_RC" ;;
-  *"tar xf"*)    cat >/dev/null; exit 0 ;;
+  *"tar xf"*)    [ "${FAKE_TAR_FAIL:-0}" = 1 ] && { cat >/dev/null; exit 1; } ;;   # else: unpacked for real, below
   *-xf*)         cat >/dev/null; exit 0 ;;                # the handover runner's tar
   *uplink_handover_device/test.sh*) exit 0 ;;             # never run the device test here
   *"docker ps"*) exit 0 ;;
 esac
 mountpoint() { [ "${FAKE_NO_DATA:-0}" != 1 ]; }
-eval "$(printf '%s' "$last" | sed "s#/mnt/data#$FAKE_DEV/mnt/data#g; s#/run/ga_tests#$FAKE_DEV/run/ga_tests#g")"
+eval "$(printf '%s' "$last" | sed "s#/tmp/ga_tests[.]lock#$FAKE_DEV/tmp/ga_tests.lock#g; s#/mnt/data#$FAKE_DEV/mnt/data#g; s#/run/ga_tests#$FAKE_DEV/run/ga_tests#g")"
 STUB
 chmod +x "$W/bin/ssh"
 
-D="$W/dev/mnt/data/tmp/ga_tests"   # the default working directory on the fake device
+D="$W/dev/mnt/data/tmp/ga_tests_run"   # the default working directory on the fake device
 LOCK="$W/dev/run/ga_tests.lock"
-fresh_dev() { rm -rf "${W:?}/dev"; mkdir -p "$W/dev/mnt/data" "$W/dev/run"; }
+fresh_dev() { rm -rf "${W:?}/dev"; mkdir -p "$W/dev/mnt/data" "$W/dev/run" "$W/dev/tmp"; }
 runner() {   # runner <remote-rc> -> $RC, $OUT, $LOG   (KEEP_DEV=1: keep the device)
   LOG="$W/ssh.$1.log"; : > "$LOG"
   [[ "${KEEP_DEV:-0}" == 1 ]] || fresh_dev
@@ -115,11 +122,41 @@ echo "=== runner: the working directory on the device ==="
 runner 0
 check DRX-10 "the directory is closed to others (0700) while the suites run" \
   grep -qx 700 "$W/dev/mode_during_run"
-check DRX-11 "no command sent to the device names /tmp" \
-  bash -c '! grep -E "(^|[ =\x27])/tmp(/|\b)" "$1"' _ "$LOG"
+check DRX-11 "no command sent to the device names /tmp, except the transition lock" \
+  bash -c '! sed "s#/tmp/ga_tests[.]lock##g" "$1" | grep -E "(^|[ =\x27])/tmp(/|\b)"' _ "$LOG"
 check DRX-12 "nor do the other host runners that stage suites on a device" \
   bash -c '! grep -nE "^[^#]*(:/tmp/|(rm -rf|mkdir -p|tar -C|sh) /tmp/)" "$@"' _ \
   "$ROOT/tests/run_ota_test.sh" "$ROOT/tests/ga_tests/uplink_handover/run.sh"
+
+# an EMPTY directory that no run made is foreign too
+fresh_dev; mkdir -p "$D"
+KEEP_DEV=1 runner 0
+check DRX-20 "an empty directory without marker -> refused, and still there" \
+  bash -c '[ "$1" -ne 0 ] && [ -d "$2" ] && ! grep -q run_all.sh "$3"' _ "$RC" "$D" "$LOG"
+
+# a symlink is refused even when what it points to carries a marker
+fresh_dev; mkdir -p "$W/dev/mnt/data/tmp" "$W/dev/mnt/data/other"
+echo "old:1:1" > "$W/dev/mnt/data/other/.ga-test-run"; ln -s "$W/dev/mnt/data/other" "$D"
+KEEP_DEV=1 runner 0
+check DRX-21 "a symlink -> refused, link and target untouched, no suite ran" \
+  bash -c '[ "$1" -ne 0 ] && [ -L "$2" ] && [ -f "$3/.ga-test-run" ] && ! grep -q run_all.sh "$4"' \
+  _ "$RC" "$D" "$W/dev/mnt/data/other" "$LOG"
+
+# the copy breaks off: only the exit trap is left to clean up
+FAKE_TAR_FAIL=1 runner 0
+check DRX-22a "a failing copy -> runner non-zero and no suite ran" \
+  bash -c '[ "$1" -ne 0 ] && grep -q "tar xf" "$2" && ! grep -q "run_all.sh" "$2"' _ "$RC" "$LOG"
+check DRX-22b "…the half-made directory and the locks are gone" \
+  bash -c '[ ! -e "$1" ] && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$D" "$LOCK" "$W/dev/tmp/ga_tests.lock"
+
+# the run is cut off while the suites go on running on the device
+FAKE_INTERRUPT=1 runner 0
+check DRX-23a "suites still running -> their directory is not deleted" \
+  bash -c '[ "$1" -ne 0 ] && [ -f "$2/run_all.sh" ]' _ "$RC" "$D"
+check DRX-23b "…the locks stay, and the output says why" \
+  bash -c '[ -d "$1" ] && [ -d "$2" ] && grep -q "still running on the device" <<<"$3"' \
+  _ "$LOCK" "$W/dev/tmp/ga_tests.lock" "$OUT"
+[[ -s "$W/dev/orphan.pid" ]] && kill "$(cat "$W/dev/orphan.pid")" 2>/dev/null
 
 # the detached handover run stages the same way (its own directory)
 fresh_dev; : > "$W/ssh.handover.log"
@@ -165,6 +202,12 @@ fresh_dev; mkdir -p "$D"; echo "someone:else:1" > "$D/.ga-test-run"
 sh -c "$(ga_remote_cleanup_cmd "$D" "me:1:1")" || true
 check DRX-18 "cleanup leaves a directory marked by another run" [ -f "$D/.ga-test-run" ]
 
+# as sshd runs it (the whole command is one shell's argument): the "is something
+# still running from here" test must not see the cleanup itself
+fresh_dev; mkdir -p "$D"; echo "me:1:1" > "$D/.ga-test-run"
+sh -c "$(ga_remote_cleanup_cmd "$D" "me:1:1")" >/dev/null || true
+check DRX-24 "cleanup removes its own idle directory" [ ! -e "$D" ]
+
 # --- run_all.sh: the exit code is 8 bits, the failure count is not -----------
 T="$W/tree"
 mkdir -p "$T/lib"
@@ -192,7 +235,7 @@ check DRX-09 "all fixture suites green -> exit 0" [ "$RA" -eq 0 ]
 
 echo ""
 echo "$ran checks, $fails failed"
-EXPECTED=32
+EXPECTED=39
 [[ "$ran" -ge "$EXPECTED" ]] || { echo "FATAL: only $ran of $EXPECTED checks ran"; exit 2; }
 [[ "$fails" -eq 0 ]] || exit 1
 echo "device runner exit selftest: all green"

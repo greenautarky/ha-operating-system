@@ -9,7 +9,8 @@
 # The data partition is persistent and the scripts `rm -rf` their directory, and
 # the path can be overridden (GA_TEST_REMOTE_DIR). So every directory made here
 # carries a marker file with the creating run's token:
-#   - an existing directory is replaced only if it is empty or carries a marker;
+#   - an existing directory is replaced only if it carries a marker, also when
+#     it is empty (an empty folder somebody else made is not ours to delete);
 #   - it is removed at the end only if the marker still holds THIS run's token.
 #
 # The functions print shell text for the DEVICE; they run nothing themselves.
@@ -41,14 +42,20 @@ ga_remote_token() {
 ga_remote_prepare_cmd() {
     printf "d='%s'; " "$1"
     printf 'if case $d in /mnt/data/*) ! mountpoint -q /mnt/data ;; *) false ;; esac; then echo GA_DIR=no-data-parti%s; ' "''tion"
-    printf 'elif [ -h $d ] || { [ -e $d ] && [ ! -d $d ]; } || { [ -d $d ] && [ ! -f $d/%s ] && [ -n "$(ls -A $d)" ]; }; then echo GA_DIR=fore%s; ' "$GA_DIR_MARKER" "''ign"
+    printf 'elif [ -h $d ] || { [ -e $d ] && [ ! -d $d ]; } || { [ -d $d ] && [ ! -f $d/%s ]; }; then echo GA_DIR=fore%s; ' "$GA_DIR_MARKER" "''ign"
     printf "elif rm -rf \$d && mkdir -p \"\$(dirname \$d)\" && mkdir -m 700 \$d && echo '%s' > \$d/%s; then echo GA_DIR=re%s; " "$2" "$GA_DIR_MARKER" "''ady"
     printf 'else echo GA_DIR=fai%s; fi\n' "''led"
 }
 
-# ga_remote_cleanup_cmd <dir> <token> - remove the directory if it is still ours.
+# ga_remote_cleanup_cmd <dir> <token> - remove the directory if it is still ours
+# and nothing runs from it. An interrupted run (^C, lost ssh session) reaches this
+# while its suites may still be executing on the device; then it prints
+# GA_DIR=busy and removes nothing. The [h] keeps this command's own processes
+# from matching the pattern.
 ga_remote_cleanup_cmd() {
-    printf "d='%s'; grep -qx '%s' \$d/%s 2>/dev/null && rm -rf \$d" "$1" "$2" "$GA_DIR_MARKER"
+    printf "d='%s'; " "$1"
+    printf 'if grep -qs "$d/[A-Za-z0-9_/-]*[.]s[h]" /proc/[0-9]*/cmdline; then echo GA_DIR=bu%s; ' "''sy"
+    printf "else grep -qx '%s' \$d/%s 2>/dev/null && rm -rf \$d; fi" "$2" "$GA_DIR_MARKER"
 }
 
 # ga_remote_dir_explain <state> <dir> - what a state other than "ready" means.

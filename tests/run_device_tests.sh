@@ -25,7 +25,7 @@
 #   SSH_PORT        - SSH port (default: 22222, the host sshd)
 #   DEVICE_IP       - Override device IP for runner mode
 #   GA_TEST_REMOTE_DIR - working directory on the device
-#                     (default: /mnt/data/tmp/ga_tests, removed after the run)
+#                     (default: /mnt/data/tmp/ga_tests_run, removed after the run)
 # =============================================================================
 set -euo pipefail
 
@@ -34,7 +34,9 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TESTS_DIR="$SCRIPT_DIR/ga_tests"
 # Where the suites are staged on the device: on the data partition, never /tmp
 # (a 15 MB RAM disk there). See tests/lib/remote_dir.sh for the safety rules.
-REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests}"
+# Not /mnt/data/tmp/ga_tests: the release gate's own runner (outside this
+# repository) uses that path, takes no lock and removes it without looking.
+REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests_run}"
 # shellcheck source=lib/remote_dir.sh
 . "$SCRIPT_DIR/lib/remote_dir.sh"
 ga_remote_dir_valid "$REMOTE_DIR" || exit 2
@@ -158,16 +160,28 @@ setup_serial() {
 # It lives in /run, not beside the suites: a reboot must clear it, and two runs
 # with different GA_TEST_REMOTE_DIR values still measure the same device.
 LOCK_DIR="/run/ga_tests.lock"
+# TRANSITION: checkouts from before the move lock only here. Both are taken, so
+# an old and a new runner still exclude each other. Drop it once they are gone.
+LEGACY_LOCK_DIR="/tmp/ga_tests.lock"
 LOCK_OWNER=""
 DIR_TOKEN=""
+DEVICE_BUSY=0
 
 # Runs on every exit, including an interrupted one: the directory is on the
 # persistent data partition now, so a reboot no longer clears a leftover.
 cleanup_remote_dir() {
     [[ -n "$DIR_TOKEN" ]] || return 0
+    local out
     # shellcheck disable=SC2086
-    ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null || true
+    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null) || true
     DIR_TOKEN=""
+    case "$out" in
+        *GA_DIR=busy*)
+            DEVICE_BUSY=1
+            echo "WARNING: suites from $REMOTE_DIR are still running on the device." >&2
+            echo "         The directory and the run lock are left in place. Once that run has" >&2
+            echo "         ended: --force-unlock (the next run replaces the directory)." >&2 ;;
+    esac
 }
 
 prepare_remote_dir() {
@@ -183,13 +197,13 @@ prepare_remote_dir() {
 }
 
 release_device_lock() {
-    [[ -n "$LOCK_OWNER" ]] || return 0
+    [[ -n "$LOCK_OWNER" && "$DEVICE_BUSY" == "0" ]] || return 0
     # Only remove a lock that is STILL OURS. If a later run took it over as
     # stale, this one finishing must not delete the new owner's lock and let a
     # third run in behind it.
     # shellcheck disable=SC2086
     ssh $SSH_OPTS "$SSH_TARGET" \
-        "grep -qx 'owner=$LOCK_OWNER' $LOCK_DIR/stamp 2>/dev/null && rm -rf $LOCK_DIR" \
+        "for l in $LOCK_DIR $LEGACY_LOCK_DIR; do grep -qx 'owner=$LOCK_OWNER' \$l/stamp 2>/dev/null && rm -rf \$l; done" \
         2>/dev/null || true
 }
 
@@ -203,19 +217,29 @@ acquire_device_lock() {
     if [[ "$FORCE_UNLOCK" == "1" ]]; then
         echo "  --force-unlock given: removing any run lock on the device first"
         # shellcheck disable=SC2086
-        ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $LOCK_DIR" 2>/dev/null || true
+        ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $LOCK_DIR $LEGACY_LOCK_DIR" 2>/dev/null || true
     fi
 
     # One round trip: try to take the lock, and report the device's own clock so
-    # the age is computed against the clock that wrote the stamp.
+    # the age is computed against the clock that wrote the stamp. Held means
+    # EITHER path is held; the younger of the two stamps is reported, so a stale
+    # one never gets a live run on the other path taken over.
     # shellcheck disable=SC2086
     out=$(ssh $SSH_OPTS "$SSH_TARGET" "
+        stamp() { { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > \$1/stamp; }
         if mkdir $LOCK_DIR 2>/dev/null; then
-            { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > $LOCK_DIR/stamp
-            echo state=acquired
+            if mkdir $LEGACY_LOCK_DIR 2>/dev/null; then
+                stamp $LOCK_DIR; stamp $LEGACY_LOCK_DIR; echo state=acquired
+            elif [ -d $LEGACY_LOCK_DIR ]; then
+                rmdir $LOCK_DIR; echo state=held; cat $LEGACY_LOCK_DIR/stamp 2>/dev/null
+            else
+                stamp $LOCK_DIR; echo state=acquired; echo legacy=unavailable
+            fi
         else
             echo state=held
-            cat $LOCK_DIR/stamp 2>/dev/null
+            new=\$(sed -n 's/^epoch=//p' $LOCK_DIR/stamp 2>/dev/null)
+            old=\$(sed -n 's/^epoch=//p' $LEGACY_LOCK_DIR/stamp 2>/dev/null)
+            if [ \"\${old:-0}\" -gt \"\${new:-0}\" ]; then cat $LEGACY_LOCK_DIR/stamp; else cat $LOCK_DIR/stamp 2>/dev/null; fi
         fi
         echo now=\$(date +%s)" 2>/dev/null | tr -d '\r') || out=""
 
@@ -234,6 +258,10 @@ acquire_device_lock() {
 
     if [[ "$state" == "acquired" ]]; then
         LOCK_OWNER="$me"
+        if grep -qx 'legacy=unavailable' <<<"$out"; then
+            echo "  WARNING: could not create $LEGACY_LOCK_DIR on the device (is /tmp full?)."
+            echo "           An older checkout would not see this run."
+        fi
         echo "  Run lock taken ($LOCK_DIR)"
         return 0
     fi
@@ -259,7 +287,7 @@ acquire_device_lock() {
         echo ""
         # shellcheck disable=SC2086
         ssh $SSH_OPTS "$SSH_TARGET" \
-            "{ echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > $LOCK_DIR/stamp" \
+            "for l in $LOCK_DIR $LEGACY_LOCK_DIR; do mkdir -p \$l && { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > \$l/stamp; done" \
             2>/dev/null || true
         LOCK_OWNER="$me"
         return 0
