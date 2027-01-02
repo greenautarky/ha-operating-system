@@ -12,6 +12,11 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (next release): boot units' start timeouts cover what their start can wait for
+
+- **What:** `ga-ssh-principal-label.service` is ordered after `docker.service` and has 30 s instead of 15 s; its script can wait 10 s for Docker (same class as `ga-gm-host-release`).
+- **Gate:** `tests/gates/unit_start_budget` adds up the bounded waits of every unit's start and fails when the timeout does not cover them, or when a wait loop states no bound. Findings that predate it are listed in its `baseline.txt`, each pinned: the line exempts that finding only.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): a full /tmp no longer stops Docker from creating containers
 
 - **Why:** on BOSv1.6.3-rc2 with `/tmp` completely full, `docker run` failed with `failed to create temp dir: mkdir /tmp/containerd-mount...: no space left on device` (Odoo #2112). Running containers and their health checks were fine, but the Supervisor could not have recreated an add-on.
