@@ -98,13 +98,9 @@ pin_of() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p" "$2"
 # stable files of its board (Odoo #2176). A gateway rc left on the dev channel would poll dev.json in the field.
 channel_verdict() { # <defconfig> <marker> -> "" | reason
   local want on
-  case "$2" in
-    BOSv*-dev[0-9]*) want=DEV ;;
-    BOSv*-rc[0-9]*)  want=STABLE ;;
-    BOSv*-*|"")      echo "marker '$2' is no -devN, -rcN or final label"; return ;;
-    BOSv[0-9]*)      want=STABLE ;;
-    *)               echo "marker '$2' is no BOSv label"; return ;;
-  esac
+  if   [[ "$2" =~ ^BOSv[0-9]+\.[0-9]+\.[0-9]+-dev[0-9]+$ ]]; then want=DEV
+  elif [[ "$2" =~ ^BOSv[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then want=STABLE
+  else echo "marker '$2' is no -devN, -rcN or final label"; return; fi
   on="$(sed -n 's/^BR2_PACKAGE_HASSIO_CHANNEL_\([A-Z]*\)=y$/\1/p' "$1" | paste -sd+ -)"
   [ "$on" = "$want" ] || echo "marker $2 needs channel $want, the defconfig has ${on:-none}"
 }
@@ -153,8 +149,12 @@ pair_case "final label on the stable channel"         ok  "$M" "$tmp/pair/stable
 pair_case "two channels set"                          bad "$M" "$tmp/pair/both.defconfig"   BOSv1.6.3-rc4
 pair_case "no channel set"                            bad "$M" "$tmp/pair/nochan.defconfig" BOSv1.6.3-rc4
 pair_case "unknown label kind"                        bad "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3-beta1
+pair_case "-devN label with a suffix"                 bad "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3-dev3-hotfix
+pair_case "-rcN label with a suffix"                  bad "$M" "$tmp/pair/stable.defconfig" BOSv1.6.3-rc4-dirty
+pair_case "-rcN without its dash"                     bad "$M" "$tmp/pair/stable.defconfig" BOSv1.6.3rc4
+pair_case "label with two numbers"                    bad "$M" "$tmp/pair/stable.defconfig" BOSv1.6
 pair_case "empty label"                               bad "$M" "$tmp/pair/dev.defconfig"    ""
 pair_case "defconfig without FULL_CORE"               bad "$M" "$tmp/pair/nocore.defconfig" BOSv1.6.3-dev3
 
-[ "$n" -ge 24 ] || { echo "FAIL: only $n cases ran (want >= 24)"; exit 1; }
+[ "$n" -ge 28 ] || { echo "FAIL: only $n cases ran (want >= 28)"; exit 1; }
 echo "$n cases ran"; exit "$bad"
