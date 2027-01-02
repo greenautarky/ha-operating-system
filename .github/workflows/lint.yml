@@ -636,6 +636,9 @@ jobs:
         # shape must not verify (red proof) and token-1 readers must still work.
         run: bash tests/ga_tests/build/sha_sidecar/selftest.sh
 
+      - name: TEL-VER-01/02 telegraf version stamp can go red and green (Odoo #1219)
+        run: bash tests/gates/telegraf_version/selftest.sh
+
       - name: every suite directory is registered or explicitly excluded
         run: sh tests/ga_tests/run_all.sh --selftest
 

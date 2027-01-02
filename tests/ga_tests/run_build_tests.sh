@@ -5475,6 +5475,28 @@ else
   fi
 fi
 
+# TEL-VER-01: telegraf.mk stamps its pinned version into the binary (Odoo #1219:
+# it reported "unknown"). The binary itself cannot be read here: -trimpath keeps
+# the ldflags out of the Go build info and the build host cannot run a target
+# binary. So a missing or different stamp in the .mk is a FAIL, and a present one
+# is a SKIP, not a PASS; TEL-VER-02 (device, telemetry suite) reads the binary.
+_tg_mk="${_RBT_ROOT}/buildroot-external/package/telegraf/telegraf.mk"
+if [[ ! -f "${TARGET}/usr/bin/telegraf" ]]; then
+  _skip "TEL-VER-01" "no telegraf binary in this target"
+elif [[ ! -f "$_tg_mk" ]]; then
+  _fail "TEL-VER-01: telegraf.mk not found - cannot check the version stamp"
+else
+  _tg_pin=$(sed -n 's/^TELEGRAF_VERSION[[:space:]]*=[[:space:]]*//p' "$_tg_mk")
+  if [[ -z "$_tg_pin" ]]; then
+    _fail "TEL-VER-01: no TELEGRAF_VERSION in telegraf.mk"
+  elif ! grep -qE '^TELEGRAF_LDFLAGS[[:space:]]*\+=.*-X github\.com/influxdata/telegraf/internal\.Version=\$\(TELEGRAF_VERSION\)([[:space:]]|$)' "$_tg_mk"; then
+    _fail "TEL-VER-01: telegraf.mk does not stamp internal.Version from TELEGRAF_VERSION - telegraf ${_tg_pin} will report 'unknown'"
+  else
+    _skip "TEL-VER-01" "stamp for ${_tg_pin} is set in telegraf.mk; the target binary cannot be read on the build host, see TEL-VER-02 on the device"
+  fi
+fi
+# end TEL-VER-01
+
 # --- Host firewall present and correct on THIS board's image (Odoo #1591) ---
 # One shared gate + unit (buildroot-external); a board supplies only its NIC names. The checker
 # reads this target tree and renders the ruleset with the target's own gate (see
