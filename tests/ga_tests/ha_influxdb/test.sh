@@ -152,7 +152,9 @@ celsius_missed() {
 haix02() {
   if _miss=$(celsius_missed); then echo "$_miss"; return 1; fi
   if _msg=$(haix02_celsius); then echo "$_msg"; return 0; fi
-  if _any=$(fresh_any); then
+  # the fallback is only for states restored before the influx listener ran
+  _s=$(core_start)
+  if [ -n "$_s" ] && [ "${CORE_NEWEST:-0}" -lt "$((_s + START_GRACE_S))" ] && _any=$(fresh_any); then
     echo "Core writes: fresh \"${_any#* }\" point since Core's start (°C check alone: $_msg)"
     return 0
   fi

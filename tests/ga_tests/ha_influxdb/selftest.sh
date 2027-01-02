@@ -119,6 +119,10 @@ expect must-fail-celsius-missed-no-point HAIX-02 FAIL
 expect_detail must-fail-celsius-missed-no-point "a °C change Core had to write is missing"
 echo "== must-pass-celsius-in-grace (the same change 10 min after Core's start: states restored before the influx listener) =="
 expect must-pass-celsius-in-grace HAIX-02 PASS
+echo "== must-fail-celsius-fresh-change (°C changed 30 s ago, Core up for an hour, newest °C point 2 h old: no fallback) =="
+expect must-fail-celsius-fresh-change HAIX-02 FAIL
+echo "== must-pass-celsius-write-lag (the newest °C point is 60 s older than the change: within the tolerance) =="
+expect must-pass-celsius-write-lag HAIX-02 PASS
 echo "== must-fail-point-before-start (only a point from before Core's start) =="
 expect must-fail-point-before-start HAIX-02 FAIL
 echo "== must-fail-any-old (other measurements hold only old points) =="
@@ -136,6 +140,6 @@ expect must-skip-no-celsius HAIX-01 PASS
 expect must-skip-no-celsius HAIX-02 SKIP
 
 echo
-if [[ "$ran" -lt 35 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
+if [[ "$ran" -lt 37 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
 if [[ "$fails" -gt 0 ]]; then echo "ha_influxdb selftest: $fails/$ran FAILED"; exit 1; fi
 echo "ha_influxdb selftest: $ran/$ran as expected"
