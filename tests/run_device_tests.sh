@@ -24,13 +24,20 @@
 #   SSH_KEY         - Path to SSH private key (optional, uses agent by default)
 #   SSH_PORT        - SSH port (default: 22222, the host sshd)
 #   DEVICE_IP       - Override device IP for runner mode
+#   GA_TEST_REMOTE_DIR - working directory on the device
+#                     (default: /mnt/data/tmp/ga_tests, removed after the run)
 # =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TESTS_DIR="$SCRIPT_DIR/ga_tests"
-REMOTE_DIR="/tmp/ga_tests"
+# Where the suites are staged on the device: on the data partition, never /tmp
+# (a 15 MB RAM disk there). See tests/lib/remote_dir.sh for the safety rules.
+REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests}"
+# shellcheck source=lib/remote_dir.sh
+. "$SCRIPT_DIR/lib/remote_dir.sh"
+ga_remote_dir_valid "$REMOTE_DIR" || exit 2
 
 # Defaults
 MODE=""           # ssh, runner, serial
@@ -136,7 +143,7 @@ setup_serial() {
 
 # --- One run per device ------------------------------------------------------
 # Two runs against the same device destroy each other's evidence, and the very
-# first thing this script does to a device is `rm -rf /tmp/ga_tests` — so a
+# first thing this script does to a device is replace its working directory — so a
 # second run deletes the suites out from under the first one MID-RUN. On
 # 2026-09-23 a device pass overlapping another lane reported 220 passed / 18
 # failed where the same device alone reported 463 / 5: eighteen failures that
@@ -148,8 +155,32 @@ setup_serial() {
 # or from a second worktree — which is exactly how the collision happened.
 # `mkdir` is the atomic part: two runners racing here cannot both win, whatever
 # their timing.
-LOCK_DIR="${REMOTE_DIR}.lock"
+# It lives in /run, not beside the suites: a reboot must clear it, and two runs
+# with different GA_TEST_REMOTE_DIR values still measure the same device.
+LOCK_DIR="/run/ga_tests.lock"
 LOCK_OWNER=""
+DIR_TOKEN=""
+
+# Runs on every exit, including an interrupted one: the directory is on the
+# persistent data partition now, so a reboot no longer clears a leftover.
+cleanup_remote_dir() {
+    [[ -n "$DIR_TOKEN" ]] || return 0
+    # shellcheck disable=SC2086
+    ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null || true
+    DIR_TOKEN=""
+}
+
+prepare_remote_dir() {
+    local out state
+    DIR_TOKEN=$(ga_remote_token "${GA_TEST_RUN_OWNER:-$(id -un 2>/dev/null || echo unknown)}")
+    # shellcheck disable=SC2086
+    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$DIR_TOKEN")" | tr -d '\r') || out=""
+    state=$(printf '%s\n' "$out" | sed -n 's/^GA_DIR=//p' | head -1)
+    [[ "$state" == "ready" ]] && return 0
+    ga_remote_dir_explain "$state" "$REMOTE_DIR"
+    DIR_TOKEN=""
+    exit 4
+}
 
 release_device_lock() {
     [[ -n "$LOCK_OWNER" ]] || return 0
@@ -203,7 +234,6 @@ acquire_device_lock() {
 
     if [[ "$state" == "acquired" ]]; then
         LOCK_OWNER="$me"
-        trap release_device_lock EXIT
         echo "  Run lock taken ($LOCK_DIR)"
         return 0
     fi
@@ -232,7 +262,6 @@ acquire_device_lock() {
             "{ echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > $LOCK_DIR/stamp" \
             2>/dev/null || true
         LOCK_OWNER="$me"
-        trap release_device_lock EXIT
         return 0
     fi
 
@@ -241,14 +270,14 @@ acquire_device_lock() {
     echo "       started : ${started:-unknown}${age:+   (${age}s ago)}"
     echo "       lock    : $SSH_TARGET:$LOCK_DIR"
     echo ""
-    echo "       Not starting. This script's first act is to delete"
-    echo "       $REMOTE_DIR on the device, which would remove the suites the"
+    echo "       Not starting. This script's first act is to replace its working"
+    echo "       directory on the device, which would remove the suites the"
     echo "       other run is executing — and both reports would then describe"
     echo "       the collision rather than the device."
     echo ""
     echo "       Wait for it, or if you know that run is dead:"
     echo "         $0 <same options> --force-unlock"
-    echo "       A reboot also clears it — the lock lives in the device's tmpfs."
+    echo "       A reboot also clears it — the lock lives in the device's /run."
     exit 3
 }
 
@@ -347,18 +376,21 @@ run_ssh() {
     echo "  OK — ${machine:-GA OS detected}"
     echo ""
 
-    # Before anything is read, waited for, or deleted on the device.
+    # Before anything is read, waited for, or deleted on the device. The trap
+    # comes first so a lock or directory taken here is always given back.
+    trap 'cleanup_remote_dir; release_device_lock' EXIT
     acquire_device_lock
 
     [[ "$PREFLIGHT" == "1" ]] && preflight_release_match && preflight_wait_settled
     echo "Copying test scripts to device..."
-    # shellcheck disable=SC2086
-    ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $REMOTE_DIR" 2>/dev/null || true
-    ssh $SSH_OPTS "$SSH_TARGET" "mkdir -p $REMOTE_DIR"
+    prepare_remote_dir
 
     # Copy test files using tar (one stream, no per-file round-trips)
-    (cd "$TESTS_DIR" && tar cf - --exclude='*.md' --exclude='__pycache__' .) | \
-        ssh $SSH_OPTS "$SSH_TARGET" "tar xf - -C $REMOTE_DIR"
+    # Owned by root and closed to others: tar would otherwise restore this
+    # host's uid, and "." carries this host's directory mode.
+    (cd "$TESTS_DIR" && tar cf - --owner=0 --group=0 --numeric-owner \
+            --exclude='*.md' --exclude='__pycache__' .) | \
+        ssh $SSH_OPTS "$SSH_TARGET" "tar xf - -C $REMOTE_DIR && chmod 700 $REMOTE_DIR"
 
     echo "Running tests on device..."
     echo ""
@@ -390,8 +422,8 @@ run_ssh() {
     # shellcheck disable=SC2086
     ssh $SSH_OPTS "$SSH_TARGET" "env$fwd sh $REMOTE_DIR/run_all.sh $suite_args" || run_rc=$?
 
-    # Cleanup
-    ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $REMOTE_DIR" 2>/dev/null || true
+    # Cleanup (the EXIT trap does it too, for a run that never gets here)
+    cleanup_remote_dir
 
     # Run host-side destructive tests (opt-in only — must be explicitly requested)
     if grep <<<"$SUITES" -qw "crash_panic"; then
@@ -575,7 +607,20 @@ run_serial() {
         host_ip=$(ip route get 1.1.1.1 2>/dev/null | grep -oP 'src \K[^ ]+' | head -1 || echo "")
 
         if [[ -n "$host_ip" ]]; then
-            "$SERIAL_TMUX" send "$port" "mkdir -p $REMOTE_DIR && cd $REMOTE_DIR && wget -q http://${host_ip}:${http_port}/run_all.sh -O run_all.sh && echo DL_OK || echo DL_FAIL"
+            # Same rules as over SSH: refuse a missing data partition or a
+            # foreign directory instead of writing somewhere else. The token
+            # file is what lets the command after the run remove only this one.
+            local token
+            token=$(ga_remote_token "serial")
+            "$SERIAL_TMUX" send "$port" "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$token")"
+            sleep 2
+            output=$("$SERIAL_TMUX" capture "$port" 5)
+            if ! grep <<<"$output" -qx "GA_DIR=ready"; then
+                ga_remote_dir_explain "$(sed -n 's/^GA_DIR=\([a-z-]*\)$/\1/p' <<<"$output" | tail -1)" "$REMOTE_DIR"
+                kill $http_pid 2>/dev/null || true
+                exit 4
+            fi
+            "$SERIAL_TMUX" send "$port" "cd $REMOTE_DIR && wget -q http://${host_ip}:${http_port}/run_all.sh -O run_all.sh && echo DL_OK || echo DL_FAIL"
             sleep 5
             output=$("$SERIAL_TMUX" capture "$port" 5)
 
@@ -595,7 +640,7 @@ run_serial() {
 
                 local suite_args=""
                 [[ -n "$SUITES" ]] && suite_args="$SUITES"
-                "$SERIAL_TMUX" send "$port" "sh $REMOTE_DIR/run_all.sh $suite_args"
+                "$SERIAL_TMUX" send "$port" "sh $REMOTE_DIR/run_all.sh $suite_args; cd /; $(ga_remote_cleanup_cmd "$REMOTE_DIR" "$token")"
 
                 # Wait for completion and capture output
                 echo "Waiting for tests to complete..."

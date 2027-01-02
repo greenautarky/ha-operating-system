@@ -3,10 +3,10 @@
 # This script runs directly on the device (via SSH or serial).
 #
 # Usage (on device):
-#   sh /tmp/ga_tests/run_all.sh                    # all device tests
-#   sh /tmp/ga_tests/run_all.sh crash_detection     # specific suites
-#   sh /tmp/ga_tests/run_all.sh --category device   # by category
-#   sh /tmp/ga_tests/run_all.sh --category emu      # emulation-safe tests
+#   sh /mnt/data/tmp/ga_tests/run_all.sh                    # all device tests
+#   sh /mnt/data/tmp/ga_tests/run_all.sh crash_detection     # specific suites
+#   sh /mnt/data/tmp/ga_tests/run_all.sh --category device   # by category
+#   sh /mnt/data/tmp/ga_tests/run_all.sh --category emu      # emulation-safe tests
 #
 # Categories:
 #   build  - runs during ga_build.sh (use run_build_tests.sh instead)

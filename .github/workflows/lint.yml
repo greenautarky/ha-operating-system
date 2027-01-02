@@ -417,7 +417,7 @@ jobs:
         run: sh tests/ga_tests/wifi_probe_verdict/test.sh
 
       - name: the runner refuses a second run against the same device
-        # Its first act against a device is `rm -rf /tmp/ga_tests`, so an
+        # Its first act against a device is replacing its suite directory, so an
         # overlapping run deletes the suites out from under the first one. Drives
         # the REAL runner with a stub ssh: the refusal, its ordering BEFORE the
         # destructive step, the loud stale takeover, and that an ordinary single

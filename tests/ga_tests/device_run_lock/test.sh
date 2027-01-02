@@ -1,14 +1,14 @@
 #!/bin/sh
 # run_device_tests.sh refuses a second run against the same device — host-side.
 #
-# WHY: the runner's first act against a device is `rm -rf /tmp/ga_tests`, so a
+# WHY: the runner's first act against a device is to replace its suite directory, so a
 # second run deletes the suites out from under the first one MID-RUN. On
 # 2026-09-23 an overlapping run reported 220 passed / 18 failed where the same
 # device alone reported 463 / 5. Eighteen failures about the measurement, inside
 # a report whose purpose was to judge the device.
 #
 # This drives the REAL tests/run_device_tests.sh with a stub `ssh` on PATH and a
-# directory standing in for the device's /tmp. Nothing inside the runner is
+# directory standing in for the device. Nothing inside the runner is
 # mocked: the lock command, the ordering against the destructive step, the
 # ownership check on release and the takeover ceiling are all the shipped code.
 #
@@ -31,7 +31,7 @@ run_test "DRL-00" "the runner is where this suite drives it" "test -x '$RUNNER'"
 [ -x "$RUNNER" ] || { suite_end; exit 1; }
 
 W="$(mktemp -d 2>/dev/null || echo /tmp/drl_$$)"
-mkdir -p "$W/bin" "$W/dev"
+mkdir -p "$W/bin" "$W/dev/mnt/data" "$W/dev/run"
 
 # The target is 198.51.100.9 — RFC 5737 TEST-NET-2, reserved for documentation.
 # Not an RFC1918 address: this repository is public and the disclosure gate flags
@@ -41,8 +41,8 @@ mkdir -p "$W/bin" "$W/dev"
 #
 # stub ssh — the last argument is the remote command, as the runner always calls
 # it. Everything the runner asks of a device that is not a file operation is
-# answered here; file operations are EVALUATED, with the device's /tmp/ga_tests
-# remapped into $FAKE_DEV, so the real lock logic really runs.
+# answered here; file operations are EVALUATED, with the device's /mnt/data and
+# /run remapped into $FAKE_DEV, so the real lock logic really runs.
 cat > "$W/bin/ssh" <<'STUB'
 #!/bin/sh
 last=""
@@ -55,11 +55,12 @@ case "$last" in
   *"docker ps"*) exit 0 ;;
   *ga-release*)  printf '%s\n' "${FAKE_RELEASE:-unknown}"; exit 0 ;;
 esac
-eval "$(printf '%s' "$last" | sed "s#/tmp/ga_tests#$FAKE_DEV/ga_tests#g")"
+mountpoint() { return 0; }
+eval "$(printf '%s' "$last" | sed "s#/mnt/data#$FAKE_DEV/mnt/data#g; s#/run/ga_tests#$FAKE_DEV/run/ga_tests#g")"
 STUB
 chmod +x "$W/bin/ssh"
 
-LOCK="$W/dev/ga_tests.lock"
+LOCK="$W/dev/run/ga_tests.lock"
 
 runner() {   # runner <logname> -> exit code in $RC, output in $OUT, ssh log in $LOG
   LOG="$W/$1.ssh.log"; : > "$LOG"
@@ -95,7 +96,7 @@ run_test "DRL-03c" "the refusal names the way out" \
   "printf '%s' \"\$OUT_SECOND\" | grep -q -- '--force-unlock'"
 # The one that matters: the destructive step must not have happened.
 run_test "DRL-04a" "it refuses BEFORE the rm -rf — the suites are not deleted" \
-  "! grep -q 'rm -rf /tmp/ga_tests\$' '$W/second.ssh.log'"
+  "! grep -q 'GA_DIR=' '$W/second.ssh.log'"
 run_test "DRL-04b" "…and before shipping or running anything" \
   "! grep -qE 'tar xf|run_all.sh' '$W/second.ssh.log'"
 run_test "DRL-04c" "the other run's lock is left exactly as it was" \
@@ -140,11 +141,12 @@ case "$last" in
       cat >/dev/null
       # another run takes the lock over, right here
       { echo 'owner=other@runner'; echo 'started=now'; echo "epoch=$(date +%s)"; } \
-        > "$FAKE_DEV/ga_tests.lock/stamp"
+        > "$FAKE_DEV/run/ga_tests.lock/stamp"
       exit 0 ;;
   *"docker ps"*) exit 0 ;;
 esac
-eval "$(printf '%s' "$last" | sed "s#/tmp/ga_tests#$FAKE_DEV/ga_tests#g")"
+mountpoint() { return 0; }
+eval "$(printf '%s' "$last" | sed "s#/mnt/data#$FAKE_DEV/mnt/data#g; s#/run/ga_tests#$FAKE_DEV/run/ga_tests#g")"
 STUB2
 chmod +x "$W/bin/ssh"
 runner handover
