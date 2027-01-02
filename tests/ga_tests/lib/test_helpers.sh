@@ -93,6 +93,40 @@ ga_require_addons() {
   done
 }
 
+# ga_paired_valves <z2m database.db> [<core.entity_registry>]
+# Which thermostatic valves are PAIRED? Prints one IEEE address per line.
+#   rc 0  the answer is known (no output = positively no valve)
+#   rc 2  cannot tell - the caller must NOT skip on this
+# database.db is the coordinator's own device table, written by zigbee2mqtt at
+# join time. The suites that ask this check what is derived from it LATER (the
+# room assignment, Core's entities, the add-ons' rows), so a broken delivery
+# cannot make a paired valve disappear from this source. "None" is believed only
+# when the table was read completely (coordinator present, no unreadable line,
+# no device whose interview left it without a model) and Core's registry does
+# not know a Zigbee valve climate either.
+# A valve = the hvacThermostat cluster (0x0201 = 513), or a model we ship.
+# jq on the device has no oniguruma: no test()/match().
+ga_paired_valves() {
+  [ -s "$1" ] || { echo "ga_paired_valves: $1 missing or empty" >&2; return 2; }
+  _gpv=$(jq -R -r 'select(length > 0) | (fromjson? // "unreadable")
+      | if type != "object" then "unreadable"
+        elif .type == "Coordinator" then "coordinator"
+        elif .type == "Group" then empty
+        elif (([.endpoints[]?.inClusterList[]?] | index(513)) != null)
+             or .modelId == "TRVZB" or .modelId == "TRV-ZBT" then "valve \(.ieeeAddr)"
+        elif .modelId == null then "unidentified"
+        else empty end' "$1" 2>/dev/null) || return 2
+  _gpv_v=$(printf '%s\n' "$_gpv" | sed -n 's/^valve //p')
+  if [ -n "$_gpv_v" ]; then printf '%s\n' "$_gpv_v"; return 0; fi
+  [ -n "$(printf '%s\n' "$_gpv" | grep -x coordinator)" ] || return 2
+  [ -z "$(printf '%s\n' "$_gpv" | grep -xE 'unreadable|unidentified')" ] || return 2
+  if [ -n "${2:-}" ]; then
+    _gpv_r=$(jq '[.data.entities[] | select(.platform == "mqtt" and (.entity_id | startswith("climate.0x")))] | length' "$2" 2>/dev/null) || return 2
+    [ "${_gpv_r:-x}" = 0 ] || return 2
+  fi
+  return 0
+}
+
 # Run a test: pass description + command string
 # Usage: run_test "TEST-01" "description" "command that returns 0 on success"
 run_test() {

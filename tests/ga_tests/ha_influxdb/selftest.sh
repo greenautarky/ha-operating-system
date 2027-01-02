@@ -34,7 +34,7 @@ run() {
   : > "$GA_HAIX_TMP/curl-args.log"
   # The fixture never changes, so one look is the whole truth: no wait.
   OUT[$fx]="$(PATH="$FIXTURES/shim:$PATH" GA_HAIX_FIXTURE="$FIXTURES/$fx" \
-              GA_HAIX_HA_DIR="$ha" GA_HAIX_WAIT_S=0 sh "$SUITE" 2>&1)"
+              GA_HAIX_HA_DIR="$ha" GA_HAIX_WAIT_S=0 GA_HAIX_NOW=1791201360 sh "$SUITE" 2>&1)"
   cp "$GA_HAIX_TMP/curl-args.log" "$GA_HAIX_TMP/curl-args.$fx.log"
 }
 # verdict reads the cache only: it runs inside $(...), and a run there would
@@ -103,6 +103,23 @@ echo "== must-fail-stale (newest point 2 h behind Core's newest °C update) =="
 expect must-fail-stale HAIX-02 FAIL
 expect_detail must-fail-stale "newest \"°C\" point is 120 min behind Core's newest °C update (max 15)"
 
+echo "== must-pass-slow-celsius (°C entity reports hourly; Core wrote another measurement 30 s ago) =="
+expect must-pass-slow-celsius HAIX-02 PASS
+expect_detail must-pass-slow-celsius "Core writes: fresh \"%\" point since Core's start"
+run must-pass-slow-celsius; ran=$((ran + 1))
+if grep -qF "WHERE time > now() - 900s AND \"domain\" != ''" "$GA_HAIX_TMP/curl-args.must-pass-slow-celsius.log"; then
+  echo "  ok    the any-measurement query is bounded in time and to Core's point shape"
+else
+  echo "  FAIL  any-measurement query wrong:"; sed 's/^/          | /' "$GA_HAIX_TMP/curl-args.must-pass-slow-celsius.log"; fails=$((fails + 1))
+fi
+echo "== must-fail-point-before-start (only a point from before Core's start) =="
+expect must-fail-point-before-start HAIX-02 FAIL
+echo "== must-fail-any-old (other measurements hold only old points) =="
+expect must-fail-any-old HAIX-02 FAIL
+expect_detail must-fail-any-old "no point of any measurement written by Core in the last 15 min"
+echo "== must-fail-start-unknown (Core's start unreadable: a recent point proves nothing) =="
+expect must-fail-start-unknown HAIX-02 FAIL
+
 echo "== must-fail-wrong-db (an entry, but not into ga_homeassistant_db) =="
 expect must-fail-wrong-db HAIX-01 FAIL
 expect_detail must-fail-wrong-db "entry writes into 'home_assistant', not ga_homeassistant_db"
@@ -112,6 +129,6 @@ expect must-skip-no-celsius HAIX-01 PASS
 expect must-skip-no-celsius HAIX-02 SKIP
 
 echo
-if [[ "$ran" -lt 17 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
+if [[ "$ran" -lt 23 ]]; then echo "FAIL: only $ran checks ran — coverage dropped"; exit 1; fi
 if [[ "$fails" -gt 0 ]]; then echo "ha_influxdb selftest: $fails/$ran FAILED"; exit 1; fi
 echo "ha_influxdb selftest: $ran/$ran as expected"

@@ -10,3 +10,7 @@ catches crash loops that up-ness cannot see (RestartCount).
 
 Run AFTER provisioning/converge. On a fresh unprovisioned flash everything is
 legitimately red — that is the suite's red proof, not a defect.
+
+ADR-17 (`gd_data.radiator_data` written) SKIPs only on a device with no valve
+paired (zigbee2mqtt `database.db`), and only when the query under the add-on's
+credential was accepted and empty. Fixtures: `selftest.sh`.

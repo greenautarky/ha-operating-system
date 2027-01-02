@@ -4,4 +4,10 @@
 # asked (database, measurement, and that the credential is the entry's own).
 pick() { if [ -e "$GA_HAIX_FIXTURE/$1" ]; then echo "$GA_HAIX_FIXTURE/$1"; else echo "$GA_HAIX_FIXTURE_BASE/$1"; fi; }
 printf '%s\n' "$@" >> "${GA_HAIX_TMP:-/tmp}/curl-args.log"
-f="$(pick influx-response.json)"; [ -e "$f" ] && cat "$f"; :
+# The any-measurement query has its own answer; a fixture without one has
+# nothing fresh in any measurement.
+case "$*" in
+  *"FROM /.*/"*) f="$(pick influx-any.json)"
+                 if [ -e "$f" ]; then cat "$f"; else echo '{"results":[{"statement_id":0}]}'; fi ;;
+  *)             f="$(pick influx-response.json)"; [ -e "$f" ] && cat "$f"; : ;;
+esac

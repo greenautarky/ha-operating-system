@@ -52,10 +52,15 @@ run() {
   # carry its own (must-fail-set-no-cred), else base/'s.
   local z2m_cfg="$FIXTURES/base/ha/zigbee2mqtt/configuration.yaml"
   [[ -e "$FIXTURES/$fx/ha/zigbee2mqtt/configuration.yaml" ]] && z2m_cfg="$FIXTURES/$fx/ha/zigbee2mqtt/configuration.yaml"
+  # A fixture with its own registries / device table brings ha/.storage and/or
+  # ha/zigbee2mqtt/database.db; else base/'s.
+  local ha_dir="$FIXTURES/base/ha" z2m_db="$FIXTURES/base/ha/zigbee2mqtt/database.db"
+  [[ -d "$FIXTURES/$fx/ha/.storage" ]] && ha_dir="$FIXTURES/$fx/ha"
+  [[ -e "$FIXTURES/$fx/ha/zigbee2mqtt/database.db" ]] && z2m_db="$FIXTURES/$fx/ha/zigbee2mqtt/database.db"
   local live=""
   [[ -e "$FIXTURES/$fx/fake-ha" ]] && { live="$GA_HEAT_TMP/live.$fx.json"; rm -f "$live" "$live".*; }
   OUT[$fx]="$(PATH="$FIXTURES/shim:$PATH" GA_HEAT_FIXTURE="$FIXTURES/$fx" \
-              GA_HEAT_HA_DIR="$FIXTURES/base/ha" GA_HEAT_ADDON_DATA="$addon_data" \
+              GA_HEAT_HA_DIR="$ha_dir" GA_HEAT_Z2M_DB="$z2m_db" GA_HEAT_ADDON_DATA="$addon_data" \
               GA_HEAT_Z2M_CFG="$z2m_cfg" \
               GA_HEAT_SETPOINT_STEP_S=0 GA_HEAT_SETPOINT_TRIES=1 \
               GA_HEAT_RESTORE_SETTLE_S=0 GA_HEAT_LIVE="$live" \
@@ -372,6 +377,20 @@ mutate_suite heat05-unreadable-ignored 'if [ "$_rc" -ne 0 ]; then' 'if false; th
   must-fail-log-unreadable HEAT-05 PASS "ga_manager: 1 lines, 0 write lines, 0 setpoint/mode writes;"
 mutate_suite heat05-absent-manager-green 'container ABSENT, the add-on the frost-floor carve-out names cannot be inspected;"; _bad=1' 'container ABSENT, the add-on the frost-floor carve-out names cannot be inspected;"' \
   must-fail-manager-absent HEAT-05 PASS "ga_manager: container ABSENT"
+
+echo "== no valve paired: HEAT-00 / HEAT-01 SKIP with the reason =="
+expect must-skip-no-valve HEAT-00 SKIP
+expect must-skip-no-valve HEAT-01 SKIP
+expect_detail must-skip-no-valve "no valve paired (zigbee2mqtt database.db lists no thermostat); Core answered with none"
+echo "== …and never when a valve is paired, or when it cannot be told (Odoo #2325) =="
+expect must-fail-valve-paired-no-states HEAT-00 FAIL
+expect must-fail-no-valve-core-unreadable HEAT-00 FAIL
+expect must-fail-valve-db-unreadable HEAT-00 FAIL
+expect must-fail-valve-unidentified HEAT-00 FAIL
+expect must-fail-valve-only-in-registry HEAT-00 FAIL
+expect must-fail-valve-without-room HEAT-01 FAIL
+expect_detail must-fail-valve-without-room "paired valve(s) without a room (no area in Core's registry): 0x0cae5ffffeab11e8"
+expect base HEAT-01 PASS
 
 # Fail closed on zero: a harness that inspected nothing is a failure, not a pass.
 if (( ran == 0 )); then

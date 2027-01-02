@@ -10,6 +10,10 @@ ga_manager add-on (`/core/api/states`, reduced to `climate.*`, `number.*`,
 InfluxDB (`gd_data`, under the engine's own delivered credential), and the
 z2m / mosquitto / add-on container logs.
 
+- "A valve is paired" comes from zigbee2mqtt's `database.db` (thermostat
+  cluster or a model we ship), not from the data under test. Only when it
+  positively lists none (and Core's registry agrees) does HEAT-00 SKIP on an
+  empty list. HEAT-01 also FAILS for a paired valve without a room.
 - HEAT-01 a live ga_heating room entity per area holding a z2m TRV (registry
   join: `unique_id ga_heating_<area_id>`, not a guessed slug).
 - HEAT-02 <= 2 messages per valve on `zigbee2mqtt/<ieee>/set`, counted on the
