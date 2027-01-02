@@ -6,4 +6,3 @@ hciconfig	buildroot-ihost/rootfs-overlay/usr/libexec/ga-bluetooth-gate	extra saf
 getent	buildroot-external/rootfs-overlay/usr/libexec/ga-enroll	falls back to /etc/hosts in the next line; adding getent changes what enrollment resolves (decision open, not for an rc)
 getent	buildroot-external/rootfs-overlay/usr/sbin/ga-update-hosts	log line only (the verification always prints the warning); same open decision as above
 hostname	buildroot-external/rootfs-overlay/usr/libexec/ga-enroll	NB_HOSTNAME from the NetBird env is used instead; adding it changes the enrollment payload (decision open)
-systemd-analyze	buildroot-external/rootfs-overlay/usr/libexec/ga-boot-timing	Tier-2 component ga-telemetry-config: without it only the kernel/userspace totals are missing, the script goes on; fix in the component with its next release, after BOSv1.6.3 (renewed 2027-01-01)	until 2027-01-29

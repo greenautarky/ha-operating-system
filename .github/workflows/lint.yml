@@ -2008,6 +2008,11 @@ jobs:
           git submodule update --init --depth 1 haos
           ./tests/gates/rootfs_commands/selftest.sh
 
+      # BOOT-03/03b of the boot_timing device suite in busybox ash: when they pass, fail, and that
+      # they skip only while the systemd manager says the boot has not finished.
+      - name: Boot timing device suite (the skip must not hide a missing value)
+        run: ./tests/gates/boot_timing_suite/selftest.sh
+
       # BOSv1.6.0-rc4 baked the Core image config without variant v7 (an old skopeo in the
       # download-cache path dropped it); the Supervisor re-pulled the Core on first boot
       # (Odoo #1637). Every baked image must declare the board's os/arch/variant; the real rc4
