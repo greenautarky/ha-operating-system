@@ -3,7 +3,7 @@
 # not only until the containers are Up. Source it; it only defines functions.
 # POSIX sh (BusyBox ash on the device).
 #
-# WHY (BOSv1.5.1-rc4 on K31, 2026-10-13): a container reads "Up" long before the
+# WHY (BOSv1.5.1-rc4, 2026-10-13): a container reads "Up" long before the
 # app in it listens. InfluxDB answers /ping some seconds after `docker ps` shows
 # it, Core's API some minutes after `ha core start`. Suites that run in that gap
 # fail for a timing reason, and a check that is red for a timing reason teaches
