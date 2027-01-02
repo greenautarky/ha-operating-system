@@ -1,0 +1,3 @@
+[
+ {"entity_id": "sensor.wohnzimmer_temperature", "state": "21.4", "last_updated": "2026-10-05T11:30:00.000000+00:00", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}}
+]

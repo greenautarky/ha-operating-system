@@ -2104,6 +2104,11 @@ jobs:
       - name: "Heating suite selftest (fixtures: must-fail / must-pass / must-skip)"
         run: ./tests/ga_tests/heating/selftest.sh
 
+      # ADR-17 (radiator_data written): may SKIP on a device with no valve
+      # paired, never when one is paired or when that cannot be told.
+      - name: "addons_running ADR-17 selftest (skip only without a paired valve)"
+        run: ./tests/ga_tests/addons_running/selftest.sh
+
       # SONOFF TRV-ZBT / SNZB-02UL integration outcomes (Odoo #2225): red AND green
       # over fixture device trees, driven through the LIVE test.sh.
       - name: "Zigbee new models suite selftest (fixtures: must-fail / must-pass / must-skip)"

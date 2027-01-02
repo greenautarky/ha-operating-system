@@ -1,0 +1,6 @@
+#!/bin/sh
+# docker shim: the managed add-ons are running; every exec succeeds silently.
+case "$1" in
+  ps) for s in ga_manager ga_mosquitto ga_influxdbv1 ga_default_addon ga_hmvapp_addon; do echo "app_x_$s"; done ;;
+  inspect) echo 0 ;;
+esac

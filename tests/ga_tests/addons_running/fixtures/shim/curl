@@ -1,0 +1,4 @@
+#!/bin/sh
+# curl shim: the InfluxDB answer comes from the fixture (else base/).
+f="$GA_ADR_FIXTURE/influx-response.json"; [ -e "$f" ] || f="$GA_ADR_FIXTURE_BASE/influx-response.json"
+cat "$f"

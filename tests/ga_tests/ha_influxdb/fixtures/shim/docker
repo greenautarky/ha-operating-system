@@ -6,5 +6,6 @@ cmd="$1"; shift
 case "$cmd" in
   ps)   cut -d' ' -f1 "$(pick containers.txt)" ;;
   exec) cat "$(pick states.json)" ;;   # the one exec: Core /api/states via ga_manager
+  inspect) f="$(pick core-started.txt)"; [ -e "$f" ] && cat "$f"; : ;;   # Core's StartedAt
   *)    echo "docker shim: unhandled: $cmd $*" >&2; exit 1 ;;
 esac

@@ -101,15 +101,18 @@ run_test_show "ADR-12" "influxdb: /ping answers inside the container" \
 # (influxDBv1 rootfs/etc/cont-init.d/00_create-db_and_users.sh:115-116).
 # Caveat before anyone widens the window to make this green: both paths only
 # write when at least one room has a paired radiator (radiator_data.py:302,
-# heating_management.py:2334). On an uncommissioned device these are red, and
-# that is the honest state, not a flake.
+# heating_management.py:2334). So ADR-17 SKIPs on a device with no valve paired
+# (and only then); with a valve paired, no row stays a FAIL - room members lost
+# on the way (Odoo #2325) looks exactly like that.
 INFLUX_URL="http://127.0.0.1:8086"   # ga_influxdbv1 maps 8086/tcp:8086 onto the host (store config.yaml:31)
 FRESH_DB="gd_data"
 FRESH_WINDOW="10m"
-ADDON_DATA="${GA_T_DATA_ROOT}"   # <repo>_<slug>/options.json, host side
+ADDON_DATA="${GA_ADR_ADDON_DATA:-${GA_T_DATA_ROOT}}"   # <repo>_<slug>/options.json, host side
+HA_DIR="${GA_ADR_HA_DIR:-/mnt/data/supervisor/homeassistant}"   # override only for fixture runs
 
 # _fresh_row <slug> <measurement> — 0 iff gd_data.<measurement> holds a row
-# younger than FRESH_WINDOW, queried under <slug>'s own credential. The
+# younger than FRESH_WINDOW, queried under <slug>'s own credential; 3 iff the
+# query was accepted and there is simply no row; 1 for everything else. The
 # credential is read from the host-side options.json into shell variables and
 # handed to curl via --data-urlencode; it is never echoed and never printed —
 # every message below is built from the response, not the request.
@@ -131,10 +134,16 @@ _fresh_row() {
     '')                      echo "no response from $INFLUX_URL"; return 1 ;;
     *'"error"'*)             echo "influx refused: $(printf '%s' "$_body" | cut -c1-160)"; return 1 ;;
     *'"series"'*'"values"'*) echo "newest row: $(printf '%s' "$_body" | sed -n 's/.*"values":\[\["\([^"]*\)".*/\1/p')"; return 0 ;;
-    *)                       echo "no row in $FRESH_DB.$_m within $FRESH_WINDOW"; return 1 ;;
+    *'"results"'*)           echo "no row in $FRESH_DB.$_m within $FRESH_WINDOW"; return 3 ;;
+    *)                       echo "unexpected answer from $INFLUX_URL"; return 1 ;;
   esac
 }
-# _fresh_check <id> <slug> <measurement> — SKIP (with the reason) when the
+# _no_valve — 0 only when it is positively known that no valve is paired
+# (ga_paired_valves; anything unknown is "not proven", never a skip).
+_no_valve() {
+  _nv=$(ga_paired_valves "$HA_DIR/zigbee2mqtt/database.db" "$HA_DIR/.storage/core.entity_registry") && [ -z "$_nv" ]
+}
+# _fresh_check <id> <slug> <measurement> [info|needs-valve] — SKIP (with the reason) when the
 # subject cannot be asked at all; otherwise a real PASS/FAIL.
 _fresh_check() {
   _fid="$1"; _fslug="$2"; _fm="$3"
@@ -146,11 +155,20 @@ _fresh_check() {
   elif [ "${4:-}" = "info" ]; then
     # informational: the measurement stays visible, the suite does not go red on it
     if _fresh_row "$_fslug" "$_fm"; then run_test_show "$_fid" "$_fdesc" "true"; else skip_test "$_fid" "$_fdesc" "informational — no row yet (see comment above)"; fi
+  elif [ "${4:-}" = "needs-valve" ] && _no_valve; then
+    # The add-on writes this row only for a room with a valve. Without one, an
+    # ACCEPTED and empty query is expected; a missing or refused credential is not.
+    _frc=0; _fresh_row "$_fslug" "$_fm" >/dev/null || _frc=$?
+    if [ "$_frc" -eq 3 ]; then
+      skip_test "$_fid" "$_fdesc" "no valve paired (zigbee2mqtt database.db lists no thermostat) — nothing to write; the credential was accepted"
+    else
+      run_test_show "$_fid" "$_fdesc" "_fresh_row $_fslug $_fm"
+    fi
   else
     run_test_show "$_fid" "$_fdesc" "_fresh_row $_fslug $_fm"
   fi
 }
-_fresh_check "ADR-17" ga_default_addon radiator_data
+_fresh_check "ADR-17" ga_default_addon radiator_data needs-valve
 # ADR-18 is informational until ga_hmvapp_addon writes at all: measured twice on
 # K31 rc22 (2026-09-03, all four valves reporting for 15+ min) it wrote no
 # system_info row while ga_default_addon wrote every 3 min (Odoo #642). A red

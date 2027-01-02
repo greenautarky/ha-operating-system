@@ -147,16 +147,33 @@ heat_teardown() {
 trap 'heat_teardown' EXIT
 trap 'heat_teardown; exit 130' INT TERM
 
+# --- the PAIRED valves, from zigbee2mqtt's own device table -----------------
+# Core's registry only lists valves that already reached Core; this source
+# says what was paired, whatever happened afterwards (lib: ga_paired_valves).
+Z2M_DB="${GA_HEAT_Z2M_DB:-$HA_DIR/zigbee2mqtt/database.db}"
+VALVES_KNOWN=0
+PAIRED_VALVES=$(ga_paired_valves "$Z2M_DB" "$ENTITY_REG") && VALVES_KNOWN=1
+NO_VALVE=0
+[ "$VALVES_KNOWN" -eq 1 ] && [ -z "$PAIRED_VALVES" ] && NO_VALVE=1
+
 # Every assertion below reads Core's state; without it the suite would be
 # asserting on an empty file. FAIL, not SKIP: a device whose Core cannot be
 # asked has no provable heating outcome, and hiding that is the failure mode
 # this suite exists for (cf. ha_config_applied HCA-02).
-run_test_show "HEAT-00" "Core /api/states readable via ga_manager (jq present, non-empty climate/number/sensor.hm_ list)" \
+H00_DESC="Core /api/states readable via ga_manager (jq present, non-empty climate/number/sensor.hm_ list)"
+# An empty list is the expected answer on a device with no valve - and only
+# there: Core must have ANSWERED ($STATES holds "[]", a failed read leaves it
+# empty) and zigbee2mqtt must positively list no valve.
+if [ "$NO_VALVE" -eq 1 ] && [ "$(jq 'length' "$STATES" 2>/dev/null)" = 0 ]; then
+  skip_test "HEAT-00" "$H00_DESC" "no valve paired (zigbee2mqtt database.db lists no thermostat); Core answered with none"
+else
+  run_test_show "HEAT-00" "$H00_DESC" \
   'command -v jq >/dev/null || { echo "jq missing on host"; exit 1; }
    [ -n "$GM" ] || { echo "ga_manager container not running"; exit 1; }
    n=$(jq "length" "$STATES" 2>/dev/null || echo 0)
    [ "${n:-0}" -gt 0 ] || { echo "no climate/number/sensor.hm_ entity in Core (fetch failed or nothing paired)"; exit 1; }
    echo "$n climate/number/sensor.hm_ entities"'
+fi
 
 # --- the TRVs and their areas, from the REGISTRY (states carry no area) -----
 # A zigbee2mqtt TRV is climate.0x<ieee> on the mqtt platform. Its area is the
@@ -174,6 +191,15 @@ trv_areas() {
     | "\($area) \(.entity_id)"' "$ENTITY_REG" 2>/dev/null
 }
 TRV_COUNT=$(trv_areas | wc -l | tr -d ' ')
+
+# paired valves that have no room (no area in the registry, or no entity at all)
+valves_without_room() {
+  for _v in $PAIRED_VALVES; do
+    [ -n "$(trv_areas | cut -d' ' -f2 | grep -xF "climate.$_v")" ] || echo "$_v"
+  done
+}
+NO_TRV_REASON="no TRV paired"
+[ "$TRV_COUNT" -eq 0 ] && [ -n "$PAIRED_VALVES" ] && NO_TRV_REASON="no paired TRV has a room — HEAT-01 FAILS"
 
 # --- room entities: ga_heating platform, one per area ------------------------
 # climate.py: unique_id = "ga_heating_<area_id>", has_entity_name = False, so
@@ -222,6 +248,10 @@ attr_json() { jq -c --arg e "$1" --arg a "$2" '.[] | select(.entity_id == $e) | 
 # reachable in Core's state machine (state not unavailable), per area.
 heat01() {
   _missing=""; _ok=0; _areas=0
+  _lost=$(valves_without_room | tr '\n' ' ')
+  if [ -n "$_lost" ]; then
+    echo "paired valve(s) without a room (no area in Core's registry): $_lost"; return 1
+  fi
   for _area in $(trv_areas | cut -d' ' -f1 | sort -u); do
     _areas=$((_areas+1))
     _room=$(room_entity_for_area "$_area")
@@ -237,7 +267,7 @@ heat01() {
   fi
   echo "$_ok/$_areas areas with a TRV have a live ga_heating room entity ($TRV_COUNT TRVs)"
 }
-if [ "$TRV_COUNT" -eq 0 ]; then
+if [ "$TRV_COUNT" -eq 0 ] && [ -z "$PAIRED_VALVES" ]; then
   skip_test "HEAT-01" "ga_heating room entity per area with a TRV" "no zigbee2mqtt TRV (climate.0x…) with an area in the entity registry"
 else
   run_test_show "HEAT-01" "ga_heating room entity per area with a TRV (registry: platform ga_heating, unique_id ga_heating_<area>)" 'heat01'
@@ -310,7 +340,7 @@ H02_DESC="one sender per valve (<= $SET_MAX_PER_VALVE messages on zigbee2mqtt/<i
 if [ -z "$(ctr_of ga_zigbee2mqtt)" ]; then
   skip_test "HEAT-02" "$H02_DESC" "ga_zigbee2mqtt container absent — no valve traffic to inspect"
 elif [ "$TRV_COUNT" -eq 0 ]; then
-  skip_test "HEAT-02" "$H02_DESC" "no TRV paired"
+  skip_test "HEAT-02" "$H02_DESC" "$NO_TRV_REASON"
 else
   run_test_show "HEAT-02" "$H02_DESC" 'heat02'
 fi
@@ -359,7 +389,7 @@ heat03() {
 }
 ROOMS_WITH_SENSOR=$(rooms_with_sensor | wc -l | tr -d ' ')
 if [ "$TRV_COUNT" -eq 0 ]; then
-  skip_test "HEAT-03" "calibration owned by ga_heating (room attribute + valve offset written)" "no TRV paired"
+  skip_test "HEAT-03" "calibration owned by ga_heating (room attribute + valve offset written)" "$NO_TRV_REASON"
 elif [ "$ROOMS_WITH_SENSOR" -eq 0 ]; then
   skip_test "HEAT-03" "calibration owned by ga_heating (room attribute + valve offset written)" "no room entity with a dedicated room sensor (temperature_source: valve everywhere)"
 else
@@ -387,7 +417,7 @@ for _r in $(room_entities); do
   if attr_json "$_r" hvac_modes | jq -e 'index("auto") != null' >/dev/null 2>&1; then ROOM_AUTO="$_r"; break; fi
 done
 if [ "$TRV_COUNT" -eq 0 ]; then
-  skip_test "HEAT-04" "room mode reaches the state machine (.storage/ga_heating room_modes == live state)" "no TRV paired"
+  skip_test "HEAT-04" "room mode reaches the state machine (.storage/ga_heating room_modes == live state)" "$NO_TRV_REASON"
 elif [ -z "$ROOM_AUTO" ]; then
   skip_test "HEAT-04" "room mode reaches the state machine (.storage/ga_heating room_modes == live state)" "no room entity with hvac_mode auto in Core"
 elif [ ! -s "$HEATING_STORE" ]; then
@@ -525,7 +555,7 @@ ENGINE_STATUS=""
 [ -n "$ENGINE" ] && ENGINE_STATUS=$(status_of "$ENGINE")
 H06_DESC="a valid decision per valve (sensor.hm_<ieee>_desired_offset numeric, contract=1, valid_until in the future; rooms with a dedicated sensor)"
 if [ "$TRV_COUNT" -eq 0 ]; then
-  skip_test "HEAT-06" "$H06_DESC" "no TRV paired"
+  skip_test "HEAT-06" "$H06_DESC" "$NO_TRV_REASON"
 elif [ "$ROOMS_WITH_SENSOR" -eq 0 ]; then
   skip_test "HEAT-06" "$H06_DESC" "no room entity with a dedicated room sensor (temperature_source: valve everywhere)"
 elif [ -z "$ENGINE" ]; then
@@ -586,7 +616,7 @@ heat07() {
 }
 H07_DESC="engine liveness: gd_data.hm_liveness row per room (tag room=<area_id>) younger than $LIVENESS_WINDOW, under the engine's own credential"
 if [ "$TRV_COUNT" -eq 0 ]; then
-  skip_test "HEAT-07" "$H07_DESC" "no TRV paired"
+  skip_test "HEAT-07" "$H07_DESC" "$NO_TRV_REASON"
 elif [ "$ROOMS_WITH_SENSOR" -eq 0 ]; then
   skip_test "HEAT-07" "$H07_DESC" "no room entity with a dedicated room sensor (temperature_source: valve everywhere)"
 elif [ -z "$ENGINE" ]; then
