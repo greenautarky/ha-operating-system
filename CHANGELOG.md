@@ -12,6 +12,12 @@ Earlier release history (pre-2026-05-27) is in the git log + the
 
 ---
 
+## Unreleased (next release): two overlapping runs of the journal trail no longer lose a warning
+
+- **Why:** `ga-journal-trail` runs every 2 minutes and again at shutdown. Two runs that overlap share their work files and cursors. On a bench device one warning never reached the trail and other lines were written twice (Odoo #2230).
+- **What:** one run at a time (`flock`). A timer run that waits longer than 10 s leaves the events for the next tick. The shutdown flush writes in any case.
+- **Tests:** `tests/gates/journal_trail` starts two runs at once and expects every event exactly once; without the lock that check fails.
+
 ## Unreleased (BOSv1.6.3, feat/1.6-haos18): a full /tmp no longer stops Docker from creating containers
 
 - **Why:** on BOSv1.6.3-rc2 with `/tmp` completely full, `docker run` failed with `failed to create temp dir: mkdir /tmp/containerd-mount...: no space left on device` (Odoo #2112). Running containers and their health checks were fine, but the Supervisor could not have recreated an add-on.

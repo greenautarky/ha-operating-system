@@ -35,7 +35,7 @@
 #     warning kept), heartbeat is the last line and is replaced in place, fsync only when
 #     something was appended (counted with a sync shim), a 2000-flush soak and a 5 MB storm
 #     stay inside the caps, fails closed on a full partition (loud), the cursor does not
-#     advance when the append fails, migration: salvage then delete, nothing to do = silent,
+#     advance when the append fails, two overlapping runs write every event once, migration: salvage then delete, nothing to do = silent,
 #     failed salvage keeps (first) then discards (second) loudly, journald-open = untouched.
 #   RED: mutants of the live scripts (container filter removed, INFO admitted, fsync always,
 #     cap removed, migrate deleting without the salvage check) each break THEIR assertion.
@@ -58,6 +58,7 @@ ok()  { pass=$((pass + 1)); echo "  ok    $1"; }
 bad() { fail=$((fail + 1)); echo "  FAIL  $1"; }
 command -v jq >/dev/null || die2 "jq is required"
 command -v awk >/dev/null || die2 "awk is required"
+command -v flock >/dev/null || die2 "flock is required"
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/jt-gate.XXXXXX")"
 trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
@@ -196,7 +197,9 @@ cat > "$W/shim/sync" <<SEOF
 echo "\$*" >> "$sync_calls"
 exit 0
 SEOF
-chmod +x "$W/shim/sync"
+# sort runs between reading the journal and appending: a slow one holds that window open
+printf '#!/bin/sh\n[ -z "${JT_SLOW:-}" ] || sleep "$JT_SLOW"\nexec %s "$@"\n' "$(command -v sort)" > "$W/shim/sort"
+chmod +x "$W/shim/sync" "$W/shim/sort"
 
 # run_trail <script> <dir> <run> [mode] -> stdout of the script
 run_trail() {
@@ -264,12 +267,35 @@ behave() {
   rm -rf "$d"
 }
 
+# behave_lock <script> -> the same for two runs at once (timer, shutdown, import share $RUN)
+behave_lock() {
+  local s="$1" d="$W/l.$$.$RANDOM" o w; mkdir -p "$d"
+  # two runs at once (timer + shutdown): every event exactly once
+  JT_SLOW=1 run_trail "$s" "$d/trail4" "$d/run4" > "$d/o7" & w=$!
+  sleep 0.4
+  JT_SLOW=1 run_trail "$s" "$d/trail4" "$d/run4" shutdown > "$d/o8"; wait "$w"
+  for o in HOSTWARN KERNKW KERNWARN 'SHUTDOWN in progress'; do [ "$(grep -c "$o" "$d/trail4/trail.log")" = 1 ] || { echo OVERLAP_ONCE; break; }; done
+  # the other run never ends: a flush leaves the events for the next tick, the shutdown flush writes them
+  local D5="$d/trail5"; mkdir -p "$d/run5"
+  flock "$d/run5/lock" sleep 30 & w=$!
+  sleep 0.3
+  GA_JT_LOCK_WAIT=1 run_trail "$s" "$D5" "$d/run5" > "$d/o9"
+  { [ ! -s "$D5/trail.log" ] && grep -q '^<4>.*still active' "$d/o9"; } || echo LOCKED_FLUSH_WAITS
+  GA_JT_LOCK_WAIT=1 run_trail "$s" "$D5" "$d/run5" shutdown > "$d/o10"
+  { grep -q HOSTWARN "$D5/trail.log" && grep -q '^<4>.*last chance' "$d/o10"; } 2>/dev/null || echo LOCKED_SHUTDOWN_WRITES
+  pkill -P "$w" 2>/dev/null; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  rm -rf "$d"
+}
+
 assert_none() { # assert_none <label> <tags...>
   local label="$1"; shift
   if [ "$#" -eq 0 ] || [ -z "$*" ]; then ok "$label"; else bad "$label: $*"; fi
 }
 live_tags="$(behave "$TR" | tr '\n' ' ')"
 assert_none "live trail script: filter, bounds, fsync, heartbeat, fail-closed behave" $live_tags
+
+live_tags="$(behave_lock "$TR" | tr '\n' ' ')"
+assert_none "live trail script: two runs at once write every event once, a stuck run is handled" $live_tags
 
 # cursor must not advance when the append fails (needs a non-root user: chmod does not stop root)
 if [ "$(id -u)" != 0 ]; then
@@ -288,11 +314,11 @@ else
 fi
 
 # --- RED: mutants must break THEIR assertion --------------------------------------------------
-mutant() { # mutant <name> <expected tag> <sed expr>
+mutant() { # mutant <name> <expected tag> <sed expr> [behave function]
   local f="$W/mut.$1"
   sed -e "$3" "$TR" > "$f"; chmod +x "$f"
   cmp -s "$TR" "$f" && die2 "mutant $1 is identical to the live script - the sed no longer matches"
-  local got; got="$(behave "$f" | tr '\n' ' ')"
+  local got; got="$("${4:-behave}" "$f" | tr '\n' ' ')"
   case " $got" in *" $2 "*) ok "RED mutant $1 flagged: $2" ;; *) bad "RED mutant $1 NOT caught as $2 (got: ${got:-nothing}) - that assertion cannot fail" ;; esac
 }
 mutant container-admitted DROPS_CONTAINER 's/select(.CONTAINER_NAME == null and .CONTAINER_ID == null)/select(true)/'
@@ -303,6 +329,9 @@ mutant fsync-always NO_FSYNC_WITHOUT_EVENTS 's/\[ "\$ok" = 1 \] && \[ "\$HAS_EVE
 mutant heartbeat-appended HEARTBEAT_REPLACED 's/dd if=\/dev\/null of="\$TRAIL" bs=1 seek="\$hb_off" count=0 2>\/dev\/null || true/true/'
 mutant rotation-removed ROTATES 's/\[ "\$cur" -gt 0 \] \&\& \[ "\$((cur + \$1))" -gt "\$MAX_FILE" \]/false/'
 mutant storm-uncapped STORM_ANNOUNCED 's/if \[ "\$nbytes" -gt "\$((MAX_APPEND - 1024))" \]/if false/'
+mutant lock-removed OVERLAP_ONCE 's/flock -w "\$LOCK_WAIT" 9/true/' behave_lock
+mutant stuck-run-ignored LOCKED_FLUSH_WAITS 's/next tick"; exit 0 ;;/next tick" ;;/' behave_lock
+mutant shutdown-gives-up LOCKED_SHUTDOWN_WRITES 's/this is the last chance" ;;/this is the last chance"; exit 0 ;;/' behave_lock
 mutant closed-open FAILS_CLOSED 's/if \[ -z "\$free_kb" \] || \[ "\$free_kb" -lt "\$MIN_FREE_KB" \]/if false/'
 
 # --- migration (live script, fake journalctl, fake trail binary variants) ---------------------
