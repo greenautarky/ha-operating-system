@@ -93,9 +93,11 @@ foreign signature is a separate question, asked by
 ```bash
 tests/ga_tests/ota_trust/make-throwaway-bundle.sh /tmp/trust   # host: key is deleted after signing
 scp /tmp/trust/throwaway.raucb /tmp/trust/throwaway-cert.pem <device>:/tmp/
-# on the device, with the test tree staged by run_device_tests.sh:
+# stage the test tree (run_device_tests.sh removes its own copy after a run):
+tar -C tests -cf - ga_tests | ssh <device> 'mkdir -p /mnt/data/tmp/ota_trust && tar -C /mnt/data/tmp/ota_trust -xf -'
+# on the device:
 THROWAWAY_RAUCB=/tmp/throwaway.raucb THROWAWAY_CERT=/tmp/throwaway-cert.pem \
-  sh /tmp/ga_tests/ota_trust/test.sh
+  sh /mnt/data/tmp/ota_trust/ga_tests/ota_trust/test.sh
 ```
 
 `KEYRING-NEG-01` proves the bundle is well-formed (it verifies against its own

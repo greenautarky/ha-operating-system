@@ -24,13 +24,22 @@
 #   SSH_KEY         - Path to SSH private key (optional, uses agent by default)
 #   SSH_PORT        - SSH port (default: 22222, the host sshd)
 #   DEVICE_IP       - Override device IP for runner mode
+#   GA_TEST_REMOTE_DIR - working directory on the device
+#                     (default: /mnt/data/tmp/ga_tests_run, removed after the run)
 # =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TESTS_DIR="$SCRIPT_DIR/ga_tests"
-REMOTE_DIR="/tmp/ga_tests"
+# Where the suites are staged on the device: on the data partition, never /tmp
+# (a 15 MB RAM disk there). See tests/lib/remote_dir.sh for the safety rules.
+# Not /mnt/data/tmp/ga_tests: the release gate's own runner (outside this
+# repository) uses that path, takes no lock and removes it without looking.
+REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests_run}"
+# shellcheck source=lib/remote_dir.sh
+. "$SCRIPT_DIR/lib/remote_dir.sh"
+ga_remote_dir_valid "$REMOTE_DIR" || exit 2
 
 # Defaults
 MODE=""           # ssh, runner, serial
@@ -136,7 +145,7 @@ setup_serial() {
 
 # --- One run per device ------------------------------------------------------
 # Two runs against the same device destroy each other's evidence, and the very
-# first thing this script does to a device is `rm -rf /tmp/ga_tests` — so a
+# first thing this script does to a device is replace its working directory — so a
 # second run deletes the suites out from under the first one MID-RUN. On
 # 2026-09-23 a device pass overlapping another lane reported 220 passed / 18
 # failed where the same device alone reported 463 / 5: eighteen failures that
@@ -148,17 +157,59 @@ setup_serial() {
 # or from a second worktree — which is exactly how the collision happened.
 # `mkdir` is the atomic part: two runners racing here cannot both win, whatever
 # their timing.
-LOCK_DIR="${REMOTE_DIR}.lock"
+# It lives in /run, not beside the suites: a reboot must clear it, and two runs
+# with different GA_TEST_REMOTE_DIR values still measure the same device.
+LOCK_DIR="/run/ga_tests.lock"
+# TRANSITION: checkouts from before the move lock only here. Both are taken, so
+# an old and a new runner still exclude each other. Drop it once they are gone.
+LEGACY_LOCK_DIR="/tmp/ga_tests.lock"
 LOCK_OWNER=""
+DIR_TOKEN=""
+DEVICE_BUSY=0
+
+# Runs on every exit, including an interrupted one: the directory is on the
+# persistent data partition now, so a reboot no longer clears a leftover.
+cleanup_remote_dir() {
+    [[ -n "$DIR_TOKEN" ]] || return 0
+    local out rc=0
+    # shellcheck disable=SC2086
+    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null) || rc=$?
+    DIR_TOKEN=""
+    if [[ "$rc" -eq 255 ]]; then   # ssh itself failed: nobody knows whether the suites have ended
+        DEVICE_BUSY=1
+        echo "WARNING: no answer from the device while cleaning up $REMOTE_DIR." >&2
+        echo "         The directory and the run lock are left in place. Once the suites have" >&2
+        echo "         ended: --force-unlock (the next run replaces the directory)." >&2
+    fi
+    case "$out" in
+        *GA_DIR=busy*)
+            DEVICE_BUSY=1
+            echo "WARNING: suites from $REMOTE_DIR have not finished on the device." >&2
+            echo "         The directory and the run lock are left in place. Once that run has" >&2
+            echo "         ended: --force-unlock (the next run replaces the directory)." >&2 ;;
+    esac
+}
+
+prepare_remote_dir() {
+    local out state
+    DIR_TOKEN=$(ga_remote_token "${GA_TEST_RUN_OWNER:-$(id -un 2>/dev/null || echo unknown)}")
+    # shellcheck disable=SC2086
+    out=$(ssh $SSH_OPTS "$SSH_TARGET" "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$DIR_TOKEN")" | tr -d '\r') || out=""
+    state=$(printf '%s\n' "$out" | sed -n 's/^GA_DIR=//p' | head -1)
+    [[ "$state" == "ready" ]] && return 0
+    ga_remote_dir_explain "$state" "$REMOTE_DIR"
+    DIR_TOKEN=""
+    exit 4
+}
 
 release_device_lock() {
-    [[ -n "$LOCK_OWNER" ]] || return 0
+    [[ -n "$LOCK_OWNER" && "$DEVICE_BUSY" == "0" ]] || return 0
     # Only remove a lock that is STILL OURS. If a later run took it over as
     # stale, this one finishing must not delete the new owner's lock and let a
     # third run in behind it.
     # shellcheck disable=SC2086
     ssh $SSH_OPTS "$SSH_TARGET" \
-        "grep -qx 'owner=$LOCK_OWNER' $LOCK_DIR/stamp 2>/dev/null && rm -rf $LOCK_DIR" \
+        "for l in $LOCK_DIR $LEGACY_LOCK_DIR; do grep -qx 'owner=$LOCK_OWNER' \$l/stamp 2>/dev/null && rm -rf \$l; done" \
         2>/dev/null || true
 }
 
@@ -172,19 +223,29 @@ acquire_device_lock() {
     if [[ "$FORCE_UNLOCK" == "1" ]]; then
         echo "  --force-unlock given: removing any run lock on the device first"
         # shellcheck disable=SC2086
-        ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $LOCK_DIR" 2>/dev/null || true
+        ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $LOCK_DIR $LEGACY_LOCK_DIR" 2>/dev/null || true
     fi
 
     # One round trip: try to take the lock, and report the device's own clock so
-    # the age is computed against the clock that wrote the stamp.
+    # the age is computed against the clock that wrote the stamp. Held means
+    # EITHER path is held; the younger of the two stamps is reported, so a stale
+    # one never gets a live run on the other path taken over.
     # shellcheck disable=SC2086
     out=$(ssh $SSH_OPTS "$SSH_TARGET" "
+        stamp() { { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > \$1/stamp; }
         if mkdir $LOCK_DIR 2>/dev/null; then
-            { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > $LOCK_DIR/stamp
-            echo state=acquired
+            if mkdir $LEGACY_LOCK_DIR 2>/dev/null; then
+                stamp $LOCK_DIR; stamp $LEGACY_LOCK_DIR; echo state=acquired
+            elif [ -d $LEGACY_LOCK_DIR ]; then
+                rmdir $LOCK_DIR; echo state=held; cat $LEGACY_LOCK_DIR/stamp 2>/dev/null
+            else
+                stamp $LOCK_DIR; echo state=acquired; echo legacy=unavailable
+            fi
         else
             echo state=held
-            cat $LOCK_DIR/stamp 2>/dev/null
+            new=\$(sed -n 's/^epoch=//p' $LOCK_DIR/stamp 2>/dev/null)
+            old=\$(sed -n 's/^epoch=//p' $LEGACY_LOCK_DIR/stamp 2>/dev/null)
+            if [ \"\${old:-0}\" -gt \"\${new:-0}\" ]; then cat $LEGACY_LOCK_DIR/stamp; else cat $LOCK_DIR/stamp 2>/dev/null; fi
         fi
         echo now=\$(date +%s)" 2>/dev/null | tr -d '\r') || out=""
 
@@ -203,7 +264,10 @@ acquire_device_lock() {
 
     if [[ "$state" == "acquired" ]]; then
         LOCK_OWNER="$me"
-        trap release_device_lock EXIT
+        if grep -qx 'legacy=unavailable' <<<"$out"; then
+            echo "  WARNING: could not create $LEGACY_LOCK_DIR on the device (is /tmp full?)."
+            echo "           An older checkout would not see this run."
+        fi
         echo "  Run lock taken ($LOCK_DIR)"
         return 0
     fi
@@ -229,10 +293,9 @@ acquire_device_lock() {
         echo ""
         # shellcheck disable=SC2086
         ssh $SSH_OPTS "$SSH_TARGET" \
-            "{ echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > $LOCK_DIR/stamp" \
+            "for l in $LOCK_DIR $LEGACY_LOCK_DIR; do mkdir -p \$l && { echo 'owner=$me'; echo 'started=$now'; echo \"epoch=\$(date +%s)\"; } > \$l/stamp; done" \
             2>/dev/null || true
         LOCK_OWNER="$me"
-        trap release_device_lock EXIT
         return 0
     fi
 
@@ -241,14 +304,14 @@ acquire_device_lock() {
     echo "       started : ${started:-unknown}${age:+   (${age}s ago)}"
     echo "       lock    : $SSH_TARGET:$LOCK_DIR"
     echo ""
-    echo "       Not starting. This script's first act is to delete"
-    echo "       $REMOTE_DIR on the device, which would remove the suites the"
+    echo "       Not starting. This script's first act is to replace its working"
+    echo "       directory on the device, which would remove the suites the"
     echo "       other run is executing — and both reports would then describe"
     echo "       the collision rather than the device."
     echo ""
     echo "       Wait for it, or if you know that run is dead:"
     echo "         $0 <same options> --force-unlock"
-    echo "       A reboot also clears it — the lock lives in the device's tmpfs."
+    echo "       A reboot also clears it — the lock lives in the device's /run."
     exit 3
 }
 
@@ -347,18 +410,21 @@ run_ssh() {
     echo "  OK — ${machine:-GA OS detected}"
     echo ""
 
-    # Before anything is read, waited for, or deleted on the device.
+    # Before anything is read, waited for, or deleted on the device. The trap
+    # comes first so a lock or directory taken here is always given back.
+    trap 'cleanup_remote_dir; release_device_lock' EXIT
     acquire_device_lock
 
     [[ "$PREFLIGHT" == "1" ]] && preflight_release_match && preflight_wait_settled
     echo "Copying test scripts to device..."
-    # shellcheck disable=SC2086
-    ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $REMOTE_DIR" 2>/dev/null || true
-    ssh $SSH_OPTS "$SSH_TARGET" "mkdir -p $REMOTE_DIR"
+    prepare_remote_dir
 
     # Copy test files using tar (one stream, no per-file round-trips)
-    (cd "$TESTS_DIR" && tar cf - --exclude='*.md' --exclude='__pycache__' .) | \
-        ssh $SSH_OPTS "$SSH_TARGET" "tar xf - -C $REMOTE_DIR"
+    # Owned by root and closed to others: tar would otherwise restore this
+    # host's uid, and "." carries this host's directory mode.
+    (cd "$TESTS_DIR" && tar cf - --owner=0 --group=0 --numeric-owner \
+            --exclude='*.md' --exclude='__pycache__' .) | \
+        ssh $SSH_OPTS "$SSH_TARGET" "tar xf - -C $REMOTE_DIR && chmod 700 $REMOTE_DIR"
 
     echo "Running tests on device..."
     echo ""
@@ -390,8 +456,8 @@ run_ssh() {
     # shellcheck disable=SC2086
     ssh $SSH_OPTS "$SSH_TARGET" "env$fwd sh $REMOTE_DIR/run_all.sh $suite_args" || run_rc=$?
 
-    # Cleanup
-    ssh $SSH_OPTS "$SSH_TARGET" "rm -rf $REMOTE_DIR" 2>/dev/null || true
+    # Cleanup (the EXIT trap does it too, for a run that never gets here)
+    cleanup_remote_dir
 
     # Run host-side destructive tests (opt-in only — must be explicitly requested)
     if grep <<<"$SUITES" -qw "crash_panic"; then
@@ -575,7 +641,20 @@ run_serial() {
         host_ip=$(ip route get 1.1.1.1 2>/dev/null | grep -oP 'src \K[^ ]+' | head -1 || echo "")
 
         if [[ -n "$host_ip" ]]; then
-            "$SERIAL_TMUX" send "$port" "mkdir -p $REMOTE_DIR && cd $REMOTE_DIR && wget -q http://${host_ip}:${http_port}/run_all.sh -O run_all.sh && echo DL_OK || echo DL_FAIL"
+            # Same rules as over SSH: refuse a missing data partition or a
+            # foreign directory instead of writing somewhere else. The token
+            # file is what lets the command after the run remove only this one.
+            local token
+            token=$(ga_remote_token "serial")
+            "$SERIAL_TMUX" send "$port" "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$token")"
+            sleep 2
+            output=$("$SERIAL_TMUX" capture "$port" 5)
+            if ! grep <<<"$output" -qx "GA_DIR=ready"; then
+                ga_remote_dir_explain "$(sed -n 's/^GA_DIR=\([a-z-]*\)$/\1/p' <<<"$output" | tail -1)" "$REMOTE_DIR"
+                kill $http_pid 2>/dev/null || true
+                exit 4
+            fi
+            "$SERIAL_TMUX" send "$port" "cd $REMOTE_DIR && wget -q http://${host_ip}:${http_port}/run_all.sh -O run_all.sh && echo DL_OK || echo DL_FAIL"
             sleep 5
             output=$("$SERIAL_TMUX" capture "$port" 5)
 
@@ -595,7 +674,7 @@ run_serial() {
 
                 local suite_args=""
                 [[ -n "$SUITES" ]] && suite_args="$SUITES"
-                "$SERIAL_TMUX" send "$port" "sh $REMOTE_DIR/run_all.sh $suite_args"
+                "$SERIAL_TMUX" send "$port" "sh $REMOTE_DIR/run_all.sh $suite_args; cd /; $(ga_remote_cleanup_cmd "$REMOTE_DIR" "$token")"
 
                 # Wait for completion and capture output
                 echo "Waiting for tests to complete..."

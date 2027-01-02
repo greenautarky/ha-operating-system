@@ -16,6 +16,10 @@
 #   --ssh-port PORT      SSH port (default: 22222)
 #   --timeout SECS       Max wait for reboot (default: 120)
 #
+# Environment:
+#   GA_TEST_REMOTE_DIR   Working directory on the device
+#                        (default: /mnt/data/tmp/ga_tests_ota, removed at the end)
+#
 set -euo pipefail
 
 DEVICE_IP=""
@@ -44,6 +48,12 @@ SSH_CMD="ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsF
 SCP_CMD="scp -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -P $SSH_PORT -i $SSH_KEY"
 
 TESTS_DIR="$(cd "$(dirname "$0")/ga_tests" && pwd)"
+# On the data partition, never /tmp (a 15 MB RAM disk on the device).
+REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests_ota}"
+# shellcheck source=lib/remote_dir.sh
+. "$(dirname "$0")/lib/remote_dir.sh"
+ga_remote_dir_valid "$REMOTE_DIR" || exit 2
+DIR_TOKEN=$(ga_remote_token ota)
 
 wait_for_device() {
   local max_wait="$1"
@@ -63,10 +73,19 @@ wait_for_device() {
   done
 }
 
+# The directory survives the reboots between the phases, so every phase
+# replaces it (it carries the marker) instead of copying into it.
 upload_tests() {
   echo "  Uploading test suite..."
-  $SCP_CMD -r "$TESTS_DIR" root@$DEVICE_IP:/tmp/ 2>/dev/null
+  local state
+  state=$($SSH_CMD "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$DIR_TOKEN")" | sed -n 's/^GA_DIR=//p' | head -1) || state=""
+  [[ "$state" == "ready" ]] || { ga_remote_dir_explain "$state" "$REMOTE_DIR"; exit 4; }
+  (cd "$TESTS_DIR" && tar cf - --owner=0 --group=0 --numeric-owner --exclude='__pycache__' .) |
+    $SSH_CMD "tar xf - -C $REMOTE_DIR && chmod 700 $REMOTE_DIR"
 }
+
+cleanup_tests() { $SSH_CMD "$(ga_remote_cleanup_cmd "$REMOTE_DIR" "$DIR_TOKEN")" 2>/dev/null || true; }
+trap cleanup_tests EXIT
 
 run_on_device() {
   $SSH_CMD "$@" 2>&1
@@ -95,7 +114,7 @@ echo ""
 echo "=== Phase 1: Install + Reboot ==="
 upload_tests
 # Run test suite — it will install, write markers, and reboot
-run_on_device "RAUCB_PATH=/mnt/data/ota_test_bundle.raucb sh /tmp/ga_tests/ota_update/test.sh" || true
+run_on_device "RAUCB_PATH=/mnt/data/ota_test_bundle.raucb sh $REMOTE_DIR/ota_update/test.sh" || true
 echo ""
 
 # --- Wait for reboot ---
@@ -107,7 +126,7 @@ echo ""
 # --- Phase 2: Post-OTA verify + rollback + reboot ---
 echo "=== Phase 2: Post-OTA Verification + Rollback ==="
 upload_tests
-run_on_device "sh /tmp/ga_tests/ota_update/test.sh" || true
+run_on_device "sh $REMOTE_DIR/ota_update/test.sh" || true
 echo ""
 
 # --- Wait for reboot ---
@@ -119,7 +138,7 @@ echo ""
 # --- Phase 3: Post-rollback verify + restore ---
 echo "=== Phase 3: Rollback Verification + Restore ==="
 upload_tests
-run_on_device "sh /tmp/ga_tests/ota_update/test.sh" || true
+run_on_device "sh $REMOTE_DIR/ota_update/test.sh" || true
 echo ""
 
 # --- Wait for final reboot (restore to updated slot) ---

@@ -12,7 +12,7 @@
 # then on the device:
 #
 #   THROWAWAY_RAUCB=/tmp/throwaway.raucb THROWAWAY_CERT=/tmp/throwaway-cert.pem \
-#     sh /tmp/ga_tests/ota_trust/test.sh
+#     sh /mnt/data/tmp/ota_trust/ga_tests/ota_trust/test.sh   # tree staged by hand
 #
 # WHY THIS EXISTS
 #   Every KEYRING-* check inspects the BUILD: what is in the keyring file. None

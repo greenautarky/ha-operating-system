@@ -12,6 +12,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/limits.sh"
 SSH="${GA_HANDOVER_SSH:-ssh}"
 STATE_DIR="${GA_FAULT_STATE:-/mnt/data/ga-handover}"
+# Where the suite is staged: the data partition, never /tmp (a 15 MB RAM disk).
+# The run is DETACHED, so nothing removes it afterwards: the next stage replaces
+# it and systemd-tmpfiles ages out what is left in /mnt/data/tmp.
+REMOTE_DIR="${GA_TEST_REMOTE_DIR:-/mnt/data/tmp/ga_tests_handover}"
 
 limit_of() {   # limit expression "FAILOVER+RETURN" -> seconds
     _sum=0
@@ -44,9 +48,14 @@ cmd_plan() {
 stage_and_start() {   # <target> <profile> <only>
     [ "${GA_HANDOVER_RUN:-0}" = 1 ] || { echo "refused: set GA_HANDOVER_RUN=1 - this cuts the device off its own network" >&2; return 2; }
     _top="$(cd "$HERE/../.." && pwd)"
-    tar -C "$_top" -cf - ga_tests/uplink_handover ga_tests/uplink_handover_device ga_tests/lib \
-        | $SSH "$1" "rm -rf /tmp/ga_tests_handover && mkdir -p /tmp/ga_tests_handover && tar -C /tmp/ga_tests_handover -xf -" || return 1
-    $SSH "$1" "GA_HANDOVER_RUN=1 GA_HANDOVER_PROFILE='$2' GA_HANDOVER_ONLY='$3' GA_HANDOVER_PROFILE_A='${GA_HANDOVER_PROFILE_A:-}' GA_HANDOVER_PROFILE_B='${GA_HANDOVER_PROFILE_B:-}' GA_HANDOVER_FM_CMD='${GA_HANDOVER_FM_CMD:-}' sh /tmp/ga_tests_handover/ga_tests/uplink_handover_device/test.sh"
+    # host-only helper, sourced here: `plan` also runs on a device, without tests/lib
+    . "$_top/lib/remote_dir.sh"
+    ga_remote_dir_valid "$REMOTE_DIR" || return 2
+    _state=$($SSH "$1" "$(ga_remote_prepare_cmd "$REMOTE_DIR" "$(ga_remote_token handover)")" | sed -n 's/^GA_DIR=//p' | head -1)
+    [ "$_state" = ready ] || { ga_remote_dir_explain "$_state" "$REMOTE_DIR"; return 4; }
+    tar -C "$_top" --owner=0 --group=0 --numeric-owner -cf - ga_tests/uplink_handover ga_tests/uplink_handover_device ga_tests/lib \
+        | $SSH "$1" "tar -C $REMOTE_DIR -xf - && chmod 700 $REMOTE_DIR" || return 1
+    $SSH "$1" "GA_HANDOVER_RUN=1 GA_HANDOVER_PROFILE='$2' GA_HANDOVER_ONLY='$3' GA_HANDOVER_PROFILE_A='${GA_HANDOVER_PROFILE_A:-}' GA_HANDOVER_PROFILE_B='${GA_HANDOVER_PROFILE_B:-}' GA_HANDOVER_FM_CMD='${GA_HANDOVER_FM_CMD:-}' sh $REMOTE_DIR/ga_tests/uplink_handover_device/test.sh"
 }
 case "${1:-}" in
     plan) shift; cmd_plan "$@" ;;
