@@ -16,8 +16,19 @@ RUNNER="$ROOT/tests/ga_tests/run_build_tests.sh"
 . "$ROOT/scripts/lib/tree-paths.sh"
 command -v jq >/dev/null || { echo "FATAL: jq missing"; exit 2; }
 W="$(mktemp -d -t bba-XXXXXX)"
-OUTD="$ROOT/ga_output-bba-fixture.$$"      # the runner finds the source tree as OUT/..
-trap 'rm -rf "$W" "$OUTD"' EXIT
+trap 'rm -rf "$W"' EXIT
+# The runner takes its own location as the source tree and reads the channel from the gateway's defconfig there. That
+# channel follows the release label (-devN: dev, rc and final: stable), so the cases must not depend on
+# the one the line has today: one tree per channel, links to the live files, only the channel line differs.
+DC="$(ga_board_var DEFCONFIG dsgw210)"; DTOP="${DC%%/*}"
+for c in DEV STABLE; do
+  mkdir -p "$W/tree-$c/$(dirname "$DC")"
+  for e in "$ROOT"/* "$ROOT"/.[!.]*; do b="${e##*/}"; case "$b" in "$DTOP"|ga_output*|.git) ;; *) ln -s "$e" "$W/tree-$c/$b" ;; esac; done
+  for e in "$ROOT/$DTOP"/*; do b="${e##*/}"; [ "$b" = configs ] || ln -s "$e" "$W/tree-$c/$DTOP/$b"; done
+  sed "s/^BR2_PACKAGE_HASSIO_CHANNEL_[A-Z]*=y/BR2_PACKAGE_HASSIO_CHANNEL_$c=y/" "$ROOT/$DC" > "$W/tree-$c/$DC"
+  [ "$(grep -c "^BR2_PACKAGE_HASSIO_CHANNEL_$c=y" "$W/tree-$c/$DC")" = 1 ] || { echo "FATAL: no channel line in $DC"; exit 2; }
+done
+OUTD="$W/tree-DEV/ga_output"
 fails=0; ran=0
 ok()  { ran=$((ran+1)); echo "  ok    $1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); echo "  FAIL  $1"; }
@@ -40,6 +51,8 @@ chmod +x "$W/bin/skopeo"
 cat > "$W/bin/curl" <<'CU'
 #!/bin/bash
 case "$*" in
+  *dsgw210/rc.json*) echo '{"core":"2026.10.4.4","supervisor":"2026.10.5.1","homeassistant":{"tinker":"2026.10.4.4"},"images":{"core":"'"${STUB_DEV_CORE_IMG:-ghcr.io/greenautarky/home-assistant-aarch64}"'","supervisor":"x"}}' ;;
+  *dsgw210/stable.json*) echo '{"core":"2026.9.1","supervisor":"2026.9.1","homeassistant":{"tinker":"2026.9.1"},"images":{"core":"ghcr.io/greenautarky/home-assistant-aarch64","supervisor":"x"}}' ;;
   *stable.json*) echo '{"core":"2026.8.2.2","supervisor":"2025.11.5.10","homeassistant":{"tinker":"2026.8.2.2"},"images":{"core":"ghcr.io/greenautarky/home-assistant-armv7","supervisor":"x"}}' ;;
   *rc.json*)     echo '{"core":"2026.8.2.2","supervisor":"2026.10.5.1","homeassistant":{"tinker":"2026.8.2.2"},"images":{"core":"ghcr.io/greenautarky/home-assistant-armv7","supervisor":"x"}}' ;;
   *dev.json*)    echo '{"core":"2026.10.4.4","supervisor":"2026.10.5.1","homeassistant":{"tinker":"2026.10.4.4"},"images":{"core":"'"${STUB_DEV_CORE_IMG:-ghcr.io/greenautarky/home-assistant-aarch64}"'","supervisor":"x"}}' ;;
@@ -67,7 +80,7 @@ mkfix() {  # <board> <arch> <core tag> <channel> [supervisor digest in the tar n
 }
 run() {  # <board> <release>
   PATH="$W/bin:$PATH" GA_BOARD="$1" GA_RELEASE="$2" BR2EXT_NETBIRD="$ROOT/buildroot-external" \
-    bash "$RUNNER" "$OUTD" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
+    bash "${OUTD%/*}/tests/ga_tests/run_build_tests.sh" "$OUTD" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
 }
 npins() { jq -r '.addons|length' "$ROOT/$(ga_board_var ADDON_PINS "$1")"; }
 has() { printf '%s\n' "$1" | grep -qE "$2"; }
@@ -113,6 +126,19 @@ has "$o" '^  FAIL  XVER-03: dev.json core image is NOT the GA aarch64 build' && 
 SUPV=2026.10.4.0 mkfix dsgw210 aarch64 2026.10.4.4 dev
 o="$(SUPV=2026.10.4.0 run dsgw210 BOSv1.6.0-dev5)"
 has "$o" '^  FAIL  XVER-07: .*dev.json' && ok "dsgw210: a Supervisor that differs from dev.json FAILS XVER-07" || bad "dsgw210: XVER-07 drift not caught"
+# the first gateway rc: channel stable, label -rcN -> compared against the gateway's OWN rc.json, never the iHost's
+OUTD="$W/tree-STABLE/ga_output"
+mkfix dsgw210 aarch64 2026.10.4.4 stable
+for l in BOSv1.6.3-rc4 BOSv1.6.3; do
+  o="$(run dsgw210 "$l")"
+  has "$o" '^  PASS  XVER-06: .*matches .*rc.json' && ok "dsgw210 $l on stable: XVER-06 compares against rc.json and passes" || bad "dsgw210 $l on stable: XVER-06 not green"
+  has "$o" '^  PASS  XVER-07: .*matches .*rc.json' && ok "dsgw210 $l on stable: XVER-07 compares against rc.json and passes" || bad "dsgw210 $l on stable: XVER-07 not green"
+  has "$o" 'XVER-0[67]: .*dev.json' && bad "dsgw210 $l on stable: still compared against dev.json" || ok "dsgw210 $l on stable: never compared against dev.json"
+done
+SUPV=2026.10.4.0 mkfix dsgw210 aarch64 2026.10.4.4 stable
+o="$(SUPV=2026.10.4.0 run dsgw210 BOSv1.6.3-rc4)"
+has "$o" '^  FAIL  XVER-07: .*rc.json' && ok "dsgw210 rc on stable: a Supervisor that differs from rc.json FAILS XVER-07" || bad "dsgw210 rc on stable: XVER-07 drift not caught"
+OUTD="$W/tree-DEV/ga_output"
 mkfix ihost armv7 2026.8.2.2 stable "$D2"
 # an -rcN of the 1.6 line bakes from rc.json (#1610): XVER-06/07 compare against rc.json
 o="$(run ihost BOSv1.6.0-rc2)"
@@ -131,5 +157,5 @@ has "$o" '^  PASS  XVER-03: stable.json core image is the GA armv7 build' && ok 
 for b in $GA_BOARDS; do
   grep -qx 'BR2_PACKAGE_IW=y' "$ROOT/$(ga_board_var DEFCONFIG "$b")" && ok "$b: defconfig builds iw in" || bad "$b: defconfig lacks BR2_PACKAGE_IW=y"
 done
-[ "$ran" -ge 21 ] || { echo "FAIL: only $ran cases ran"; exit 1; }
+[ "$ran" -ge 34 ] || { echo "FAIL: only $ran cases ran"; exit 1; }
 echo "$ran cases ran, $fails failed"; exit $((fails>0))
