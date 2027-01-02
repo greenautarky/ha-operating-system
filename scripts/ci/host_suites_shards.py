@@ -81,7 +81,7 @@ EXTRA_TEXT = """
 # 27.1 min (run 52128935213, 2026-12-27), so 60 leaves more than 2x; the aggregator takes seconds.
 SHARD_TIMEOUT = 60
 AGG_TIMEOUT = 10
-MIN_SUITE_STEPS = 127   # the exact number of suite steps: raise it with every new one, else HS-1 goes red (a drop below is a lost suite)
+MIN_SUITE_STEPS = 129   # the exact number of suite steps: raise it with every new one, else HS-1 goes red (a drop below is a lost suite)
 
 
 def step_name(s: dict) -> str:

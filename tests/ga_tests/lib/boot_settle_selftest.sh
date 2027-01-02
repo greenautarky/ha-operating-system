@@ -45,6 +45,40 @@ rm -f "$UPF"
 reset; GA_UPTIME_CMD='echo' GA_SETTLE_WAIT=0 settled_run_test X4 d true
 [ -z "$RAN" ] && [ "$SKIPPED" = " X4" ] && ok "unreadable uptime skips (fail closed)" || bad "unreadable uptime: ran='$RAN' skipped='$SKIPPED'"
 
+# 4b. unreadable uptime returns at once: no sleep, whatever the bound
+SL=$(mktemp)
+reset; GA_UPTIME_CMD='echo' GA_SETTLE_WAIT=300 GA_SETTLE_SLEEP_CMD="echo slept >> $SL; exit 0 #" settled_run_test X4b d true 2>/dev/null
+[ "$SKIPPED" = " X4b" ] && [ ! -s "$SL" ] && ok "unreadable uptime does not wait" || bad "unreadable uptime waited $(wc -l < "$SL") times"
+case "$SKIP_WHY" in *unreadable*) ok "…and the reason says unreadable" ;; *) bad "reason: $SKIP_WHY" ;; esac
+
+# 4c. values that are no numbers (or a 0 interval) fall back to the defaults and
+# the wait still ends: 720 s bound, 10 s steps = 72 fake sleeps
+for v in "abc 10" "720 0" "720 xx" " 00"; do
+  : > "$SL"
+  out=$(GA_UPTIME_CMD='echo 1' GA_SETTLE_WAIT="${v% *}" GA_SETTLE_INTERVAL="${v#* }" \
+        GA_SETTLE_SLEEP_CMD="echo s >> $SL; exit 0 #" \
+        timeout 20 sh -c '. "$0"; ga_wait_boot_settled; echo "rc=$?"' "$HERE/boot_settle.sh" 2>&1)
+  n=$(wc -l < "$SL" | tr -d ' ')
+  case "$out" in *"Illegal number"*) n="error" ;; esac
+  case "$out" in *rc=1*) [ "$n" = 72 ] && ok "WAIT/INTERVAL '$v' -> defaults, ends after 72 polls" || bad "WAIT/INTERVAL '$v': $n polls" ;; *) bad "WAIT/INTERVAL '$v' did not end: $n polls" ;; esac
+done
+
+# 4d. one progress line for the whole wait, live even though run_all buffers a
+# suite's output: it must arrive BEFORE what the suite printed before waiting
+T=$(mktemp -d); mkdir -p "$T/lib" "$T/fake"
+cp "$HERE/../run_all.sh" "$T/"; cp "$HERE/test_helpers.sh" "$HERE/ha_port.sh" "$HERE/boot_settle.sh" "$T/lib/"
+cat > "$T/fake/test.sh" <<'EOS'
+. "$(dirname "$0")/../lib/boot_settle.sh"
+echo SUITE-START
+ga_wait_boot_settled
+echo '{"suite":"fake","pass":1,"fail":0,"skip":0}'
+EOS
+out=$(GA_PREFLIGHT=0 GA_UPTIME_CMD='echo 1' GA_SETTLE_WAIT=30 GA_SETTLE_SLEEP_CMD='true #' sh "$T/run_all.sh" fake 2>&1)
+a=$(echo "$out" | grep -n 'waiting up to 30 s for boot to settle' | cut -d: -f1)
+b=$(echo "$out" | grep -n '^SUITE-START' | cut -d: -f1)
+[ "$(echo "$a" | wc -w)" = 1 ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && ok "one progress line, shown while the suite still runs" || bad "progress line at [$a], suite output at [$b]"
+rm -rf "$T" "$SL"
+
 # 5. the wait never hides a real failure: once settled, a broken condition is a
 # FAIL (real run_test), also when the device was young at the start; and a
 # suite shipped without the lib judges at once.
@@ -76,4 +110,4 @@ grep -A1 '^settled_run_test "NET-04"' "$HERE/../network/test.sh" | grep -q "sinc
   && ok "NET-04 assertion unchanged" || bad "NET-04 assertion changed"
 
 echo "boot_settle selftest: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] && [ "$pass" -ge 15 ]
+[ "$fail" -eq 0 ] && [ "$pass" -ge 22 ]

@@ -13,18 +13,27 @@
 # addons_running's business, not a reason to block the run):
 #   core    container `homeassistant` -> GET /api/ on Core's port answers
 #           (401 without a token is an answer; 000 / 5xx are not)
-#   influx  container addon_*_ga_influxdbv1 -> /ping answers 200/204 inside it
+#   influx  container app_*_ga_influxdbv1 (BOSv1.5.x: addon_*) -> /ping answers
+#           200/204 inside it
 # BOUNDED: GA_PREFLIGHT_TIMEOUT seconds (default 300), polled every
-# GA_PREFLIGHT_INTERVAL seconds (default 5). It FAILS CLOSED: on timeout it
-# prints which app never answered and returns 1; the runner aborts, because a
-# report over a device whose apps are not up is noise.
+# GA_PREFLIGHT_INTERVAL seconds (default 5). Each `docker ps` / `docker exec` is
+# cut off after GA_APP_CMD_TIMEOUT seconds (default 15), so a hung daemon cannot
+# hang the run. It FAILS CLOSED: on timeout it prints which app (or `docker ps`)
+# never answered and returns 1; the runner then still runs the suites and counts
+# the preflight as one failure.
 #
 # Test seams (the selftest drives the live functions through these):
 #   GA_APP_PS_CMD    prints container names (default: docker ps --format '{{.Names}}')
 #   GA_APP_CORE_CMD  prints Core's /api/ HTTP code (default: curl on 127.0.0.1)
 #   GA_APP_INFLUX_CMD prints influx's /ping HTTP code (default: docker exec curl)
 
-_ga_app_ps()   { if [ -n "${GA_APP_PS_CMD:-}" ]; then sh -c "$GA_APP_PS_CMD"; else docker ps --format '{{.Names}}' 2>/dev/null; fi; }
+_ga_bounded() {
+  _bd_s=${GA_APP_CMD_TIMEOUT:-15}
+  case "$_bd_s" in ''|*[!0-9]*|0*) _bd_s=15 ;; esac
+  if command -v timeout >/dev/null 2>&1; then timeout "$_bd_s" "$@"; else "$@"; fi
+}
+
+_ga_app_ps()   { if [ -n "${GA_APP_PS_CMD:-}" ]; then sh -c "$GA_APP_PS_CMD"; else _ga_bounded docker ps --format '{{.Names}}' 2>/dev/null; fi; }
 
 _ga_app_core_code() {
   if [ -n "${GA_APP_CORE_CMD:-}" ]; then sh -c "$GA_APP_CORE_CMD"; return; fi
@@ -38,9 +47,9 @@ _ga_app_core_code() {
 
 _ga_app_influx_code() {
   if [ -n "${GA_APP_INFLUX_CMD:-}" ]; then sh -c "$GA_APP_INFLUX_CMD"; return; fi
-  _ai_c=$(_ga_app_ps | grep -E '^addon_.*_ga_influxdbv1$' | head -1)
+  _ai_c=$(_ga_app_ps | grep -E '^(app|addon)_.*_ga_influxdbv1$' | head -1)
   [ -n "$_ai_c" ] || { echo 000; return; }
-  docker exec "$_ai_c" sh -c 'curl -s -o /dev/null -m 3 -w %{http_code} http://127.0.0.1:8086/ping' 2>/dev/null || echo 000
+  _ga_bounded docker exec "$_ai_c" sh -c 'curl -s -o /dev/null -m 3 -w %{http_code} http://127.0.0.1:8086/ping' 2>/dev/null || echo 000
 }
 
 # Is the app answering? 0 = yes.
@@ -54,9 +63,9 @@ _ga_app_answers() {
 
 # The apps this device runs, from the containers that are present.
 _ga_app_expected() {
-  _ae_names=$(_ga_app_ps)
+  _ae_names=$(_ga_app_ps) || return 1   # no answer is not "no containers"
   printf '%s\n' "$_ae_names" | grep -qx 'homeassistant' && echo core
-  printf '%s\n' "$_ae_names" | grep -qE '^addon_.*_ga_influxdbv1$' && echo influx
+  printf '%s\n' "$_ae_names" | grep -qE '^(app|addon)_.*_ga_influxdbv1$' && echo influx
   return 0
 }
 
@@ -71,12 +80,25 @@ ga_wait_apps_ready() {
     echo "  preflight: no docker on this host - nothing to wait for (emulation / laptop run)"
     return 0
   fi
-  _aw_apps=$(_ga_app_expected | tr '\n' ' ')
-  if [ -z "${_aw_apps% }" ]; then
+  _aw_start=$(date +%s)
+  _aw_said=0
+  while ! _aw_apps=$(_ga_app_expected); do
+    if [ $(( $(date +%s) - _aw_start )) -ge "$_aw_timeout" ]; then
+      echo "  preflight: FAILED - docker ps did not answer within ${_aw_timeout} s"
+      return 1
+    fi
+    if [ "$_aw_said" = 0 ]; then
+      echo "  preflight: waiting up to ${_aw_timeout} s for docker ps to answer"
+      _aw_said=1
+    fi
+    sleep "$_aw_iv"
+  done
+  _aw_apps=$(echo $_aw_apps)
+  if [ -z "$_aw_apps" ]; then
     echo "  preflight: no homeassistant / influx container present - nothing to wait for"
     return 0
   fi
-  _aw_start=$(date +%s)
+  _aw_said=0
   _aw_pending=$_aw_apps
   while :; do
     _aw_still=""
@@ -91,6 +113,10 @@ ga_wait_apps_ready() {
     if [ $(( $(date +%s) - _aw_start )) -ge "$_aw_timeout" ]; then
       echo "  preflight: FAILED - container up but app not answering after ${_aw_timeout} s: $_aw_pending"
       return 1
+    fi
+    if [ "$_aw_said" = 0 ]; then
+      echo "  preflight: waiting up to ${_aw_timeout} s for: $_aw_pending"
+      _aw_said=1
     fi
     sleep "$_aw_iv"
   done
