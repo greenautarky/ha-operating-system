@@ -85,7 +85,7 @@ for b in ihost dsgw210; do
   out="$(python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
   { [ "$rc" = 1 ] && grep -q 'MISSING   systemd-analyze' <<<"$out" && [ "$(grep -c MISSING <<<"$out")" = 1 ]; }; check "$b: RED on the Tier-2 script without its allow entry (the rc5 stop)" $? "$out"
   cp "$ROOT/buildroot-external/rootfs-commands.allow" "$L/buildroot-external/"
-  out="$(GA_TODAY=2027-01-01 python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
+  out="$(GA_TODAY=2099-01-01 python3 "$GATE" --board "$b" --repo "$L" --target "$T" "${plus[@]}" 2>&1)"; rc=$?
   { [ "$rc" = 1 ] && grep -q 'EXPIRED   allowlist entry systemd-analyze' <<<"$out"; }; check "$b: RED after the entry's date" $? "$out"
 done
 
