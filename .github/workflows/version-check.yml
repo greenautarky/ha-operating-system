@@ -51,6 +51,13 @@ on:
   schedule:
     - cron: "23 * * * *"
 
+# A newer push to a PR makes the run of the older commit worthless, but it kept its place in the
+# org-wide job queue (six host-suites shards each). Only PR runs are cancelled: a push to a branch and a
+# manual run each have a group of their own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check-versions:
     runs-on: ubuntu-latest
