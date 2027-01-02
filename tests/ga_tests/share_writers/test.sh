@@ -195,6 +195,23 @@ run_cases() {  # <label> <PATH prefix>
   else
     FAIL "SW-09[$L] deauth leaves nothing but its status file in the shared dir" "$(ls -A "$SHARE" | tr '\n' ' ')"
   fi
+  # SW-14: a boot with NO deauth is the everyday case. `grep -c` prints 0 AND
+  # exits 1, so a trailing `|| echo 0` emitted "0\n0" and the status file
+  # became invalid JSON. SW-14b is the counterpart: a journal with two deauths
+  # must still be counted. Both go through the live seed and publish functions.
+  SEED='PATH=/mnt/data/bin:$PATH; GA_DEAUTH_TEST=1 . "$0"; t=$(seed_from_journal); printf %s "$t" >/tmp/seed; publish_counter "$t" bid "" "\"3\":$t" ""'
+  for _case in "SW-14:0:wlan0: authenticated" "SW-14b:2:wlan0: deauthenticated from x (Reason: 3=DEAUTH_LEAVING)"; do
+    _id="${_case%%:*}"; _rest="${_case#*:}"; _want="${_rest%%:*}"; _line="${_rest#*:}"
+    fresh "seed-$_id"; mkdir -p "$C/data/bin"
+    printf '#!/bin/sh\necho "%s"\necho "%s"\n' "$_line" "$_line" > "$C/data/bin/journalctl"; chmod +x "$C/data/bin/journalctl"
+    sbx "$P" sh -c "$SEED" "$DEAUTH" >"$C/out" 2>&1
+    _got="$(cat "$C/tmp/seed" 2>/dev/null)"
+    if [ "$_got" = "$_want" ] && published ga-wlan0-deauth.json "\"reason3_total\":$_want,"; then
+      PASS "${_id}[$L] deauth seed is exactly $_want and published as a number"
+    else
+      FAIL "${_id}[$L] deauth seed is exactly $_want and published as a number" "got: $(printf '%s' "$_got" | tr '\n' '|')"
+    fi
+  done
   # The marks read: the status path itself is a link to a file that happens to
   # contain the marks field. Nothing from that file may reach the output.
   fresh deauth-read
