@@ -94,38 +94,67 @@ run_case "iHost stable, no board pins (unchanged)" pass "version.json validated:
 # #1186: a Core >= 2026.9 needs a Supervisor >= 2026.10 (2026.9 removed the token the
 # 2025.11 Supervisor logs in with). The board pins and the defconfig must agree on it.
 pin_of() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p" "$2" | head -n 1; }
-pair_verdict() { # <external.mk> <defconfig> -> "ok" | reason
-  local sup core cy cm sy sm
+# The channel follows the release label: a -devN image bakes and polls dev.json, an rc or a final the
+# stable files of its board (Odoo #2176). A gateway rc left on the dev channel would poll dev.json in the field.
+channel_verdict() { # <defconfig> <marker> -> "" | reason
+  local want on
+  case "$2" in
+    BOSv*-dev[0-9]*) want=DEV ;;
+    BOSv*-rc[0-9]*)  want=STABLE ;;
+    BOSv*-*|"")      echo "marker '$2' is no -devN, -rcN or final label"; return ;;
+    BOSv[0-9]*)      want=STABLE ;;
+    *)               echo "marker '$2' is no BOSv label"; return ;;
+  esac
+  on="$(sed -n 's/^BR2_PACKAGE_HASSIO_CHANNEL_\([A-Z]*\)=y$/\1/p' "$1" | paste -sd+ -)"
+  [ "$on" = "$want" ] || echo "marker $2 needs channel $want, the defconfig has ${on:-none}"
+}
+pair_verdict() { # <external.mk> <defconfig> <marker> -> "ok" | reason
+  local sup core cy cm sy sm why
   sup="$(pin_of GA_HASSIO_SUPERVISOR_PIN "$1")"; core="$(pin_of GA_HASSIO_CORE_PIN "$1")"
   [ -n "$sup" ] && [ -n "$core" ] || { echo "board pins missing"; return; }
   [[ "$core" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "Core pin $core is not CalVer: the Supervisor rates it UNKNOWN and ignores the baked Core (#1985)"; return; }
   grep -q '^BR2_PACKAGE_HASSIO_FULL_CORE=y$' "$2" || { echo "defconfig lacks FULL_CORE=y"; return; }
-  grep -q '^BR2_PACKAGE_HASSIO_CHANNEL_DEV=y$' "$2" || { echo "defconfig is not the dev channel"; return; }
+  why="$(channel_verdict "$2" "$3")"; [ -z "$why" ] || { echo "$why"; return; }
   IFS=. read -r cy cm _ <<<"$core"; IFS=. read -r sy sm _ <<<"$sup"
   if (( cy > 2026 || (cy == 2026 && cm >= 9) )) && ! (( sy > 2026 || (sy == 2026 && sm >= 10) )); then
     echo "Core $core with Supervisor $sup (#1186: Core 2026.9+ needs Supervisor 2026.10+)"; return; fi
   echo ok
 }
-pair_case() { # label want(ok|bad) <external.mk> <defconfig>
-  n=$((n+1)); local v; v="$(pair_verdict "$3" "$4")"
+pair_case() { # label want(ok|bad) <external.mk> <defconfig> [marker, default: the live one]
+  n=$((n+1)); local v; v="$(pair_verdict "$3" "$4" "${5-$MARK}")"
   if { [ "$2" = ok ] && [ "$v" = ok ]; } || { [ "$2" = bad ] && [ "$v" != ok ]; }; then echo "  ok    pair: $1 [$v]"
   else echo "  FAIL  pair: $1 (want $2, got [$v])"; bad=1; fi
 }
 BOARD="$(. "$ROOT/scripts/lib/tree-paths.sh"; ga_board_var BOARD_DIR dsgw210)"
 DEFC="$(. "$ROOT/scripts/lib/tree-paths.sh"; ga_board_var DEFCONFIG dsgw210)"
 [ -r "$ROOT/$BOARD/external.mk" ] && [ -r "$ROOT/$DEFC" ] || { echo "FAIL: DSGW board files not found"; exit 1; }
-pair_case "REAL DSGW-210 board pins + defconfig" ok "$ROOT/$BOARD/external.mk" "$ROOT/$DEFC"
+MARK="$(sed -n 's/^gaos_release_dsgw210:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$ROOT/version.yaml")"
+[ -n "$MARK" ] || { echo "FAIL: no gaos_release_dsgw210 marker in version.yaml"; exit 1; }
+pair_case "REAL DSGW-210 board pins + defconfig + marker ($MARK)" ok "$ROOT/$BOARD/external.mk" "$ROOT/$DEFC"
 mkdir -p "$tmp/pair"
 printf 'GA_HASSIO_SUPERVISOR_PIN = 2025.11.5.10\nGA_HASSIO_CORE_PIN = 2026.10.4.4\n' > "$tmp/pair/old-sup.mk"
 printf 'GA_HASSIO_CORE_PIN = 2026.10.4.4\n' > "$tmp/pair/no-sup.mk"
 printf 'BR2_PACKAGE_HASSIO_CHANNEL_STABLE=y\nBR2_PACKAGE_HASSIO_FULL_CORE=y\n' > "$tmp/pair/stable.defconfig"
+printf 'BR2_PACKAGE_HASSIO_CHANNEL_DEV=y\nBR2_PACKAGE_HASSIO_FULL_CORE=y\n' > "$tmp/pair/dev.defconfig"
+printf 'BR2_PACKAGE_HASSIO_FULL_CORE=y\n' > "$tmp/pair/nochan.defconfig"
+cat "$tmp/pair/stable.defconfig" "$tmp/pair/dev.defconfig" > "$tmp/pair/both.defconfig"
 printf 'BR2_PACKAGE_HASSIO_CHANNEL_DEV=y\n' > "$tmp/pair/nocore.defconfig"
 pair_case "Core 2026.10 with the 2025.11 Supervisor"  bad "$tmp/pair/old-sup.mk" "$ROOT/$DEFC"
 printf 'GA_HASSIO_SUPERVISOR_PIN = 2026.10.5.3\nGA_HASSIO_CORE_PIN = 2026.10.4.3-dev\n' > "$tmp/pair/dev-core.mk"
 pair_case "Core pin 2026.10.4.3-dev (not CalVer, the dev9 pin)" bad "$tmp/pair/dev-core.mk" "$ROOT/$DEFC"
 pair_case "Supervisor pin missing"                    bad "$tmp/pair/no-sup.mk"  "$ROOT/$DEFC"
-pair_case "defconfig on the stable channel"           bad "$ROOT/$BOARD/external.mk" "$tmp/pair/stable.defconfig"
-pair_case "defconfig without FULL_CORE"               bad "$ROOT/$BOARD/external.mk" "$tmp/pair/nocore.defconfig"
+M="$ROOT/$BOARD/external.mk"
+pair_case "-devN label on the stable channel"         bad "$M" "$tmp/pair/stable.defconfig" BOSv1.6.3-dev3
+pair_case "-devN label on the dev channel"            ok  "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3-dev3
+pair_case "-rcN label left on the dev channel"        bad "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3-rc4
+pair_case "-rcN label on the stable channel"          ok  "$M" "$tmp/pair/stable.defconfig" BOSv1.6.3-rc4
+pair_case "final label left on the dev channel"       bad "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3
+pair_case "final label on the stable channel"         ok  "$M" "$tmp/pair/stable.defconfig" BOSv1.6.3
+pair_case "two channels set"                          bad "$M" "$tmp/pair/both.defconfig"   BOSv1.6.3-rc4
+pair_case "no channel set"                            bad "$M" "$tmp/pair/nochan.defconfig" BOSv1.6.3-rc4
+pair_case "unknown label kind"                        bad "$M" "$tmp/pair/dev.defconfig"    BOSv1.6.3-beta1
+pair_case "empty label"                               bad "$M" "$tmp/pair/dev.defconfig"    ""
+pair_case "defconfig without FULL_CORE"               bad "$M" "$tmp/pair/nocore.defconfig" BOSv1.6.3-dev3
 
-[ "$n" -ge 15 ] || { echo "FAIL: only $n cases ran (want >= 15)"; exit 1; }
+[ "$n" -ge 24 ] || { echo "FAIL: only $n cases ran (want >= 24)"; exit 1; }
 echo "$n cases ran"; exit "$bad"
